@@ -1,7 +1,7 @@
 import { addonTasks } from "@masseater.dev/lint-host/vite";
+import { otlp } from "@r_masseater/masseater-utils/vitest-otlp";
 import { DERIVATION_READS, cargoInputs } from "@r_masseater/msch/cargo-inputs";
 import { LOCKED } from "@r_masseater/msch/locked-inputs";
-import { otlp } from "@r_masseater/vitest-otlp";
 import { defineConfig } from "vite-plus";
 
 const CARGO_INPUTS = await cargoInputs({ directory: import.meta.dirname });
