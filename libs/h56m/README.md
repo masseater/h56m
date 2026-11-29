@@ -38,9 +38,9 @@ The engine ports code from Betterleaks, which is under MIT, and embeds its word 
 
 ## Presets
 
-| Export        | Rules                                                                                                      |
-| ------------- | ---------------------------------------------------------------------------------------------------------- |
-| `betterleaks` | The default configuration of [Betterleaks](https://github.com/betterleaks/betterleaks), at a pinned commit |
+| Export        | Rules                                                                                                           |
+| ------------- | --------------------------------------------------------------------------------------------------------------- |
+| `betterleaks` | The default configuration of [Betterleaks](https://github.com/betterleaks/betterleaks), copied from v2.0.0-rc.9 |
 
 ```ts
 import "@r_masseater/h56m/vite";

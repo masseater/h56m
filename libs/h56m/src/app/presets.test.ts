@@ -26,7 +26,7 @@ const scan = (
 const shipsTheBetterleaksDefaults = Effect.gen(function* shipsTheBetterleaksDefaults() {
   const fileSystem = yield* FileSystem.FileSystem;
   const text = yield* fileSystem.readFileString(betterleaks);
-  expect(text).toContain("This is the default betterleaks configuration file.");
+  expect(text).toContain(`title = "betterleaks config"`);
 });
 
 const findsKnownSecrets = Effect.gen(function* findsKnownSecrets() {
