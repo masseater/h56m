@@ -6,7 +6,7 @@ Each scan has the config Betterleaks used (`configs`, keyed by hash, as TOML), t
 
 `src/app/betterleaks-scans.test.ts` scans each fragment with h56m and compares. Scans that do not match are listed in `betterleaks-scans-known-failures.txt` with the reason.
 
-Record it again when a new copy of `presets/betterleaks.toml` comes in. In a Betterleaks checkout of that commit, save the file below as `scan/record_hook.go`, call `recordNew(s, cfg)` just before `return s, nil` in `New`, and call `recordScan(s, fragment, findings)` right after each `s.detectFragmentWithState(...)` call in `scan/scanner.go`. Then run the tests and build the fixture with the Node program further below.
+Record it again when a new copy of `presets/upstream/betterleaks.toml` comes in. In a Betterleaks checkout of that commit, save the file below as `scan/record_hook.go`, call `recordNew(s, cfg)` just before `return s, nil` in `New`, and call `recordScan(s, fragment, findings)` right after each `s.detectFragmentWithState(...)` call in `scan/scanner.go`. Then run the tests and build the fixture with the Node program further below.
 
 ```sh
 mkdir -p /tmp/blrec
