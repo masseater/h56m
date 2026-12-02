@@ -1,6 +1,7 @@
-import { addonTasks, addonTest } from "@masseater.dev/lint-host/vite";
+import { addonTasks } from "@masseater.dev/lint-host/vite";
 import { otlp } from "@r_masseater/masseater-utils/vitest-otlp";
 import { DERIVATION_READS, cargoInputs } from "@r_masseater/msch/cargo-inputs";
+import { library } from "@r_masseater/msch/library";
 import { LOCKED } from "@r_masseater/msch/locked-inputs";
 import { defineConfig } from "vite-plus";
 
@@ -10,33 +11,16 @@ export default defineConfig({
   run: {
     tasks: {
       verify: { command: [], dependsOn: ["cargo", "build"] },
-      cargo: {
-        command:
-          "cargo fmt -p h56m-core -p h56m-node --check && cargo clippy -p h56m-core -p h56m-node --all-targets --locked -- -D warnings",
-        cache: { input: [...CARGO_INPUTS], output: [] },
-      },
       ...addonTasks({
         command: "node bin/build-native.ts",
-        cargoTest: "cargo test -p h56m-core --release --locked",
+        crate: "h56m",
+        release: true,
         inputs: CARGO_INPUTS,
         locked: [...LOCKED.input, ...DERIVATION_READS],
       }),
-      test: addonTest([...LOCKED.input, ...DERIVATION_READS]),
     },
   },
-  pack: {
-    entry: {
-      index: "src/app/index.ts",
-      cli: "bin/h56m.ts",
-      vite: "src/app/vite.ts",
-      presets: "src/app/presets.ts",
-    },
-    platform: "node",
-    deps: { alwaysBundle: ["@masseater.dev/lint-host"] },
-    sourcemap: true,
-    dts: { generator: "tsgo" },
-    publint: { strict: true },
-  },
+  pack: await library({ directory: import.meta.dirname }),
   plugins: [otlp()],
   test: {
     include: ["src/**/*.test.ts"],

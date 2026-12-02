@@ -1,6 +1,6 @@
 {
   "name": "@r_masseater/h56m",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "A secret scanner engine written in Rust that scans git history, the staged changes or any text with Betterleaks-format rules from a preset, configured from vite.config.ts.",
   "keywords": [
     "betterleaks",
@@ -50,20 +50,13 @@
   },
   "publishConfig": {
     "bin": {
-      "h56m": "./dist/cli.mjs"
+      "h56m": "./dist/h56m.mjs"
     },
     "exports": {
-      ".": {
-        "types": "./dist/index.d.mts",
-        "default": "./dist/index.mjs"
-      },
-      "./presets": {
-        "types": "./dist/presets.d.mts",
-        "default": "./dist/presets.mjs"
-      },
+      ".": "./dist/index.mjs",
+      "./presets": "./dist/presets.mjs",
       "./vite": {
-        "types": "./dist/vite.d.mts",
-        "default": "./dist/vite.mjs"
+        "types": "./dist/vite.d.mts"
       },
       "./package.json": "./package.json",
       "./presets/*": "./presets/*"
