@@ -1,6 +1,6 @@
 {
   "name": "@r_masseater/h56m",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "description": "A secret scanner engine written in Rust that scans git history, the staged changes or any text with Betterleaks-format rules from a preset, configured from vite.config.ts.",
   "keywords": [
     "betterleaks",
@@ -65,7 +65,7 @@
     "provenance": true
   },
   "dependencies": {
-    "@r_masseater/masseater-utils": "workspace:*"
+    "@r_masseater/masseater-utils": "workspace:>=0.5.0"
   },
   "devDependencies": {
     "@effect/platform-node": "catalog:",
