@@ -35,6 +35,7 @@ const onlyFinding = (text: string): Effect.Effect<Finding> =>
 
 const usesUpstreamRules = Effect.gen(function* usesUpstreamRules() {
   const finding = yield* onlyFinding(ASSIGNED);
+
   expect(finding).toMatchObject({
     rule: "github-pat",
     path: "a.ts",
@@ -52,18 +53,21 @@ const usesUpstreamRules = Effect.gen(function* usesUpstreamRules() {
 
 const findsNothingInPlainText = Effect.gen(function* findsNothingInPlainText() {
   const found = yield* scanned("const answer = 42;\n");
+
   expect(found).toStrictEqual([]);
 });
 
 const addsConfiguredRules = Effect.gen(function* addsConfiguredRules() {
   const detector = yield* makeDetector({ extend: PRESET, rules: [WATASHI_RULE] });
   const found = yield* detector.scanText({ path: "chat.md", text: BOTH });
+
   expect(rulesOf(found)).toStrictEqual(["github-pat", "watashi-token"]);
 });
 
 const dropsUpstreamRules = Effect.gen(function* dropsUpstreamRules() {
   const detector = yield* makeDetector({ rules: [WATASHI_RULE] });
   const found = yield* detector.scanText({ path: "chat.md", text: BOTH });
+
   expect(rulesOf(found)).toStrictEqual(["watashi-token"]);
 });
 
@@ -71,6 +75,7 @@ const skipsIgnoredDigests = Effect.gen(function* skipsIgnoredDigests() {
   const { digest } = yield* onlyFinding(ASSIGNED);
   const detector = yield* makeDetector({ extend: PRESET, ignoredSecrets: [digest] });
   const found = yield* detector.scanText({ path: "a.ts", text: ASSIGNED });
+
   expect(found).toStrictEqual([]);
 });
 
@@ -81,11 +86,13 @@ const filtersByPath = Effect.gen(function* filtersByPath() {
   });
   const inFixtures = yield* detector.scanText({ path: "fixtures/a.ts", text: ASSIGNED });
   const inSource = yield* detector.scanText({ path: "src/a.ts", text: ASSIGNED });
+
   expect(pathsOf([...inFixtures, ...inSource])).toStrictEqual(["src/a.ts"]);
 });
 
 const rejectsInvalidRules = Effect.gen(function* rejectsInvalidRules() {
   const error = yield* Effect.flip(makeDetector({ rules: [{ id: "bad", regex: "(" }] }));
+
   expect(error).toBeInstanceOf(H56mError);
 });
 
@@ -93,6 +100,7 @@ const formatsWithoutSecret = Effect.gen(function* formatsWithoutSecret() {
   const finding = yield* onlyFinding(`x\n${ASSIGNED}`);
   const line = format(finding);
   const withCommit = format({ ...finding, commit: COMMIT });
+
   expect(line).toMatch(/^a\.ts:2:12 github-pat .* sha256:[0-9a-f]{64}$/u);
   expect(line).not.toContain(TOKEN);
   expect(Str.endsWith(`(${SHORT_COMMIT})`)(withCommit)).toBe(true);
@@ -104,6 +112,7 @@ const scansStagedChanges = Effect.gen(function* scansStagedChanges() {
   yield* git(root, ["add", "staged.ts"]);
   const detector = yield* makeDetector({ extend: PRESET });
   const found = yield* detector.scanGit({ root, source: { type: "staged" } });
+
   expect(pathsOf(found)).toStrictEqual(["staged.ts"]);
 }).pipe(Effect.scoped);
 
@@ -118,6 +127,7 @@ const scansHistoryAndTrees = Effect.gen(function* scansHistoryAndTrees() {
   });
   const all = yield* detector.scanGit({ root, source: { type: "history", head: "HEAD" } });
   const tree = yield* detector.scanGit({ root, source: { type: "snapshot", revision: base } });
+
   expect(after).toMatchObject([{ path: "new.ts", commit: head }]);
   expect(pathsOf(all)).toStrictEqual(["new.ts", "old.ts"]);
   expect(pathsOf(tree)).toStrictEqual(["old.ts"]);
@@ -130,11 +140,13 @@ const rejectsUnknownRevisions = Effect.gen(function* rejectsUnknownRevisions() {
   const error = yield* Effect.flip(
     detector.scanGit({ root, source: { type: "snapshot", revision: "no-such-branch" } }),
   );
+
   expect(error).toBeInstanceOf(H56mError);
 }).pipe(Effect.scoped);
 
 const readsSection = Effect.sync(() => {
   const config = { extend: PRESET };
+
   expect(h56mSection({ h56m: config })).toStrictEqual(config);
   expect(h56mSection({ other: true })).toStrictEqual({});
   expect(h56mSection({ h56m: "wrong" })).toStrictEqual({});
@@ -143,18 +155,28 @@ const readsSection = Effect.sync(() => {
 
 layer(nodeServicesLayer)("scanning text", (it) => {
   it.effect("uses the rules of the extended preset", () => usesUpstreamRules, TIMEOUT);
+
   it.effect("finds nothing in plain text", () => findsNothingInPlainText, TIMEOUT);
+
   it.effect("adds configured rules to the preset", () => addsConfiguredRules, TIMEOUT);
+
   it.effect("has no rules without a preset", () => dropsUpstreamRules, TIMEOUT);
+
   it.effect("skips ignored digests", () => skipsIgnoredDigests, TIMEOUT);
+
   it.effect("filters by path", () => filtersByPath, TIMEOUT);
+
   it.effect("rejects an invalid rule", () => rejectsInvalidRules, TIMEOUT);
+
   it.effect("formats a finding without its secret", () => formatsWithoutSecret, TIMEOUT);
+
   it.effect("reads the h56m section", () => readsSection);
 });
 
 layer(nodeServicesLayer)("scanning git", (it) => {
   it.effect("scans only staged changes", () => scansStagedChanges, TIMEOUT);
+
   it.effect("scans history after a base and a tree", () => scansHistoryAndTrees, TIMEOUT);
+
   it.effect("rejects an unknown revision", () => rejectsUnknownRevisions, TIMEOUT);
 });

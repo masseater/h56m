@@ -42,6 +42,7 @@ const passesCleanRepository = Effect.gen(function* passesCleanRepository() {
   const root = yield* emptyRepository;
   yield* commit(root, CLEAN);
   const run = yield* h56mIn(root);
+
   expect(run).toStrictEqual({ stdout: "", stderr: "", status: PASSED });
 }).pipe(Effect.scoped);
 
@@ -50,6 +51,7 @@ const failsWithoutPrintingSecret = Effect.gen(function* failsWithoutPrintingSecr
   const head = yield* commit(root, LEAK);
   const run = yield* h56mIn(root);
   const short = Str.slice(START, SHORT_COMMIT)(head);
+
   expect(run.status).toBe(FAILED);
   expect(run.stdout).toMatch(
     /^key\.ts:1:19 github-pat .* sha256:[0-9a-f]{64} \([0-9a-f]{12}\)\n$/u,
@@ -63,6 +65,7 @@ const scansAfterBase = Effect.gen(function* scansAfterBase() {
   const base = yield* commit(root, LEAK);
   yield* commit(root, CLEAN);
   const run = yield* h56mIn(root, [base]);
+
   expect(run).toMatchObject({ stdout: "", status: PASSED });
 }).pipe(Effect.scoped);
 
@@ -73,6 +76,7 @@ const scansIndex = Effect.gen(function* scansIndex() {
   const unstaged = yield* h56mIn(root, ["--staged"]);
   yield* git(root, ["add", "key.ts"]);
   const staged = yield* h56mIn(root, ["--staged"]);
+
   expect(unstaged).toMatchObject({ status: PASSED });
   expect(staged.status).toBe(FAILED);
   expect(staged.stdout).toMatch(/^key\.ts:1:19 github-pat /u);
@@ -82,13 +86,18 @@ const readsViteConfig = Effect.gen(function* readsViteConfig() {
   const root = yield* emptyRepository;
   yield* commit(root, { ...LEAK, "vite.config.ts": DISABLED });
   const run = yield* h56mIn(root);
+
   expect(run).toMatchObject({ stdout: "", status: PASSED });
 }).pipe(Effect.scoped);
 
 layer(nodeServicesLayer)("h56m CLI", (it) => {
   it.effect("passes a repository without secrets", () => passesCleanRepository, TIMEOUT);
+
   it.effect("fails without printing the secret", () => failsWithoutPrintingSecret, TIMEOUT);
+
   it.effect("scans only commits after the given base", () => scansAfterBase, TIMEOUT);
+
   it.effect("scans the index with --staged", () => scansIndex, TIMEOUT);
+
   it.effect("reads its settings from vite.config.ts", () => readsViteConfig, TIMEOUT);
 });

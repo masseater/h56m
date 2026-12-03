@@ -231,6 +231,7 @@ const matchesEveryScan = Effect.gen(function* matchesEveryScan() {
   const files = yield* writtenConfigs(configs);
   const outcomes = yield* Effect.forEach(scans, outcomeOf(files), SEQUENTIAL);
   const known = yield* fileSystem.readFileString(path.join(dir, KNOWN));
+
   expect(verdictOf(knownIds(known), outcomes)).toStrictEqual({ unexpected: [], fixed: [] });
 });
 

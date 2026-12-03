@@ -167,6 +167,7 @@ const matchesEveryRuleTest = Effect.gen(function* matchesEveryRuleTest() {
     isolatedOutcome({ rules, definitions }),
     SEQUENTIAL,
   );
+
   expect(pipe(outcomes, Arr.filter(differs))).toStrictEqual([]);
 });
 
@@ -209,6 +210,7 @@ const keepsEveryRuleWithAllRulesOn = Effect.gen(function* keepsEveryRuleWithAllR
     detector.scanText({ path: pathOf(test), text: test.input });
   const reported = pipe(tests, Arr.filter(isReported(definitions)));
   const outcomes = yield* Effect.forEach(reported, precedenceOutcome(scanText), SEQUENTIAL);
+
   expect(pipe(outcomes, Arr.filter(differs))).toStrictEqual([]);
 });
 
@@ -218,6 +220,7 @@ layer(nodeServicesLayer)("Betterleaks rule tests", (it) => {
     () => keepsEveryRuleWithAllRulesOn,
     TIMEOUT,
   );
+
   it.effect(
     "matches every rule's own tests with the rule isolated",
     () => matchesEveryRuleTest,

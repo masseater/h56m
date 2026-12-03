@@ -26,27 +26,34 @@ const scan = (
 const shipsTheBetterleaksDefaults = Effect.gen(function* shipsTheBetterleaksDefaults() {
   const fileSystem = yield* FileSystem.FileSystem;
   const text = yield* fileSystem.readFileString(betterleaks);
+
   expect(text).toContain(`title = "betterleaks config"`);
 });
 
 const findsKnownSecrets = Effect.gen(function* findsKnownSecrets() {
   const found = yield* scan(`const g = "${GITHUB}";\nconst a = "${AWS}";\n`);
+
   expect(rulesOf(found)).toStrictEqual(["github-pat", "aws-access-token"]);
 });
 
 const findsNothingInPlainCode = Effect.gen(function* findsNothingInPlainCode() {
   const found = yield* scan("export const answer = 42;\n");
+
   expect(found).toStrictEqual([]);
 });
 
 const turnsRulesOff = Effect.gen(function* turnsRulesOff() {
   const found = yield* scan(`const g = "${GITHUB}";\nconst a = "${AWS}";\n`, ["github-pat"]);
+
   expect(rulesOf(found)).toStrictEqual(["aws-access-token"]);
 });
 
 layer(nodeServicesLayer)("betterleaks preset", (it) => {
   it.effect("ships the Betterleaks defaults", () => shipsTheBetterleaksDefaults);
+
   it.effect("finds known secrets through h56m", () => findsKnownSecrets, TIMEOUT);
+
   it.effect("finds nothing in plain code", () => findsNothingInPlainCode, TIMEOUT);
+
   it.effect("turns rules off with disabledRules", () => turnsRulesOff, TIMEOUT);
 });
