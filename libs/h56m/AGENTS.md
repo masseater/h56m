@@ -14,4 +14,4 @@ This workspace is a secret scanner. The core is written in Rust (`native/core`) 
 - `presets/upstream/betterleaks.toml` is a copy of `config/betterleaks.toml` from Betterleaks at commit `e07e69ba6a441313529b3e72be43ffdcc62bdf86` (v2.0.0-rc.9) with its comments removed, kept by hand so that h56m does not depend on how Betterleaks is distributed. Change it here like any other file, and update `THIRD-PARTY-NOTICES.txt` when a new copy comes in.
 - Each export is the absolute path of a TOML file in the Betterleaks format.
 - `src/app/presets/fixtures/` holds the tests of every Betterleaks rule, recorded from that same commit. Do not edit them by hand; `src/app/presets/fixtures/README.md` says how to record them again.
-- Scan only the commits being pushed (`origin/main..HEAD`) in pre-push, the staged changes in pre-commit, and the pushed range on main, never the whole history and never in a pull request's CI. (owner, 2026-11-07)
+- Scan only the commits being pushed (`origin/main..HEAD`) in pre-push, the staged changes in pre-commit, and the pushed range on main, never the whole history and never in a pull request's CI. (owner)
