@@ -5,12 +5,6 @@ description: >
   text for leaked secrets, writing a custom secret rule or filter, or silencing a finding that is
   not a secret. Covers extending a preset, the Betterleaks-format settings, ignoredSecrets, h56m:allow, the CLI and
   makeDetector.
-metadata:
-  type: core
-  library: "@r_masseater/h56m"
-sources:
-  - src/app/index.ts
-  - src/shared/config/types.ts
 ---
 
 # scan-secrets
@@ -80,3 +74,5 @@ that names a commit, `{ type: "staged" }` or
 `{ type: "snapshot", revision }`. A finding has `rule`, `confidence`, 1-based `line` and `column`
 in UTF-16 code units, `secret`, its SHA-256 `digest`, and `commit` for history scans. Errors are
 `H56mError`.
+
+This skill describes [`src/app/index.ts`](../../src/app/index.ts) and [`src/shared/config/types.ts`](../../src/shared/config/types.ts).

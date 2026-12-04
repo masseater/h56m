@@ -4,11 +4,6 @@ description: >
   Use when choosing the rules h56m scans with, or when h56m reports that it has no rules. Covers
   extending a preset from @r_masseater/h56m/presets in vite.config.ts or makeDetector, and turning
   off single rules of a preset.
-metadata:
-  type: core
-  library: "@r_masseater/h56m"
-sources:
-  - src/app/presets.ts
 ---
 
 # use-h56m-presets
@@ -41,3 +36,5 @@ when scanning from code.
 - Turn off a rule with `disabledRules` instead of copying the preset and editing it.
 - A preset file is a Betterleaks TOML file, so a project can also point `extend.path` at its own
   file, which may extend a preset in turn.
+
+This skill describes [`src/app/presets.ts`](../../src/app/presets.ts).
