@@ -16,7 +16,7 @@ import { expect } from "vite-plus/test";
 import type { Finding } from "#/shared/config/index.ts";
 import type { H56mError } from "#/shared/lib/errors.ts";
 
-import { makeDetector } from "./index.ts";
+import { detectorOf } from "./detector.ts";
 
 const FIXTURE = "fixtures/betterleaks-scans.json.gz";
 const KNOWN = "fixtures/betterleaks-scans-known-failures.txt";
@@ -153,7 +153,7 @@ const configPath = (files: ReadonlyMap<string, string>, scan: Scan): string =>
 const found =
   (files: ReadonlyMap<string, string>) =>
   (scan: Scan): Effect.Effect<readonly Finding[], H56mError> =>
-    makeDetector({
+    detectorOf({
       extend: { path: configPath(files, scan) },
       maxDecodeDepth: scan.maxDecodeDepth,
     }).pipe(

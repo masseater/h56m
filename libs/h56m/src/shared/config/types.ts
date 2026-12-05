@@ -21,11 +21,14 @@ export interface H56mExtend {
 
 export interface H56mConfig {
   readonly extend?: H56mExtend;
-  readonly maxDecodeDepth?: number;
-  readonly prefilter?: string;
   readonly filter?: string;
   readonly rules?: readonly H56mRule[];
   readonly ignoredSecrets?: readonly string[];
+}
+
+export interface DetectorConfig extends H56mConfig {
+  readonly maxDecodeDepth?: number;
+  readonly prefilter?: string;
 }
 
 export const FindingSchema = Schema.Struct({

@@ -9,7 +9,7 @@ export default defineConfig({
       verify: { command: [], dependsOn: ["build"] },
       ...(await addonTasks({
         directory: import.meta.dirname,
-        command: "node bin/build-native.ts",
+        command: "build-addon",
         crate: "h56m",
         release: true,
       })),

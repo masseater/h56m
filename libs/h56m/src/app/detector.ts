@@ -2,7 +2,7 @@ import { callAddon, traceparent } from "@masseater.dev/lint-host";
 import { Effect, Option, Schema } from "effect";
 
 import { FindingSchema } from "#/shared/config/index.ts";
-import type { Finding, GitSource, H56mConfig } from "#/shared/config/index.ts";
+import type { DetectorConfig, Finding, GitSource, H56mConfig } from "#/shared/config/index.ts";
 import { failedWith } from "#/shared/lib/errors.ts";
 import type { H56mError } from "#/shared/lib/errors.ts";
 import { native } from "#/shared/native/index.ts";
@@ -70,9 +70,7 @@ const scannerOf = (detector: NativeDetector): Detector => ({
     ),
 });
 
-export const makeDetector = Effect.fn("h56m.detector")(function* makeDetector(
-  config: H56mConfig = {},
-) {
+export const detectorOf = Effect.fn("h56m.detector")(function* detectorOf(config: DetectorConfig) {
   const { ignoredSecrets = [], ...rest } = config;
   const input = yield* withParent({ config: rest, ignored: ignoredSecrets });
   const detector = yield* callAddon({
@@ -84,3 +82,6 @@ export const makeDetector = Effect.fn("h56m.detector")(function* makeDetector(
   });
   return scannerOf(detector);
 });
+
+export const makeDetector = (config: H56mConfig = {}): ReturnType<typeof detectorOf> =>
+  detectorOf(config);

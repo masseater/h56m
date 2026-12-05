@@ -2,12 +2,12 @@ import { loadAddon } from "@masseater.dev/lint-host";
 import { Predicate } from "effect";
 import type { Effect } from "effect";
 
-import type { H56mConfig } from "#/shared/config/index.ts";
+import type { DetectorConfig } from "#/shared/config/index.ts";
 import { failedWith } from "#/shared/lib/errors.ts";
 import type { H56mError } from "#/shared/lib/errors.ts";
 
 export interface DetectorInput {
-  readonly config: Omit<H56mConfig, "ignoredSecrets">;
+  readonly config: Omit<DetectorConfig, "ignoredSecrets">;
   readonly ignored: readonly string[];
   readonly traceparent?: string;
 }

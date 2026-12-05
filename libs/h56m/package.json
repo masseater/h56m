@@ -1,6 +1,6 @@
 {
   "name": "@r_masseater/h56m",
-  "version": "0.4.11",
+  "version": "0.5.0",
   "description": "A secret scanner engine written in Rust that scans git history, the staged changes or any text with Betterleaks-format rules from a preset, configured from vite.config.ts.",
   "keywords": [
     "betterleaks",
@@ -20,9 +20,6 @@
     "type": "git",
     "url": "git+https://github.com/masseater/ecosystems.git",
     "directory": "libs/h56m"
-  },
-  "bin": {
-    "h56m": "./bin/h56m.ts"
   },
   "files": [
     "LICENSE",
@@ -49,9 +46,6 @@
     "./presets/*": "./presets/*"
   },
   "publishConfig": {
-    "bin": {
-      "h56m": "./dist/h56m.mjs"
-    },
     "exports": {
       ".": "./dist/index.mjs",
       "./presets": "./dist/presets.mjs",
@@ -64,13 +58,11 @@
     "access": "public",
     "provenance": true
   },
-  "dependencies": {
-    "@r_masseater/masseater-utils": "workspace:>=0.5.0"
-  },
   "devDependencies": {
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@masseater.dev/lint-host": "workspace:*",
+    "@r_masseater/masseater-utils": "workspace:>=0.5.0",
     "@types/node": "catalog:",
     "effect": "catalog:stack",
     "smol-toml": "catalog:",
@@ -79,11 +71,15 @@
   },
   "peerDependencies": {
     "@effect/platform-node": "^4.1.0",
+    "@r_masseater/masseater-utils": "workspace:>=0.5.0",
     "effect": "^4.1.0",
     "vite": "*",
     "vite-plus": ">=1.8.0"
   },
   "peerDependenciesMeta": {
+    "@r_masseater/masseater-utils": {
+      "optional": true
+    },
     "vite": {
       "optional": true
     },
@@ -97,6 +93,7 @@
   "native": {
     "binary": "h56m",
     "targets": [
+      "darwin-arm64",
       "linux-x64-gnu",
       "win32-x64-msvc"
     ]

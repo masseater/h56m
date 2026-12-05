@@ -1,12 +1,12 @@
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
-import { Array as Arr, Effect, String as Str } from "effect";
+import { Array as Arr, Effect } from "effect";
 import { expect } from "vite-plus/test";
 
 import type { Finding } from "#/shared/config/index.ts";
 import { H56mError } from "#/shared/lib/errors.ts";
 
-import { format, h56mSection, makeDetector } from "./index.ts";
+import { makeDetector } from "./index.ts";
 import { TOKEN, commit, emptyRepository, git, write } from "./repository.test.support.ts";
 
 const WATASHI = "wt_abcdefghij0123456789";
@@ -16,8 +16,6 @@ const WATASHI_RULE = {
   keywords: ["wt_"],
 };
 const PRESET = { path: `${import.meta.dirname}/../../native/core/tests/fixtures/preset.toml` };
-const COMMIT = "0123456789abcdef";
-const SHORT_COMMIT = "0123456789ab";
 const ASSIGNED = `const t = "${TOKEN}";\n`;
 const BOTH = `${TOKEN}\n${WATASHI}\n`;
 const TIMEOUT = 120_000;
@@ -96,16 +94,6 @@ const rejectsInvalidRules = Effect.gen(function* rejectsInvalidRules() {
   expect(error).toBeInstanceOf(H56mError);
 });
 
-const formatsWithoutSecret = Effect.gen(function* formatsWithoutSecret() {
-  const finding = yield* onlyFinding(`x\n${ASSIGNED}`);
-  const line = format(finding);
-  const withCommit = format({ ...finding, commit: COMMIT });
-
-  expect(line).toMatch(/^a\.ts:2:12 github-pat .* sha256:[0-9a-f]{64}$/u);
-  expect(line).not.toContain(TOKEN);
-  expect(Str.endsWith(`(${SHORT_COMMIT})`)(withCommit)).toBe(true);
-});
-
 const scansStagedChanges = Effect.gen(function* scansStagedChanges() {
   const root = yield* emptyRepository;
   yield* write(root, { "staged.ts": ASSIGNED, "unstaged.ts": ASSIGNED });
@@ -144,15 +132,6 @@ const rejectsUnknownRevisions = Effect.gen(function* rejectsUnknownRevisions() {
   expect(error).toBeInstanceOf(H56mError);
 }).pipe(Effect.scoped);
 
-const readsSection = Effect.sync(() => {
-  const config = { extend: PRESET };
-
-  expect(h56mSection({ h56m: config })).toStrictEqual(config);
-  expect(h56mSection({ other: true })).toStrictEqual({});
-  expect(h56mSection({ h56m: "wrong" })).toStrictEqual({});
-  expect(h56mSection("plain")).toStrictEqual({});
-});
-
 layer(nodeServicesLayer)("scanning text", (it) => {
   it.effect("uses the rules of the extended preset", () => usesUpstreamRules, TIMEOUT);
 
@@ -167,10 +146,6 @@ layer(nodeServicesLayer)("scanning text", (it) => {
   it.effect("filters by path", () => filtersByPath, TIMEOUT);
 
   it.effect("rejects an invalid rule", () => rejectsInvalidRules, TIMEOUT);
-
-  it.effect("formats a finding without its secret", () => formatsWithoutSecret, TIMEOUT);
-
-  it.effect("reads the h56m section", () => readsSection);
 });
 
 layer(nodeServicesLayer)("scanning git", (it) => {

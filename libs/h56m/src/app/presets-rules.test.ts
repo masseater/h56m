@@ -13,8 +13,8 @@ import {
 import { parse } from "smol-toml";
 import { expect } from "vite-plus/test";
 
-import { makeDetector } from "#/app/detector.ts";
-import type { Finding, H56mConfig, H56mRule } from "#/shared/config/index.ts";
+import { detectorOf } from "#/app/detector.ts";
+import type { DetectorConfig, Finding, H56mRule } from "#/shared/config/index.ts";
 import type { H56mError } from "#/shared/lib/errors.ts";
 
 import { betterleaks } from "./presets.ts";
@@ -106,7 +106,7 @@ interface Isolation {
 
 const isolatedConfig =
   ({ rules, definitions }: Isolation) =>
-  (test: RuleTest): H56mConfig => {
+  (test: RuleTest): DetectorConfig => {
     const kept = new Set([test.rule, ...test.components]);
     const disabledRules = pipe(
       rules,
@@ -141,7 +141,7 @@ const secretsOf = (
 const isolatedOutcome =
   (isolation: Isolation) =>
   (test: RuleTest): Effect.Effect<Outcome, H56mError> =>
-    makeDetector(isolatedConfig(isolation)(test)).pipe(
+    detectorOf(isolatedConfig(isolation)(test)).pipe(
       Effect.flatMap((detector) => detector.scanText({ path: pathOf(test), text: test.input })),
       Effect.map((found) => ({
         id: idOf(test),
@@ -202,7 +202,7 @@ const precedenceOutcome =
 const keepsEveryRuleWithAllRulesOn = Effect.gen(function* keepsEveryRuleWithAllRulesOn() {
   const { tests } = yield* recorded;
   const definitions = yield* presetRules;
-  const detector = yield* makeDetector({
+  const detector = yield* detectorOf({
     extend: { path: betterleaks },
     maxDecodeDepth: NO_DECODING,
   });

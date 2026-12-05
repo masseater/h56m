@@ -3,7 +3,7 @@ name: scan-secrets
 description: >
   Use when setting up @r_masseater/h56m in vite.config.ts, scanning commits, staged changes or
   text for leaked secrets, writing a custom secret rule or filter, or silencing a finding that is
-  not a secret. Covers extending a preset, the Betterleaks-format settings, ignoredSecrets, h56m:allow, the CLI and
+  not a secret. Covers extending a preset, the Betterleaks-format settings, ignoredSecrets, h56m:allow and
   makeDetector.
 ---
 
@@ -40,21 +40,13 @@ rejected. `filter` on the top level or on a rule is an
 Expr expression that drops a finding when it is true. It sees `finding` (`secret`, `line`, ...)
 and `attributes["path"]`, and has `matchesAny`, `entropy` and the other Betterleaks helpers.
 
-## CLI
-
-`h56m` scans the commits after the first of the given revisions, or after `origin/HEAD`,
-`origin/main` or `origin/master`, and scans the whole history when none resolves.
-`h56m --staged` scans the index only. Each finding is printed as
-`path:line:column rule description sha256:<digest> (commit)`, without the secret, and the exit code
-is 1 when anything is found.
-
 ## Silencing a finding
 
 Fix a real secret by removing it and rotating it. For a value that is not a secret, prefer these
 in order:
 
 - Add `h56m:allow` on the same line.
-- Add the digest the CLI printed to `ignoredSecrets`.
+- Add the digest of the finding to `ignoredSecrets`.
 - Match the line or the path in `filter`.
 
 ## From code
