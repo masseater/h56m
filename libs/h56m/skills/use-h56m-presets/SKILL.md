@@ -11,6 +11,10 @@ description: >
 h56m holds only the engine. The rules come from a preset file that `extend.path` names, plus the
 `rules` a project adds.
 
+## 前提
+
+- <skill:@r_masseater/h56m#scan-secrets>
+
 ## Setup
 
 ```sh
