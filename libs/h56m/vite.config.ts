@@ -1,6 +1,6 @@
-import { otlp } from "@r_masseater/masseater-utils/vitest-otlp";
 import { ADDON_TEST, addonTasks } from "@r_masseater/msch/addon-tasks";
 import { library } from "@r_masseater/msch/library";
+import { otlp } from "@r_masseater/workers-otel/vitest-otlp";
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({

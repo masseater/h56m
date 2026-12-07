@@ -1,4 +1,4 @@
-import { loadAddon } from "@masseater.dev/lint-host";
+import { loadAddon } from "@r_masseater/lint-host";
 import { Predicate } from "effect";
 import type { Effect } from "effect";
 
