@@ -13,8 +13,8 @@ import {
 } from "effect";
 import { expect } from "vite-plus/test";
 
-import type { Finding } from "#/shared/config/index.ts";
-import type { H56mError } from "#/shared/lib/errors.ts";
+import type { Finding } from "#/config/index.ts";
+import type { H56mError } from "#/errors.ts";
 
 import { detectorOf } from "./detector.ts";
 

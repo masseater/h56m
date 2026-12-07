@@ -4,7 +4,7 @@
 
 Each scan has the config Betterleaks used (`configs`, keyed by hash, as TOML), the decode depth, the fragment text, its path, its first line and first-line column offset, and the expected rule, secret and location of each finding. `unsupported` names scanner options that h56m does not have; those scans are not run.
 
-`src/app/betterleaks-scans.test.ts` scans each fragment with h56m and compares. Scans that do not match are listed in `betterleaks-scans-known-failures.txt` with the reason.
+`src/betterleaks-scans.test.ts` scans each fragment with h56m and compares. Scans that do not match are listed in `betterleaks-scans-known-failures.txt` with the reason.
 
 Record it again when a new copy of `presets/upstream/betterleaks.toml` comes in. In a Betterleaks checkout of that commit, save the file below as `scan/record_hook.go`, call `recordNew(s, cfg)` just before `return s, nil` in `New`, and call `recordScan(s, fragment, findings)` right after each `s.detectFragmentWithState(...)` call in `scan/scanner.go`. Then run the tests and build the fixture with the Node program further below.
 

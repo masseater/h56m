@@ -13,11 +13,11 @@ import {
 import { parse } from "smol-toml";
 import { expect } from "vite-plus/test";
 
-import { detectorOf } from "#/app/detector.ts";
-import type { DetectorConfig, Finding, H56mRule } from "#/shared/config/index.ts";
-import type { H56mError } from "#/shared/lib/errors.ts";
+import type { DetectorConfig, Finding, H56mRule } from "#/config/index.ts";
+import { detectorOf } from "#/detector.ts";
+import type { H56mError } from "#/errors.ts";
 
-import { betterleaks } from "./presets.ts";
+import { betterleaks } from "./presets/index.ts";
 
 const FIXTURE = "presets/fixtures/betterleaks-rule-tests.json.gz";
 const NO_PATH = "input";

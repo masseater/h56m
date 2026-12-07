@@ -30,7 +30,7 @@ Call `makeDetector` to scan commits, staged changes or text from code.
 Encoded text is decoded up to five times, as the Betterleaks CLI does.
 
 The tests run every scan that the Betterleaks test suite makes and compare the
-findings; `src/app/fixtures/` holds them.
+findings; `src/fixtures/` holds them.
 
 The engine ports code from Betterleaks, which is under MIT, and embeds its word list, which is under CC-BY-SA-4.0. `THIRD-PARTY-NOTICES.txt` holds their notices.
 

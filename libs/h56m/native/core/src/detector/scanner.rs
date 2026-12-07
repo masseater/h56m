@@ -10,8 +10,8 @@ use regex::{Captures, Regex, RegexBuilder};
 use super::codec::{self, Segment};
 use super::config::Config;
 use super::span::{self, Guard, Plan, Span, Windows};
-use crate::shared::expr::{self, Expr, Scope, Value};
-use crate::shared::text;
+use crate::expr::{self, Expr, Scope, Value};
+use crate::text;
 
 const ALLOW: [&str; 2] = ["betterleaks:allow", "gitleaks:allow"];
 

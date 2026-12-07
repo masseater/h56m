@@ -3,8 +3,8 @@ import { layer } from "@effect/vitest";
 import { Array as Arr, Effect } from "effect";
 import { expect } from "vite-plus/test";
 
-import type { Finding } from "#/shared/config/index.ts";
-import { H56mError } from "#/shared/lib/errors.ts";
+import type { Finding } from "#/config/index.ts";
+import { H56mError } from "#/errors.ts";
 
 import { makeDetector } from "./index.ts";
 import { TOKEN, commit, emptyRepository, git, write } from "./repository.test.support.ts";
@@ -15,7 +15,7 @@ const WATASHI_RULE = {
   regex: String.raw`\b(wt_[A-Za-z0-9]{20})\b`,
   keywords: ["wt_"],
 };
-const PRESET = { path: `${import.meta.dirname}/../../native/core/tests/fixtures/preset.toml` };
+const PRESET = { path: `${import.meta.dirname}/../native/core/tests/fixtures/preset.toml` };
 const ASSIGNED = `const t = "${TOKEN}";\n`;
 const BOTH = `${TOKEN}\n${WATASHI}\n`;
 const TIMEOUT = 120_000;

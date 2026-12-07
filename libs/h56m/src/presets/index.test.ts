@@ -3,11 +3,11 @@ import { layer } from "@effect/vitest";
 import { Array as Arr, Effect, FileSystem } from "effect";
 import { expect } from "vite-plus/test";
 
-import { makeDetector } from "#/app/detector.ts";
-import type { Finding } from "#/shared/config/index.ts";
-import type { H56mError } from "#/shared/lib/errors.ts";
+import type { Finding } from "#/config/index.ts";
+import { makeDetector } from "#/detector.ts";
+import type { H56mError } from "#/errors.ts";
 
-import { betterleaks } from "./presets.ts";
+import { betterleaks } from "./index.ts";
 
 const GITHUB = Arr.join(["ghp", "4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T"], "_");
 const AWS = Arr.join(["AKIA", "Z7XQ2JN4VBD3KPLM"], "");

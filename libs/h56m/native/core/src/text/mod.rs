@@ -8,7 +8,7 @@ use tiktoken_rs::CoreBPE;
 
 static WORDS: LazyLock<HashSet<String>> = LazyLock::new(|| {
     let mut text = String::new();
-    flate2::read::GzDecoder::new(&include_bytes!("../../../assets/words.txt.gz")[..])
+    flate2::read::GzDecoder::new(&include_bytes!("../../assets/words.txt.gz")[..])
         .read_to_string(&mut text)
         .expect("embedded word list");
     text.lines()

@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::Value;
 
-use crate::shared::text;
+use crate::text;
 
 const MAX_EXTEND_DEPTH: usize = 2;
 const DEFAULT_DECODE_DEPTH: usize = 5;

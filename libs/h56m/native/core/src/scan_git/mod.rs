@@ -9,8 +9,8 @@ use gix::index::entry::{Mode, Stage};
 use serde::Deserialize;
 use tracing::info_span;
 
-use crate::entities::detector::Detector;
-use crate::shared::finding::Finding;
+use crate::detector::Detector;
+use crate::finding::Finding;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -282,7 +282,7 @@ mod tests {
     use serde_json::json;
 
     use super::GitSource;
-    use crate::entities::detector::Detector;
+    use crate::detector::Detector;
 
     const TOKEN: &str = concat!("ghp", "_4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T");
     const PRESET: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/preset.toml");
@@ -379,7 +379,7 @@ mod tests {
         git(root, &["rev-parse", "HEAD"])
     }
 
-    fn paths(found: &[crate::shared::finding::Finding]) -> Vec<&str> {
+    fn paths(found: &[crate::finding::Finding]) -> Vec<&str> {
         found.iter().map(|finding| finding.path.as_str()).collect()
     }
 
@@ -446,7 +446,7 @@ mod tests {
         assert_eq!(paths(&tree), ["old.ts"]);
     }
 
-    fn history_from(root: &std::path::Path, base: String) -> Vec<crate::shared::finding::Finding> {
+    fn history_from(root: &std::path::Path, base: String) -> Vec<crate::finding::Finding> {
         detector()
             .scan_git(
                 root,

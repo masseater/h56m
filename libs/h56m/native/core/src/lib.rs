@@ -1,7 +1,9 @@
-mod entities;
-mod features;
-mod shared;
+mod detector;
+mod expr;
+mod finding;
+mod scan_git;
+mod text;
 
-pub use entities::detector::Detector;
-pub use features::scan_git::GitSource;
-pub use shared::finding::{Confidence, Finding};
+pub use detector::Detector;
+pub use finding::{Confidence, Finding};
+pub use scan_git::GitSource;

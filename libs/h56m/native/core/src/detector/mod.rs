@@ -11,7 +11,7 @@ use anyhow::Result;
 use serde_json::Value;
 use tracing::info_span;
 
-use crate::shared::finding::{Confidence, Finding, digest_of};
+use crate::finding::{Confidence, Finding, digest_of};
 use scanner::{Hit, Scanner};
 
 const ALLOW_MARKER: &[u8] = b"h56m:allow";
@@ -166,7 +166,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{Detector, compile};
-    use crate::shared::finding::{Confidence, Finding, digest_of};
+    use crate::finding::{Confidence, Finding, digest_of};
 
     const TOKEN: &str = concat!("ghp", "_4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T");
     const PRESET: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/preset.toml");

@@ -67,4 +67,4 @@ that names a commit, `{ type: "staged" }` or
 in UTF-16 code units, `secret`, its SHA-256 `digest`, and `commit` for history scans. Errors are
 `H56mError`.
 
-This skill describes [`src/app/index.ts`](../../src/app/index.ts) and [`src/shared/config/types.ts`](../../src/shared/config/types.ts).
+This skill describes [`src/index.ts`](../../src/index.ts) and [`src/config/types.ts`](../../src/config/types.ts).

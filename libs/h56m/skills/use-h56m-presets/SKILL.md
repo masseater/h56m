@@ -41,4 +41,4 @@ when scanning from code.
 - A preset file is a Betterleaks TOML file, so a project can also point `extend.path` at its own
   file, which may extend a preset in turn.
 
-This skill describes [`src/app/presets.ts`](../../src/app/presets.ts).
+This skill describes [`src/presets/index.ts`](../../src/presets/index.ts).

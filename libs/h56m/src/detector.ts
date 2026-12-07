@@ -1,12 +1,12 @@
 import { callAddon, traceparent } from "@masseater.dev/lint-host";
 import { Effect, Option, Schema } from "effect";
 
-import { FindingSchema } from "#/shared/config/index.ts";
-import type { DetectorConfig, Finding, GitSource, H56mConfig } from "#/shared/config/index.ts";
-import { failedWith } from "#/shared/lib/errors.ts";
-import type { H56mError } from "#/shared/lib/errors.ts";
-import { native } from "#/shared/native/index.ts";
-import type { NativeDetector } from "#/shared/native/index.ts";
+import { FindingSchema } from "#/config/index.ts";
+import type { DetectorConfig, Finding, GitSource, H56mConfig } from "#/config/index.ts";
+import { failedWith } from "#/errors.ts";
+import type { H56mError } from "#/errors.ts";
+import { native } from "#/native/index.ts";
+import type { NativeDetector } from "#/native/index.ts";
 
 const ONE_FILE = 1;
 const WHOLE_REPOSITORY = 0;

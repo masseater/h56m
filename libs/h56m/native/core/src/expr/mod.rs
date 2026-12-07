@@ -6,7 +6,7 @@ use aho_corasick::AhoCorasick;
 use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 
-use crate::shared::text;
+use crate::text;
 
 #[derive(Debug, Clone)]
 pub enum Value {
