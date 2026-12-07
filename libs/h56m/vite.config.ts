@@ -20,6 +20,7 @@ export default defineConfig({
   plugins: [otlp()],
   test: {
     include: ["src/**/*.test.ts"],
+    pool: "threads",
     testTimeout: 120_000,
   },
 });
