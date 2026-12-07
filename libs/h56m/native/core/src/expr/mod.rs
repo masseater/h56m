@@ -81,6 +81,8 @@ pub enum Op {
     Div,
     Rem,
     Contains,
+    StartsWith,
+    EndsWith,
     Matches,
     In,
     Coalesce,
@@ -308,6 +310,8 @@ impl Parser {
             Tok::Sym(">") => (Op::Gt, 5),
             Tok::Sym(">=") => (Op::Ge, 5),
             Tok::Ident(w) if w == "contains" => (Op::Contains, 5),
+            Tok::Ident(w) if w == "startsWith" => (Op::StartsWith, 5),
+            Tok::Ident(w) if w == "endsWith" => (Op::EndsWith, 5),
             Tok::Ident(w) if w == "matches" => (Op::Matches, 5),
             Tok::Ident(w) if w == "in" => (Op::In, 5),
             Tok::Sym("+") => (Op::Add, 6),
@@ -706,6 +710,8 @@ impl Env<'_, '_> {
             Op::Div => Value::Float(a.num()? / b.num()?),
             Op::Rem => Value::Int(a.int()? % b.int()?),
             Op::Contains => Value::Bool(a.str()?.contains(b.str()?)),
+            Op::StartsWith => Value::Bool(a.str()?.starts_with(b.str()?)),
+            Op::EndsWith => Value::Bool(a.str()?.ends_with(b.str()?)),
             Op::Matches => Value::Bool(joined_regex(&[b.str()?])?.is_match(a.str()?)),
             Op::In => match &b {
                 Value::List(items) => Value::Bool(items.iter().any(|item| equal(item, &a))),
@@ -940,6 +946,14 @@ mod tests {
         let source = r#"matchesAny(attributes["path"], [`^src/`]) and containsAny(finding.secret, ["EXAMPLE"])"#;
         assert!(run(source, "my-example-key").0);
         assert!(!run(source, "real").0);
+    }
+
+    #[test]
+    fn compares_prefixes_and_suffixes() {
+        let source = r#"lower(finding.secret) endsWith "-vector.upstash.io" && finding.secret startsWith "https://""#;
+        assert!(run(source, "https://x-VECTOR.upstash.io").0);
+        assert!(!run(source, "https://x.upstash.io").0);
+        assert!(!run(source, "http://x-vector.upstash.io").0);
     }
 
     #[test]

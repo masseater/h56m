@@ -1,5 +1,5 @@
 Betterleaks (MIT)
-https://github.com/betterleaks/betterleaks/blob/e07e69ba6a441313529b3e72be43ffdcc62bdf86/LICENSE
+https://github.com/betterleaks/betterleaks/blob/768c4b6a5c6fd9a85bff89435fa4750dd2d814fa/LICENSE
 
 MIT License
 

@@ -1,6 +1,6 @@
 {
   "name": "@r_masseater/h56m",
-  "version": "0.5.7",
+  "version": "0.6.0",
   "description": "A secret scanner engine written in Rust that scans git history, the staged changes or any text with Betterleaks-format rules from a preset, configured from vite.config.ts.",
   "keywords": [
     "betterleaks",
@@ -100,9 +100,9 @@
   },
   "upstream": {
     "github:betterleaks/betterleaks": {
-      "reviewed": "2.0.0-rc.9",
+      "reviewed": "2.0.0-rc.17",
       "verdict": "adopted",
-      "reason": "The matching engine and the rule tests follow Betterleaks at commit e07e69b (v2.0.0-rc.9), which the catalog pins."
+      "reason": "The matching engine and the rule tests follow Betterleaks at commit 768c4b6 (v2.0.0-rc.17)."
     }
   }
 }

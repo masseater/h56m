@@ -2043,6 +2043,23 @@ entropy(finding["secret"]) < 3.5 || tokenRatio(finding["secret"]) >= 2.5
 '''
 
 [[rules]]
+id = "composio-api-key"
+description = "Detected a Composio API key, which may allow unauthorized access to AI agent integrations and external connected services."
+regex = '''(?i:(?:composio)(?:[ \t\w.-]{0,20})[\s'"]{0,3})(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}(ak_[A-Za-z0-9]{20})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "high"
+keywords = ["composio"]
+validate = '''
+let r = http.get("https://backend.composio.dev/api/v3.1/toolkits/categories", {"x-api-key": finding["secret"]});
+(r.status in [200]) ? {"result": "valid"} :
+(r.status in [403]) ? {"result": "valid"} :
+(r.status in [401]) ? {"result": "invalid"} :
+validate.unknown(r)
+'''
+filter = '''
+entropy(finding["secret"]) <= 3.5
+'''
+
+[[rules]]
 id = "configcat-sdk-key"
 description = "Detected a ConfigCat SDK key, which may allow access to feature flag configuration data."
 regex = '''(?i)(?:configcat)(?:[ \t\w.-]{0,20})[\s'"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}([A-Za-z0-9_-]{22}/[A-Za-z0-9_-]{22})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
@@ -2136,11 +2153,58 @@ entropy(finding["secret"]) < 4.0
 [[rules]]
 id = "coveralls-personal-api-token"
 description = "Detected a Coveralls personal API token, which may expose repository coverage data."
-regex = '''(?i)(?:coveralls)(?:[ \t\w.-]{0,20})[\s'"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}([A-Za-z0-9-]{37})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+regex = '''(?i)(?:coveralls)(?:[ \t\w.-]{0,20})[\s'"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}([A-Za-z0-9-]{36,37})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
 confidence = "medium"
 keywords = ["coveralls"]
+validate = '''
+let r = http.get("https://coveralls.io/api/repos", {
+  "Authorization": "token " + finding["secret"],
+  "Accept": "application/json"
+});
+let body = type(r.json) == "map" ? r.json : {};
+
+r.status == 200 && type(body?.repos) == "array" ? {
+  "result": "valid"
+} : r.status == 403 && body?.error == "Forbidden" ? {
+  "result": "invalid",
+  "reason": "Unauthorized"
+} : validate.unknown(r)
+'''
 filter = '''
 entropy(finding["secret"]) < 3.5 || tokenRatio(finding["secret"]) >= 2.5
+'''
+
+[[rules]]
+id = "coveralls-repo-token"
+description = "Detected a Coveralls repository token, which may allow uploading coverage reports or viewing private repository coverage data."
+regex = '''(?i:(?:coveralls)(?:[ \t\w.-]{0,20})[\s'"]{0,3})(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}([A-Za-z0-9]{33})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "medium"
+keywords = ["coveralls"]
+validate = '''
+let r = http.post("https://coveralls.io/api/v1/jobs", {"Content-Type": "multipart/form-data; boundary=betterleaks"}, "--betterleaks\r\nContent-Disposition: form-data; name=\"json_file\"; filename=\"json_file.json\"\r\nContent-Type: application/json\r\n\r\n{\"repo_token\": \"" + finding["secret"] + "\", \"source_files\": \"invalid_type_string\"}\r\n--betterleaks--\r\n");
+(r.status in [500] && r.body contains "Build processing error.") ? {"result": "valid"} :
+(r.status in [422] && r.body contains "Couldn't find a repository matching this job.") ? {"result": "invalid"} :
+validate.unknown(r)
+'''
+filter = '''
+entropy(finding["secret"]) <= 3.5
+'''
+
+[[rules]]
+id = "coveralls-repo-token-coveralls-yml"
+description = "Detected a Coveralls repository token, which may allow uploading coverage reports or viewing private repository coverage data."
+regex = '''\b(?i:(?:repo_token)(?:[ \t\w.-]{0,20})[\s'"]{0,3})(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}([A-Za-z0-9]{33})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+path = '''(?i)(?:^|/|!)\.coveralls\.yml$'''
+confidence = "medium"
+keywords = ["repo_token"]
+validate = '''
+let r = http.post("https://coveralls.io/api/v1/jobs", {"Content-Type": "multipart/form-data; boundary=betterleaks"}, "--betterleaks\r\nContent-Disposition: form-data; name=\"json_file\"; filename=\"json_file.json\"\r\nContent-Type: application/json\r\n\r\n{\"repo_token\": \"" + finding["secret"] + "\", \"source_files\": \"invalid_type_string\"}\r\n--betterleaks--\r\n");
+(r.status in [500] && r.body contains "Build processing error.") ? {"result": "valid"} :
+(r.status in [422] && r.body contains "Couldn't find a repository matching this job.") ? {"result": "invalid"} :
+validate.unknown(r)
+'''
+filter = '''
+entropy(finding["secret"]) <= 3.5
 '''
 
 [[rules]]
@@ -2344,6 +2408,38 @@ let r = http.get("https://api.astra.datastax.com/v2/tokens", {
 '''
 filter = '''
 entropy(finding["secret"]) < 4.0
+'''
+
+[[rules]]
+id = "daytona-api-key"
+description = "Detected a Daytona API key, which may allow access to Daytona workspace management and development environment orchestration."
+regex = '''\b(dtn_[a-f0-9]{64})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "high"
+keywords = ["dtn_"]
+validate = '''
+let r = http.get("https://app.daytona.io/api/api-keys/current", {"Authorization": "Bearer " + finding["secret"]});
+(r.status in [200]) ? {
+    "result": "valid",
+    "analysis": {
+      "user_id": string(r.json?.userId ?? ""),
+      "organization_id": string(r.json?.organizationId ?? ""),
+    }
+  } :
+(r.status in [401]) ? {"result": "invalid"} :
+validate.unknown(r)
+'''
+analyze = '''
+let input = validation.analysis;
+{
+  "identity": {
+    "id": input["user_id"] ?? "",
+    "account": {"id": input["organization_id"] ?? ""}
+  },
+  "capabilities": []
+}
+'''
+filter = '''
+entropy(finding["secret"]) <= 3.5
 '''
 
 [[rules]]
@@ -2567,6 +2663,23 @@ entropy(finding["secret"]) < 3.5 || tokenRatio(finding["secret"]) >= 2.5
 '''
 
 [[rules]]
+id = "discord-webhook-url"
+description = "Detected a Discord webhook URL. Anyone who holds it can post messages to the channel it belongs to."
+regex = '''(?i)https?://(?:(?:canary|ptb)\.)?discord(?:app)?\.com/api(?:/v[0-9]{1,2})?/webhooks/(?P<discord_webhook_id>[0-9]{17,19})/([a-z0-9_\-]{68})(?:[^a-z0-9_\-]|$)'''
+valueGroup = 2
+confidence = "high"
+keywords = ["discord.com", "discordapp.com"]
+validate = '''
+let r = http.get("https://discord.com/api/webhooks/" + finding["captures"].discord_webhook_id + "/" + finding["secret"], {});
+(r.status in [200]) ? {"result": "valid"} :
+(r.status in [401, 404]) ? {"result": "invalid"} :
+validate.unknown(r)
+'''
+filter = '''
+entropy(finding["secret"]) <= 3.5
+'''
+
+[[rules]]
 id = "disqus-api-key"
 description = "Detected a Disqus API key, which may expose Disqus thread and account data."
 regex = '''(?i)(?:disqus)(?:[ \t\w.-]{0,20})[\s'"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}([a-z0-9]{64})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
@@ -2694,6 +2807,22 @@ confidence = "high"
 keywords = ["dt0c01."]
 filter = '''
 entropy(finding["secret"]) <= 4.0
+'''
+
+[[rules]]
+id = "e2b-api-key"
+description = "Detected an E2B API key, which may allow unauthorized provisioning and management of E2B sandboxes."
+regex = '''\b(e2b_[a-f0-9]{40})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "high"
+keywords = ["e2b_"]
+validate = '''
+let r = http.get("https://api.e2b.app/v2/templates?" + "limit=1", {"X-API-Key": finding["secret"]});
+(r.status in [200]) ? {"result": "valid"} :
+(r.status in [401]) ? {"result": "invalid"} :
+validate.unknown(r)
+'''
+filter = '''
+entropy(finding["secret"]) <= 3.0
 '''
 
 [[rules]]
@@ -3099,6 +3228,22 @@ confidence = "high"
 keywords = ["finnhub"]
 filter = '''
 entropy(finding["secret"]) < 3.0 || tokenRatio(finding["secret"]) >= 2.5
+'''
+
+[[rules]]
+id = "firecrawl-api-key"
+description = "Detected a Firecrawl API key, which may allow unauthorized web scraping, crawling, and account credit usage."
+regex = '''\b(fc-[a-f0-9]{32})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "high"
+keywords = ["fc-"]
+validate = '''
+let r = http.get("https://api.firecrawl.dev/v2/team/credit-usage", {"Authorization": "Bearer " + finding["secret"]});
+(r.status in [200]) ? {"result": "valid"} :
+(r.status in [401]) ? {"result": "invalid"} :
+validate.unknown(r)
+'''
+filter = '''
+entropy(finding["secret"]) <= 3.0
 '''
 
 [[rules]]
@@ -3517,7 +3662,8 @@ matchesAny(finding["secret"], [`^[a-zA-Z_.-]+$`, `^(?:ecdh|ecdsa)-sha2-nistp\d+$
   `^public-token-live-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`,
   `^pdl_sdbx_apikey_[a-z\d]{26}_[a-zA-Z\d]{22}_[a-zA-Z\d]{3}$`,
   `^8c6803164dbc395fb7131c9d54843627$`,
-  `^6fe4476ee5a1832882e326b506d14126$`
+  `^6fe4476ee5a1832882e326b506d14126$`,
+  `^ck_pub_[a-zA-Z0-9]{32}$`
 ])
 || (matchesAny(finding["secret"], [`^pk_test_[A-Za-z0-9]{24}(?:[A-Za-z0-9]{10})?(?:[A-Za-z0-9]{65})?$`]) && containsAny(providerMatchContext, ["stripe", "woo", "wcm"]))
 || (matchesAny(finding["secret"], [`^rk_test_[A-Za-z0-9]{24}(?:[A-Za-z0-9]{10})?(?:[A-Za-z0-9]{65})?$`]) && containsAny(providerMatchContext, ["stripe"]))
@@ -3562,6 +3708,7 @@ matchesAny(finding["secret"], [`^[a-zA-Z_.-]+$`, `^(?:ecdh|ecdsa)-sha2-nistp\d+$
 || (matchesAny(finding["secret"], [`^test_[a-zA-Z0-9]{27}$`]) && containsAny(providerMatchContext, ["paddle"]))
 || (matchesAny(finding["secret"], [`^live_[a-zA-Z0-9]{27}$`]) && containsAny(providerMatchContext, ["paddle"]))
 || (matchesAny(finding["secret"], [`^pk_live_[0-9A-F]{16}$`]) && containsAny(providerMatchContext, ["magic"]))
+|| (matchesAny(finding["secret"], [`^pk_(?:test|live)_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`]) && containsAny(providerMatchContext, ["revert"]))
 )
 )
 '''
@@ -3909,6 +4056,36 @@ entropy(finding["secret"]) < 3.3 || tokenRatio(finding["secret"]) >= 2.5
 '''
 
 [[rules]]
+id = "github-app-client-id"
+description = "Detected a GitHub Client ID, used to identify New GitHub OAuth or New/Legacy GitHub App integrations."
+regex = '''(?i)\b((?:Iv1\.[0-9a-f]{16}|[IO]v23[A-Za-z0-9]{16}))(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "medium"
+keywords = ["iv1.", "iv23", "ov23"]
+skipReport = true
+filter = '''
+entropy(finding["secret"]) <= 3.0
+'''
+
+[[rules]]
+id = "github-app-client-secret"
+description = "Detected a GitHub Client Secret, which may compromise GitHub New OAuth or New/Legacy GitHub App integrations."
+regex = '''(?i:(?:(?:client)?[_.-]?(?:token|key|secret|password))(?:[ \t\w.-]{0,20})[\s'"]{0,3})(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}([0-9a-fA-F]{40})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "medium"
+keywords = ["iv1.", "iv23", "ov23"]
+validate = '''
+let base_url = env.getOrDefault("GITHUB_BASE_URL", "https://api.github.com");
+let client_id = components["github-app-client-id"]?.secret ?? "";
+let r = http.post(base_url + "/applications/" + client_id + "/token", {"Accept": "application/vnd.github+json", "Content-Type": "application/json", "Authorization": "Basic " + base64.encode(bytes(client_id + ":" + finding["secret"]))}, "{\"access_token\":\"gho_dummy000000000000000000000000000000\"}");
+(r.status == 404 && r.json?.message == "Not Found" && string(r.json?.documentation_url ?? "") contains "oauth-applications#check-a-token") ? {"result": "valid"} :
+(r.status == 401 && r.json?.message == "Bad credentials") ? {"result": "invalid"} :
+validate.unknown(r)
+'''
+filter = '''
+entropy(finding["secret"]) <= 3.0
+'''
+components = [{ id = "github-app-client-id", within = "5L" }]
+
+[[rules]]
 id = "github-app-token"
 description = "Identified a GitHub App Token, which may compromise GitHub application integrations and source code security."
 regex = '''(?:ghu|ghs)_[0-9a-zA-Z]{36}'''
@@ -4014,6 +4191,44 @@ r.status == 202 ? {
 filter = '''
 entropy(finding["secret"]) <= 3.0
 '''
+
+[[rules]]
+id = "github-legacy-oauth-client-id"
+description = "Detected a legacy GitHub OAuth app client ID."
+regex = '''(?im)(?:^|[^\w.\-\r\n])(?:(?:[a-z0-9]+[_.-]+)*(?:github|gh)[a-z0-9_.-]*(?:client|id|app|key)[a-z0-9_.-]*|client[_.-]*id)["'\x60]?[ \t]*(?:\?=|:{1,3}=|=>|\|\||[=:>,])[ \t]*(?:"([0-9a-f]{20})"|'([0-9a-f]{20})'|\x60([0-9a-f]{20})\x60|([0-9a-f]{20})(?:[\s,;)}\]]|$))'''
+confidence = "medium"
+keywords = ["github"]
+skipReport = true
+filter = '''
+matchesAny(finding["match"], [`(?i)^[^\w]?client[_.-]*id["'\x60]?[ \t]*(?:\?=|:{1,3}=|=>|\|\||[=:>,])`]) && (
+  let raw = finding["fragment_raw"];
+  let nearby = raw[max(finding["match_start_idx"] - 300, 0):min(finding["match_end_idx"] + 300, len(raw))];
+  !matchesAny(nearby, [`(?i)(?:\bgithub\.com/login/oauth/|(?:^|[^\w.-])(?:(?:github|gh)|(?:[a-z0-9]+[_.-]+)*(?:github|gh)[a-z0-9_.-]*(?:client|id|app|key)[a-z0-9_.-]*|(?:[a-z0-9]+[_.-]+)*(?:github|gh)[a-z0-9_.-]*(?:secret|token)[a-z0-9_.-]*)(?:$|[^\w.-]))`])
+)
+'''
+
+[[rules]]
+id = "github-legacy-oauth-client-secret"
+description = "Detected a legacy GitHub OAuth app client secret paired with a nearby client ID."
+regex = '''(?im)(?:^|[^\w.\-\r\n])(?:(?:[a-z0-9]+[_.-]+)*(?:github|gh)[a-z0-9_.-]*(?:secret|token)[a-z0-9_.-]*|client[_.-]*(?:secret|token))["'\x60]?[ \t]*(?:\?=|:{1,3}=|=>|\|\||[=:>,])[ \t]*(?:"([0-9a-f]{40})"|'([0-9a-f]{40})'|\x60([0-9a-f]{40})\x60|([0-9a-f]{40})(?:[\s,;)}\]]|$))'''
+confidence = "medium"
+keywords = ["github"]
+validate = '''
+let base_url = env.getOrDefault("GITHUB_BASE_URL", "https://api.github.com");
+let client_id = components["github-legacy-oauth-client-id"]?.secret ?? "";
+let r = http.post(base_url + "/applications/" + client_id + "/token", {"Accept": "application/vnd.github+json", "Content-Type": "application/json", "Authorization": "Basic " + base64.encode(bytes(client_id + ":" + finding["secret"]))}, "{\"access_token\":\"gho_dummy000000000000000000000000000000\"}");
+(r.status == 404 && r.json?.message == "Not Found" && string(r.json?.documentation_url ?? "") contains "oauth-applications#check-a-token") ? {"result": "valid"} :
+(r.status == 401 && r.json?.message == "Bad credentials") ? {"result": "invalid"} :
+validate.unknown(r)
+'''
+filter = '''
+matchesAny(finding["match"], [`(?i)^[^\w]?client[_.-]*(?:secret|token)["'\x60]?[ \t]*(?:\?=|:{1,3}=|=>|\|\||[=:>,])`]) && (
+  let raw = finding["fragment_raw"];
+  let nearby = raw[max(finding["match_start_idx"] - 300, 0):min(finding["match_end_idx"] + 300, len(raw))];
+  !matchesAny(nearby, [`(?i)(?:\bgithub\.com/login/oauth/|(?:^|[^\w.-])(?:(?:github|gh)|(?:[a-z0-9]+[_.-]+)*(?:github|gh)[a-z0-9_.-]*(?:client|id|app|key)[a-z0-9_.-]*|(?:[a-z0-9]+[_.-]+)*(?:github|gh)[a-z0-9_.-]*(?:secret|token)[a-z0-9_.-]*)(?:$|[^\w.-]))`])
+)
+'''
+components = [{ id = "github-legacy-oauth-client-id", within = "5L" }]
 
 [[rules]]
 id = "github-oauth"
@@ -5191,7 +5406,7 @@ entropy(finding["secret"]) < 3.0 || tokenRatio(finding["secret"]) >= 2.5
 [[rules]]
 id = "influxdb-api-token"
 description = "Detected an InfluxDB API token, which may allow unauthorized access to time-series data and InfluxDB organization resources."
-regex = '''(?i)(?:\binflux(?:db)?\b(?:.|[\n\r]){0,64}?\b(?:token|api[_-]?key)\b(?:.|[\n\r]){0,32}?)[=:"'\s]{1,8}([A-Za-z0-9+/=_-]{88,})(?:\\?['"\x60]|[\s;]|\\[nr]|$)'''
+regex = '''(?i)(?:\binflux(?:db)?(?:.|[\n\r]){0,64}?(?:\b|_)(?:token|api[_-]?key)\b(?:.|[\n\r]){0,32}?)[=:"'\s]{1,8}([A-Za-z0-9+/=_-]{88,})(?:\\?['"\x60]|[\s;]|\\[nr]|$)'''
 confidence = "high"
 keywords = ["influx"]
 validate = '''
@@ -5235,6 +5450,23 @@ description = "Detected an Infracost API Token, risking unauthorized access to c
 regex = '''\b(ico-[a-zA-Z0-9]{32})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
 confidence = "high"
 keywords = ["ico-"]
+filter = '''
+entropy(finding["secret"]) <= 3.0
+'''
+
+[[rules]]
+id = "infura-api-key"
+description = "Detected an Infura API key, which may allow access to Infura RPC services and consume project quota."
+regex = '''(?i:(?:infura)(?:[ \t\w.-]{0,20})[\s'"]{0,3})(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}([0-9a-fA-F]{32})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "medium"
+keywords = ["infura"]
+validate = '''
+let r = http.get("https://mainnet.infura.io/v3/" + finding["secret"], {});
+(r.status in [200]) ? {"result": "valid"} :
+(r.status in [403]) ? {"result": "valid"} :
+(r.status in [401]) ? {"result": "invalid"} :
+validate.unknown(r)
+'''
 filter = '''
 entropy(finding["secret"]) <= 3.0
 '''
@@ -6122,6 +6354,38 @@ entropy(finding["secret"]) < 4 || len(payload) % 4 == 1 ||
 '''
 
 [[rules]]
+id = "maptiler-api-key"
+description = "Detected a MapTiler API key, which may allow access to MapTiler Cloud mapping and tile APIs."
+regex = '''(?i:(?:maptiler|map_tiler|map\-tiler)(?:[ \t\w.-]{0,20})[\s'"]{0,3})(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}([A-Za-z0-9]{20})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "medium"
+keywords = ["maptiler", "map_tiler", "map-tiler"]
+validate = '''
+let r = http.get("https://api.maptiler.com/weather/latest.json?" + "key=" + strings.urlQueryEscape(finding["secret"]), {});
+(r.status in [200]) ? {"result": "valid"} :
+(r.status in [403]) ? {"result": "invalid"} :
+validate.unknown(r)
+'''
+filter = '''
+entropy(finding["secret"]) <= 3.0
+'''
+
+[[rules]]
+id = "maptiler-api-key-url"
+description = "Detected a MapTiler API key, which may allow access to MapTiler Cloud mapping and tile APIs."
+regex = '''(?i:\b(?:[a-z0-9-]+\.)*maptiler\.com)(?::[0-9]{1,5})?(?:/[^\s'\"\x60<>?#]{0,300})?\?(?:[^\s'\"\x60<>#]{0,300}&)?(?i:key)=([A-Za-z0-9]{20})(?:[&#'\"\x60\s\\)]|$)'''
+confidence = "medium"
+keywords = ["maptiler.com"]
+validate = '''
+let r = http.get("https://api.maptiler.com/weather/latest.json?" + "key=" + strings.urlQueryEscape(finding["secret"]), {});
+(r.status in [200]) ? {"result": "valid"} :
+(r.status in [403]) ? {"result": "invalid"} :
+validate.unknown(r)
+'''
+filter = '''
+entropy(finding["secret"]) <= 3.0
+'''
+
+[[rules]]
 id = "mattermost-access-token"
 description = "Identified a Mattermost Access Token, which may compromise team communication channels and data privacy."
 regex = '''(?i)(?:mattermost)(?:[ \t\w.-]{0,20})[\s'"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}([a-z0-9]{26})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
@@ -6713,6 +6977,39 @@ confidence = "high"
 keywords = ["nvapi-"]
 filter = '''
 entropy(finding["secret"]) <= 3.5
+'''
+
+[[rules]]
+id = "nx-cloud-access-token"
+description = "Detected an Nx Cloud access token, which may allow access to remote computation caching and workspace task execution in Nx Cloud."
+regex = '''(?i:(?:nxcloud|nx_cloud|nx\-cloud)(?:[ \t\w.-]{0,20})[\s'"]{0,3})(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}((?:[A-Za-z0-9+/=]{64}|[A-Za-z0-9+/=]{56}))(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "high"
+keywords = ["nxcloud", "nx_cloud", "nx-cloud"]
+validate = '''
+let r = http.get("https://cloud.nx.app/nx-cloud/data/v1/cipes?" + "limit=1", {"Authorization": "Bearer " + finding["secret"], "User-Agent": "Go-http-client/1.1"});
+(r.status in [200] && (r.json?.items ?? "") != "") ? {"result": "valid"} :
+(r.status in [401]) ? {"result": "invalid"} :
+validate.unknown(r)
+'''
+filter = '''
+entropy(finding["secret"]) <= 4.0
+'''
+
+[[rules]]
+id = "nx-cloud-access-token-nx-json"
+description = "Detected an Nx Cloud access token, which may allow access to remote computation caching and workspace task execution in Nx Cloud."
+regex = '''\b(?i:(?:accesstoken)(?:[ \t\w.-]{0,20})[\s'"]{0,3})(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}((?:[A-Za-z0-9+/=]{64}|[A-Za-z0-9+/=]{56}))(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+path = '''(?i)(?:^|/)nx\.json$'''
+confidence = "high"
+keywords = ["accesstoken"]
+validate = '''
+let r = http.get("https://cloud.nx.app/nx-cloud/data/v1/cipes?" + "limit=1", {"Authorization": "Bearer " + finding["secret"], "User-Agent": "Go-http-client/1.1"});
+(r.status in [200] && (r.json?.items ?? "") != "") ? {"result": "valid"} :
+(r.status in [401]) ? {"result": "invalid"} :
+validate.unknown(r)
+'''
+filter = '''
+entropy(finding["secret"]) <= 4.0
 '''
 
 [[rules]]
@@ -7543,6 +7840,23 @@ let capabilities = analysis.capabilities({
     "scoped_teams": input["scoped_teams"] ?? [], "scoped_organizations": input["scoped_organizations"] ?? [], "expires_at": input["expires_at"]}), {#[1] != nil && #[1] != "" && #[1] != []})),
   "capabilities": capabilities
 }
+'''
+revoke = '''
+!(finding.secret startsWith "phx_") ? {
+  "result": "error", "reason": "Expected a PostHog personal API key starting with phx_"
+} : (
+  let headers = {"Content-Type": "application/json"};
+  let payload = toJSON({"token": finding.secret});
+  let us = http.post("https://app.posthog.com/api/revoke_leaked_key", headers, payload);
+  let tryEU = us.status == 200 && type(us.json) == "map" && us.json?.found == false && us.json?.type == nil;
+  let r = tryEU ? http.post("https://eu.posthog.com/api/revoke_leaked_key", headers, payload) : us;
+  let body = type(r.json) == "map" ? r.json : {};
+  r.status != 200 ? revoke.unknown(r) :
+  body?.found == true && body?.type == "personal_api_key" ? {"result": "revoked"} :
+  tryEU && body?.found == false && body?.type == nil ? {
+    "result": "unknown", "reason": "Neither PostHog region found this key"
+  } : {"result": "unknown", "reason": "PostHog did not confirm personal API key revocation"}
+)
 '''
 filter = '''
 entropy(finding["secret"]) <= 3.0
@@ -9292,6 +9606,24 @@ entropy(finding["secret"]) < 3.5
 '''
 
 [[rules]]
+id = "tavily-api-key"
+description = "Detected a Tavily API key, which may allow access to Tavily AI search APIs and account usage details."
+regex = '''\b((?:tvly-[A-Za-z0-9]{32}|tvly-[A-Za-z0-9]{6}-[A-Za-z0-9]{42}))(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "high"
+keywords = ["tvly-"]
+validate = '''
+let r = http.get("https://api.tavily.com/usage", {"Authorization": "Bearer " + finding["secret"]});
+(r.status in [200]) ? {
+    "result": "valid"
+  } :
+(r.status in [401]) ? {"result": "invalid"} :
+validate.unknown(r)
+'''
+filter = '''
+entropy(finding["secret"]) <= 3.5
+'''
+
+[[rules]]
 id = "telegram-bot-api-token"
 description = "Detected a Telegram Bot API Token, risking unauthorized bot operations and message interception on Telegram."
 regex = '''(?i)(?:telegr)(?:[ \t\w.-]{0,20})[\s'"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}([0-9]{5,16}:(?-i:A)[a-z0-9_\-]{34})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
@@ -9395,6 +9727,38 @@ confidence = "medium"
 keywords = ["travis"]
 filter = '''
 entropy(finding["secret"]) < 3.0 || tokenRatio(finding["secret"]) >= 2.5
+'''
+
+[[rules]]
+id = "tuist-api-token"
+description = "Detected a Tuist API token, which may allow access to Tuist Cloud projects, builds, and preview updates."
+regex = '''\b(tuist_[0-9a-zA-Z]{8}-[0-9a-zA-Z]{4}-[0-9a-zA-Z]{4}-[0-9a-zA-Z]{4}-[0-9a-zA-Z]{12}_[A-Za-z0-9+/=]{8,28})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "high"
+keywords = ["tuist_"]
+validate = '''
+let r = http.get("https://tuist.dev/api/projects/betterleaks-probe/betterleaks-probe/previews/tracks", {"Authorization": "Bearer " + finding["secret"]});
+(r.status in [404]) ? {"result": "valid"} :
+(r.status in [401]) ? {"result": "invalid"} :
+validate.unknown(r)
+'''
+filter = '''
+entropy(finding["secret"]) <= 3.8
+'''
+
+[[rules]]
+id = "tumblr-api-key"
+description = "Detected a Tumblr API key, which may allow unauthorized access to read and query Tumblr blog and API data."
+regex = '''(?i:(?:tumblr)(?:[ \t\w.-]{0,20})[\s'"]{0,3})(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}([A-Za-z0-9]{50})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "medium"
+keywords = ["tumblr"]
+validate = '''
+let r = http.get("https://api.tumblr.com/v2/blog/staff.tumblr.com/info?" + "api_key=" + strings.urlQueryEscape(finding["secret"]), {});
+(r.status in [200]) ? {"result": "valid"} :
+(r.status in [401]) ? {"result": "invalid"} :
+validate.unknown(r)
+'''
+filter = '''
+entropy(finding["secret"]) <= 3.5
 '''
 
 [[rules]]
@@ -9587,9 +9951,85 @@ entropy(finding["secret"]) < 3.5 || tokenRatio(finding["secret"]) >= 2.5
 '''
 
 [[rules]]
+id = "upstash-blob-token.1"
+description = "Upstash Blob bucket token, which may grant access to a Blob bucket."
+regex = '''\b(AgAkADAM[A-Za-z0-9+/_-]{128})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "high"
+keywords = ["agakadam"]
+validate = '''
+let r = http.post("https://blob.upstash.io/v1/presign", {
+  "Authorization": "Bearer " + finding.secret,
+  "Content-Type": "application/json"
+}, "{"); r.status == 400 && r.json?.error == "body must be JSON" ? {"result": "valid"} :
+  r.status == 401 ? {"result": "invalid", "reason": "Unauthorized"} : validate.unknown(r)
+'''
+
+[[rules]]
+id = "upstash-box-api-key.1"
+description = "Upstash Box API key, which may allow access to cloud sandboxes."
+regex = '''\b(box_[0-9a-f]{64})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "high"
+keywords = ["box_"]
+validate = '''
+let r = http.get("https://us-east-1.box.upstash.com/v2/box", {
+  "X-Box-Api-Key": finding.secret,
+  "Accept": "application/json"
+}); r.status == 200 && type(r.json) == "array" ? {"result": "valid"} :
+  r.status == 401 ? {"result": "invalid", "reason": "Unauthorized"} : validate.unknown(r)
+'''
+filter = '''
+entropy(finding["secret"]) < 3.0
+'''
+
+[[rules]]
+id = "upstash-developer-api-key.1"
+description = "Upstash Developer API key, which may grant management access to Upstash services."
+regex = '''(?i)(?:upstash[_. -](?:developer[_. -])?api[_. -](?:key|token))(?:[ \t\w.-]{0,20})[\s'"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}((?:[a-z0-9_+%.-]+@[a-z0-9-]+(?:[.][a-z0-9-]+)+:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:[a-z0-9+/]{4}){14,100}(?:[a-z0-9+/]{2}==|[a-z0-9+/]{3}=)?))(?:\\?['"\x60]|[\s;)]|\\[nr]|$)|(?i:\bhttps://api\.upstash\.com(?:[/\s'"\x60?#]|$)[\s\S]{0,300}?\b(?:([a-z0-9_+%.-]+@[a-z0-9-]+(?:[.][a-z0-9-]+)+:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|basic[ \t]+((?:[a-z0-9+/]{4}){14,100}(?:[a-z0-9+/]{2}==|[a-z0-9+/]{3}=)?))(?:[\s'"\x60,;)}\]]|$))|(?i:\b(?:([a-z0-9_+%.-]+@[a-z0-9-]+(?:[.][a-z0-9-]+)+:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|basic[ \t]+((?:[a-z0-9+/]{4}){14,100}(?:[a-z0-9+/]{2}==|[a-z0-9+/]{3}=)?))(?:[\s'"\x60,;)}\]]|$)[\s\S]{0,300}?\bhttps://api\.upstash\.com(?:[/\s'"\x60?#]|$))'''
+confidence = "high"
+keywords = ["upstash"]
+validate = '''
+let secret = finding.secret;
+let auth = secret contains ":" ? base64.encode(bytes(secret)) : secret;
+let r = http.get("https://api.upstash.com/v2/teams", {
+  "Authorization": "Basic " + auth,
+  "Accept": "application/json"
+}); r.status == 200 && type(r.json) == "array" ? {"result": "valid"} :
+  r.status == 401 ? {"result": "invalid", "reason": "Unauthorized"} : validate.unknown(r)
+'''
+filter = '''
+let secret = finding.secret;
+let decoded = secret contains ":" ? secret : fromBase64(secret);
+!(decoded matches '(?i)^[a-z0-9_+%.-]+@[a-z0-9-]+(?:[.][a-z0-9-]+)+:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') || entropy(split(decoded, ":")[1]) < 3.0
+'''
+
+[[rules]]
+id = "upstash-qstash-signing-key.1"
+description = "Upstash QStash current or next signing key, used to verify messages and Workflow requests."
+regex = '''\b(sig_[A-Za-z0-9]{27,28})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "high"
+keywords = ["upstash", "qstash"]
+filter = '''
+entropy(finding["secret"]) < 3.5
+'''
+
+[[rules]]
+id = "upstash-qstash-token.1"
+description = "Upstash QStash bearer token, used by QStash and Workflow clients."
+regex = '''\b(eyJVc2VySUQiOi[IJ][A-Za-z0-9_-]{112}(?:=?|[A-Za-z0-9_-]{25}))(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "high"
+keywords = ["upstash", "qstash"]
+validate = '''
+let headers = {"Authorization": "Bearer " + finding.secret, "Accept": "application/json"};
+let r = http.get("https://qstash.upstash.io/v2/schedules", headers);
+let wrongRegion = r.status == 404 && (r.body contains "not found in this region");
+r.status == 200 || wrongRegion ? {"result": "valid"} :
+r.status == 401 ? {"result": "invalid", "reason": "Unauthorized"} : validate.unknown(r)
+'''
+
+[[rules]]
 id = "upstash-redis-rest-token.1"
 description = "Upstash Redis REST token, which may grant read-only or full access to an Upstash database."
-regex = '''(?i:(?:upstash)(?:[ \t\w.-]{0,20})[\s'"]{0,3})(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}((?:[A-Za-z0-9]{32,48}|AYNgAS[A-Za-z0-9+/_-]{26,90}={0,2}))(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+regex = '''(?i:(?:upstash)(?:[ \t\w.-]{0,20})[\s'"]{0,3})(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}((?:[A-Za-z0-9]{32,48}|AYNgAS[A-Za-z0-9+/_-]{26,90}={0,2})|[A-Za-z0-9_\-]{58,100})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
 confidence = "high"
 keywords = ["upstash"]
 validate = '''
@@ -9613,6 +10053,38 @@ components = [{ id = "upstash-redis-rest-url.1", within = "5L" }]
 id = "upstash-redis-rest-url.1"
 description = "Upstash Redis REST URL, used as a component of the Upstash REST-token composite rule."
 regex = '''(?i)\b(https://[a-z0-9][a-z0-9-]{2,63}\.upstash\.io)(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "high"
+keywords = ["upstash.io"]
+skipReport = true
+filter = '''
+lower(finding.secret) endsWith "-vector.upstash.io"
+'''
+
+[[rules]]
+id = "upstash-vector-rest-token.1"
+description = "Upstash Vector REST token, which may grant read-only or full access to a Vector index."
+regex = '''\b(A[A-D][AEIMQUYcgkosw048][FI]M[A-H][A-Za-z0-9+/_-]{74,161}={0,2})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "high"
+keywords = ["upstash"]
+validate = '''
+let endpoint = components["upstash-vector-rest-url.1"]?.secret ?? "";
+endpoint == "" ? {"result": "unknown", "reason": "Missing Vector index URL"} : (
+  let r = http.get(endpoint + "/info", {
+    "Authorization": "Bearer " + finding.secret,
+    "Accept": "application/json"
+  }); r.status == 200 && r.json?.result != nil ? {"result": "valid"} :
+      r.status == 401 || (r.status == 403 && r.json?.error == "Unauthorized: invalid name or password") ?
+        {"result": "invalid", "reason": "Unauthorized"} : validate.unknown(r))
+'''
+filter = '''
+entropy(finding["secret"]) < 3.5
+'''
+components = [{ id = "upstash-vector-rest-url.1", optional = true, within = "5L" }]
+
+[[rules]]
+id = "upstash-vector-rest-url.1"
+description = "Upstash Vector index URL used to validate Vector REST tokens."
+regex = '''(?i)\b(https://[a-z0-9](?:[a-z0-9-]{0,54}[a-z0-9])?-vector\.upstash\.io|https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.vector\.upstash\.io)(?:[/?#\s'"\x60,;)}\]]|$)'''
 confidence = "high"
 keywords = ["upstash.io"]
 skipReport = true
@@ -10369,6 +10841,22 @@ entropy(finding["secret"]) < 3.5 || tokenRatio(finding["secret"]) >= 2.5
 '''
 
 [[rules]]
+id = "zhipu-api-key"
+description = "Detected a Zhipu AI API key, which may allow unauthorized access to BigModel GLM services and resources."
+regex = '''(?i)(?:zhipu|bigmodel)(?:[ \t\w.-]{0,20})[\s'"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}([a-f0-9]{32}\.[A-Za-z0-9]{16,17})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "high"
+keywords = ["zhipu", "bigmodel"]
+validate = '''
+let r = http.get("https://open.bigmodel.cn/api/paas/v4/models", {"Authorization": "Bearer " + finding["secret"]});
+(r.status in [200]) ? {"result": "valid"} :
+(r.status in [401]) ? {"result": "invalid"} :
+validate.unknown(r)
+'''
+filter = '''
+entropy(finding["secret"]) <= 3.5
+'''
+
+[[rules]]
 id = "zoho-client-id.1"
 description = "Zoho OAuth client ID, used as a component of the zoho-client-secret.1 composite rule."
 regex = '''(?i)(?:zoho)(?:[ \t\w.-]{0,20})[\s'"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}(1000\.[a-z0-9]{30})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
@@ -10432,6 +10920,50 @@ entropy(finding["secret"]) < 3.5
 '''
 
 [[rules]]
+id = "zoom-client-id"
+description = "Detected a Zoom client ID, used alongside a client secret to authenticate Zoom API requests."
+regex = '''(?i:(?:zoom)(?:[ \t\w.-]{0,20})[\s'"]{0,3})(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}([A-Za-z0-9_\-]{21,22})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "medium"
+keywords = ["zoom"]
+skipReport = true
+filter = '''
+entropy(finding["secret"]) <= 3.0
+'''
+
+[[rules]]
+id = "zoom-client-secret"
+description = "Detected a Zoom client secret, which may allow unauthorized access to Zoom APIs when paired with a client ID."
+regex = '''(?i:(?:zoom)(?:[ \t\w.-]{0,20})[\s'"]{0,3})(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}([A-Za-z0-9]{32})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
+confidence = "medium"
+keywords = ["zoom"]
+validate = '''
+(components["zoom-client-id"]?.secret ?? "") == "" ? {"result": "needs_validation", "reason": "validation needs the zoom-client-id value set beside the key"} : (
+let r = http.post("https://zoom.us/oauth/token", {"Content-Type": "application/x-www-form-urlencoded", "Authorization": "Basic " + base64.encode(bytes((components["zoom-client-id"]?.secret ?? "") + ":" + finding["secret"])), "User-Agent": "Go-http-client/1.1"}, "grant_type=client_credentials");
+(r.status in [200]) ? {
+    "result": "valid",
+    "analysis": {
+      "scopes": string(r.json?.scope ?? ""),
+    }
+  } :
+(r.status in [400] && (r.json?.reason == "The app has been disabled by the developer")) ? {"result": "valid"} :
+(r.status in [400] && (r.json?.reason == "Invalid client_id or client_secret")) ? {"result": "invalid"} :
+validate.unknown(r)
+)
+'''
+analyze = '''
+let input = validation.analysis;
+{
+  "metadata": {
+    "scopes": input["scopes"] ?? ""
+  },
+}
+'''
+filter = '''
+entropy(finding["secret"]) <= 3.5
+'''
+components = [{ id = "zoom-client-id", optional = true, within = "5L" }]
+
+[[rules]]
 id = "zuplo-consumer-api-key.1"
 description = "Zuplo consumer API key."
 regex = '''\b(zpka_[a-z0-9]{32}_[0-9a-f]{8})(?:\\?['"\x60]|[\s;)]|\\[nr]|$)'''
@@ -10452,4 +10984,3 @@ let r = http.get("https://dev.zuplo.com/v1/who-am-i", {
 filter = '''
 entropy(finding["secret"]) < 3.3
 '''
-

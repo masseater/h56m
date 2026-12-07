@@ -49,9 +49,6 @@ scan.TestConfidenceAttributeAndFilter#0 # not run: minimum confidence
 scan.TestContextRetentionIsExplicit.func1#1 # not run: match context
 scan.TestContextRetentionIsExplicit.func1#2 # not run: match context
 scan.TestFindingTextDoesNotRetainFragment#0 # not run: match context
-scan.TestFragmentFirstLineColumnOffset.func1#0 # columns count UTF-16 units, Betterleaks counts bytes
-scan.TestFragmentFirstLineColumnOffset.func1#1 # columns count UTF-16 units, Betterleaks counts bytes
-scan.TestFragmentFirstLineColumnOffset.func1#2 # columns count UTF-16 units, Betterleaks counts bytes
 scan.TestIgnoredFingerprintsFilterComponents.func1#0 # not run: ignored fingerprints
 scan.TestIgnoredFingerprintsFilterComponents.func1#1 # not run: ignored fingerprints
 scan.TestIgnoredFingerprintsFilterComponents.func1#10 # not run: ignored fingerprints
@@ -78,8 +75,8 @@ scan.TestIgnoredFingerprintsUseExtractedSecret#1 # not run: ignored fingerprints
 scan.TestIgnoredFingerprintsUseExtractedSecret#3 # not run: ignored fingerprints
 scan.TestIgnoredFingerprintsUseExtractedSecret#4 # not run: ignored fingerprints
 scan.TestPathOnlyRuleRunsOnFirstFileFragment#0 # later chunk of a file, h56m scans whole files
-scan.TestPathOnlyRuleRunsOnFirstFileFragment#1 # later chunk of a file, h56m scans whole files
 scan.TestPathOnlyRuleRunsOnFirstFileFragment#2 # later chunk of a file, h56m scans whole files
+scan.TestPathOnlyRuleRunsOnFirstFileFragment#3 # later chunk of a file, h56m scans whole files
 scan.TestPrefixWindowsPreserveEligibility.func1#0 # not run: match context
 scan.TestPrefixWindowsPreserveEligibility.func1#1 # not run: match context
 scan.TestPrefixWindowsPreserveEligibility.func1#10 # not run: match context

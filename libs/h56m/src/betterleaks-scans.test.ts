@@ -102,6 +102,42 @@ const expectedOf =
     };
   };
 
+const ENCODER = new TextEncoder();
+const DECODER = new TextDecoder();
+const COERCED = "\uFFFD";
+const ONE_BYTE = "?";
+const LINE_START = 0;
+
+const unitsIn = (text: string, bytes: number): number => {
+  const encoded = ENCODER.encode(Str.replaceAll(COERCED, ONE_BYTE)(text));
+  return DECODER.decode(encoded.slice(LINE_START, bytes)).length;
+};
+
+const lineText = (scan: Scan, line: number): string =>
+  pipe(
+    Str.split("\n")(scan.raw),
+    Arr.get(line - shiftOf(scan) - FIRST_LINE),
+    Option.getOrElse(() => ""),
+  );
+
+const unitColumn = (scan: Scan, line: number, column: number): number => {
+  const offset = offsetOn(scan, line - shiftOf(scan));
+  return unitsIn(lineText(scan, line), column - offset) + offset;
+};
+
+const inUnits =
+  (scan: Scan) =>
+  (found: Expected): Expected => {
+    if (found.line === NOWHERE) {
+      return found;
+    }
+    return {
+      ...found,
+      column: unitColumn(scan, found.line, found.column - FIRST_LINE) + FIRST_LINE,
+      endColumn: unitColumn(scan, found.endLine, found.endColumn),
+    };
+  };
+
 const sortedKeys = (found: readonly Expected[]): readonly string[] =>
   Arr.sort(pipe(found, Arr.map(keyOf)), Str.Order);
 
@@ -179,7 +215,8 @@ const scanned =
 const outcomeOf =
   (files: ReadonlyMap<string, string>) =>
   (scan: Scan): Effect.Effect<Outcome> => {
-    const want = sortedKeys(scan.expect);
+    const converted = pipe(scan.expect, Arr.map(inUnits(scan)));
+    const want = sortedKeys(converted);
     if (Arr.isReadonlyArrayNonEmpty(scan.unsupported)) {
       return Effect.succeed({
         id: scan.id,
