@@ -9,67 +9,41 @@ import { H56mError } from "#/errors.ts";
 import { makeDetector } from "./index.ts";
 import { TOKEN, commit, emptyRepository, git, write } from "./repository.test.support.ts";
 
-/**
- * Fake token matching the custom rule, used to show configured rules find their own secrets.
- * @hime5 h56m.test.detector.watashi
- */
+/** @hime5 h56m.test.detector.watashi Fake token matching the custom rule, used to show configured rules find their own secrets. */
 const WATASHI = "wt_abcdefghij0123456789";
 
-/**
- * A custom rule added beside or instead of the preset in the configured-rule cases.
- * @hime5 h56m.test.detector.watashi-rule
- */
+/** @hime5 h56m.test.detector.watashi-rule A custom rule added beside or instead of the preset in the configured-rule cases. */
 const WATASHI_RULE = {
   id: "watashi-token",
   regex: String.raw`\b(wt_[A-Za-z0-9]{20})\b`,
   keywords: ["wt_"],
 };
 
-/**
- * Fixture preset of upstream rules the detector extends.
- * @hime5 h56m.test.detector.preset
- */
+/** @hime5 h56m.test.detector.preset Fixture preset of upstream rules the detector extends. */
 const PRESET = { path: `${import.meta.dirname}/../native/core/tests/fixtures/preset.toml` };
 
-/**
- * Source line that assigns a GitHub token, the secret most cases expect to find.
- * @hime5 h56m.test.detector.assigned
- */
+/** @hime5 h56m.test.detector.assigned Source line that assigns a GitHub token, the secret most cases expect to find. */
 const ASSIGNED = `const t = "${TOKEN}";\n`;
 
-/**
- * Text holding both the GitHub token and the custom token, so each rule source can be told apart.
- * @hime5 h56m.test.detector.both
- */
+/** @hime5 h56m.test.detector.both Text holding both the GitHub token and the custom token, so each rule source can be told apart. */
 const BOTH = `${TOKEN}\n${WATASHI}\n`;
 
-/**
- * Time allowed per case, since building the native detector and git repositories is slow.
- * @hime5 h56m.test.detector.timeout
- */
+/** @hime5 h56m.test.detector.timeout Time allowed per case, since building the native detector and git repositories is slow. */
 const TIMEOUT = 120_000;
 
-/** Lists the rule that produced each finding. */
 const rulesOf = Arr.map(({ rule }: Finding) => rule);
 
-/** Lists the file each finding was reported in. */
 const pathsOf = Arr.map(({ path }: Finding) => path);
 
-/** Scans text in one file with a detector that extends the fixture preset. */
 const scanned = (text: string): Effect.Effect<readonly Finding[], H56mError> =>
   makeDetector({ extend: PRESET }).pipe(
     Effect.flatMap((detector) => detector.scanText({ path: "a.ts", text })),
   );
 
-/** First finding in the text, dying when there is none. */
 const onlyFinding = (text: string): Effect.Effect<Finding> =>
   scanned(text).pipe(Effect.map(Arr.head), Effect.flatMap(Effect.fromOption), Effect.orDie);
 
-/**
- * Checks that a preset rule finds the GitHub token with its location, confidence and digest but no
- * commit.
- * @hime5 h56m.test.detector.uses-upstream-rules
- */
+/** @hime5 h56m.test.detector.uses-upstream-rules Checks that a preset rule finds the GitHub token with its location, confidence and digest but no commit. */
 const usesUpstreamRules = Effect.gen(function* usesUpstreamRules() {
   const finding = yield* onlyFinding(ASSIGNED);
 
@@ -88,20 +62,14 @@ const usesUpstreamRules = Effect.gen(function* usesUpstreamRules() {
   expect(finding.digest).toMatch(/^[0-9a-f]{64}$/u);
 });
 
-/**
- * Checks that ordinary code produces no findings.
- * @hime5 h56m.test.detector.finds-nothing-in-plain-text
- */
+/** @hime5 h56m.test.detector.finds-nothing-in-plain-text Checks that ordinary code produces no findings. */
 const findsNothingInPlainText = Effect.gen(function* findsNothingInPlainText() {
   const found = yield* scanned("const answer = 42;\n");
 
   expect(found).toStrictEqual([]);
 });
 
-/**
- * Checks that configured rules run beside the extended preset.
- * @hime5 h56m.test.detector.adds-configured-rules
- */
+/** @hime5 h56m.test.detector.adds-configured-rules Checks that configured rules run beside the extended preset. */
 const addsConfiguredRules = Effect.gen(function* addsConfiguredRules() {
   const detector = yield* makeDetector({ extend: PRESET, rules: [WATASHI_RULE] });
   const found = yield* detector.scanText({ path: "chat.md", text: BOTH });
@@ -109,10 +77,7 @@ const addsConfiguredRules = Effect.gen(function* addsConfiguredRules() {
   expect(rulesOf(found)).toStrictEqual(["github-pat", "watashi-token"]);
 });
 
-/**
- * Checks that without an extended preset only configured rules run.
- * @hime5 h56m.test.detector.drops-upstream-rules
- */
+/** @hime5 h56m.test.detector.drops-upstream-rules Checks that without an extended preset only configured rules run. */
 const dropsUpstreamRules = Effect.gen(function* dropsUpstreamRules() {
   const detector = yield* makeDetector({ rules: [WATASHI_RULE] });
   const found = yield* detector.scanText({ path: "chat.md", text: BOTH });
@@ -120,10 +85,7 @@ const dropsUpstreamRules = Effect.gen(function* dropsUpstreamRules() {
   expect(rulesOf(found)).toStrictEqual(["watashi-token"]);
 });
 
-/**
- * Checks that a finding whose digest is ignored is not reported.
- * @hime5 h56m.test.detector.skips-ignored-digests
- */
+/** @hime5 h56m.test.detector.skips-ignored-digests Checks that a finding whose digest is ignored is not reported. */
 const skipsIgnoredDigests = Effect.gen(function* skipsIgnoredDigests() {
   const { digest } = yield* onlyFinding(ASSIGNED);
   const detector = yield* makeDetector({ extend: PRESET, ignoredSecrets: [digest] });
@@ -132,10 +94,7 @@ const skipsIgnoredDigests = Effect.gen(function* skipsIgnoredDigests() {
   expect(found).toStrictEqual([]);
 });
 
-/**
- * Checks that a filter expression on the path drops findings under fixtures.
- * @hime5 h56m.test.detector.filters-by-path
- */
+/** @hime5 h56m.test.detector.filters-by-path Checks that a filter expression on the path drops findings under fixtures. */
 const filtersByPath = Effect.gen(function* filtersByPath() {
   const detector = yield* makeDetector({
     extend: PRESET,
@@ -147,20 +106,14 @@ const filtersByPath = Effect.gen(function* filtersByPath() {
   expect(pathsOf([...inFixtures, ...inSource])).toStrictEqual(["src/a.ts"]);
 });
 
-/**
- * Checks that a rule with a broken regex fails detector creation.
- * @hime5 h56m.test.detector.rejects-invalid-rules
- */
+/** @hime5 h56m.test.detector.rejects-invalid-rules Checks that a rule with a broken regex fails detector creation. */
 const rejectsInvalidRules = Effect.gen(function* rejectsInvalidRules() {
   const error = yield* Effect.flip(makeDetector({ rules: [{ id: "bad", regex: "(" }] }));
 
   expect(error).toBeInstanceOf(H56mError);
 });
 
-/**
- * Checks that a staged scan reports only files added to the index.
- * @hime5 h56m.test.detector.scans-staged-changes
- */
+/** @hime5 h56m.test.detector.scans-staged-changes Checks that a staged scan reports only files added to the index. */
 const scansStagedChanges = Effect.gen(function* scansStagedChanges() {
   const root = yield* emptyRepository;
   yield* write(root, { "staged.ts": ASSIGNED, "unstaged.ts": ASSIGNED });
@@ -171,11 +124,7 @@ const scansStagedChanges = Effect.gen(function* scansStagedChanges() {
   expect(pathsOf(found)).toStrictEqual(["staged.ts"]);
 }).pipe(Effect.scoped);
 
-/**
- * Checks that history scans respect bases, a full history scan sees every commit, and a snapshot
- * sees one tree.
- * @hime5 h56m.test.detector.scans-history-and-trees
- */
+/** @hime5 h56m.test.detector.scans-history-and-trees Checks that history scans respect bases, a full history scan sees every commit, and a snapshot sees one tree. */
 const scansHistoryAndTrees = Effect.gen(function* scansHistoryAndTrees() {
   const root = yield* emptyRepository;
   const base = yield* commit(root, { "old.ts": ASSIGNED });
@@ -193,10 +142,7 @@ const scansHistoryAndTrees = Effect.gen(function* scansHistoryAndTrees() {
   expect(pathsOf(tree)).toStrictEqual(["old.ts"]);
 }).pipe(Effect.scoped);
 
-/**
- * Checks that scanning a revision that does not exist fails.
- * @hime5 h56m.test.detector.rejects-unknown-revisions
- */
+/** @hime5 h56m.test.detector.rejects-unknown-revisions Checks that scanning a revision that does not exist fails. */
 const rejectsUnknownRevisions = Effect.gen(function* rejectsUnknownRevisions() {
   const root = yield* emptyRepository;
   yield* commit(root, { "a.ts": "export const a = 1;\n" });
