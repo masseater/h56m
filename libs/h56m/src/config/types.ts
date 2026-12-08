@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 
+/** @hime5 h56m.types.h56m-rule */
 export interface H56mRule {
   readonly id: string;
   readonly description?: string;
@@ -14,11 +15,13 @@ export interface H56mRule {
   readonly confidence?: "low" | "medium" | "high";
 }
 
+/** @hime5 h56m.types.h56m-extend */
 export interface H56mExtend {
   readonly path?: string;
   readonly disabledRules?: readonly string[];
 }
 
+/** @hime5 h56m.types.h56m-config */
 export interface H56mConfig {
   readonly extend?: H56mExtend;
   readonly filter?: string;
@@ -26,6 +29,7 @@ export interface H56mConfig {
   readonly ignoredSecrets?: readonly string[];
 }
 
+/** @hime5 h56m.types.detector-config */
 export interface DetectorConfig extends H56mConfig {
   readonly maxDecodeDepth?: number;
   readonly prefilter?: string;
@@ -48,6 +52,7 @@ export const FindingSchema = Schema.Struct({
 
 export type Finding = typeof FindingSchema.Type;
 
+/** @hime5 h56m.types.git-source */
 export type GitSource =
   | { readonly type: "history"; readonly bases?: readonly string[]; readonly head: string }
   | { readonly type: "staged" }

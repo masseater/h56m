@@ -16,16 +16,19 @@ const WHOLE_REPOSITORY = 0;
 
 const decodeFindings = Schema.decodeUnknownEffect(Schema.Array(FindingSchema));
 
+/** @hime5 h56m.detector.text-scan */
 export interface TextScan {
   readonly path: string;
   readonly text: string;
 }
 
+/** @hime5 h56m.detector.git-scan */
 export interface GitScan {
   readonly root: string;
   readonly source: GitSource;
 }
 
+/** @hime5 h56m.detector.detector */
 export interface Detector {
   readonly scanText: (scan: TextScan) => Effect.Effect<readonly Finding[], H56mError>;
   readonly scanGit: (scan: GitScan) => Effect.Effect<readonly Finding[], H56mError>;
@@ -43,6 +46,7 @@ const withParent = <Input extends object>(input: Input): Effect.Effect<Traced<In
     ),
   );
 
+/** @hime5 h56m.detector.native-scan */
 interface NativeScan {
   readonly name: string;
   readonly files: number;

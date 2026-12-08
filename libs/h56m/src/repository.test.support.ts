@@ -16,13 +16,13 @@ const DATA_FIRST_ARITY = 2;
 /** @hime5 h56m.test.repository.token @internal */
 export const TOKEN = Arr.join(["ghp", "4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T"], "_");
 
-/** @internal */
+/** @hime5 h56m.test.repository.repository-services @internal */
 export type RepositoryServices =
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
   | Path.Path;
 
-/** @internal */
+/** @hime5 h56m.test.repository.files @internal */
 export type Files = Readonly<Record<string, string>>;
 /** @internal */
 export type Repository<Success> = Effect.Effect<

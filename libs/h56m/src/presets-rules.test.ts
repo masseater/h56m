@@ -61,6 +61,7 @@ const PresetFile = Schema.Struct({
   rules: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
 });
 
+/** @hime5 h56m.test.presets-rules.outcome */
 interface Outcome {
   readonly id: string;
   readonly want: readonly string[];
@@ -112,6 +113,7 @@ const presetRules = Effect.gen(function* presetRules() {
   );
 });
 
+/** @hime5 h56m.test.presets-rules.isolation */
 interface Isolation {
   readonly rules: readonly string[];
   readonly definitions: ReadonlyMap<string, Readonly<Record<string, unknown>>>;

@@ -71,6 +71,7 @@ const Recorded = Schema.fromJsonString(
   }),
 );
 
+/** @hime5 h56m.test.betterleaks-scans.outcome */
 interface Outcome {
   readonly id: string;
   readonly want: readonly string[];
@@ -261,6 +262,7 @@ const knownIds = (text: string): readonly string[] =>
     Arr.filter(Str.isNonEmpty),
   );
 
+/** @hime5 h56m.test.betterleaks-scans.verdict */
 interface Verdict {
   readonly unexpected: readonly Outcome[];
   readonly fixed: readonly string[];
