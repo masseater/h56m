@@ -40,7 +40,7 @@ const isNative = (value: unknown): value is Native =>
   Predicate.hasProperty(value, "flushTelemetry") &&
   Predicate.isFunction(value.flushTelemetry);
 
-/** @hime5 h56m.native.addon The native addon that scans for secrets, loaded for this platform. */
+/** @hime5 h56m.native.addon */
 export const native: Effect.Effect<Native, H56mError> = loadAddon({
   packageName: "@r_masseater/h56m",
   binary: "h56m",

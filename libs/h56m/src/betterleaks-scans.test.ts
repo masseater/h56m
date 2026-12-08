@@ -18,25 +18,25 @@ import type { H56mError } from "#/errors.ts";
 
 import { detectorOf } from "./detector.ts";
 
-/** @hime5 h56m.test.betterleaks-scans.fixture Gzipped recording of every scan Betterleaks runs in its own tests, with the findings it expects. */
+/** @hime5 h56m.test.betterleaks-scans.fixture */
 const FIXTURE = "fixtures/betterleaks-scans.json.gz";
 
-/** @hime5 h56m.test.betterleaks-scans.known-failures File listing the recorded scans that are allowed to differ from Betterleaks for now, so new regressions still fail. */
+/** @hime5 h56m.test.betterleaks-scans.known-failures */
 const KNOWN = "fixtures/betterleaks-scans-known-failures.txt";
 
-/** @hime5 h56m.test.betterleaks-scans.no-path File name given to a scan recorded without one, since the detector needs a path for each text. */
+/** @hime5 h56m.test.betterleaks-scans.no-path */
 const NO_PATH = "input";
 
-/** @hime5 h56m.test.betterleaks-scans.first-line Number of the first line, since findings count lines from one. */
+/** @hime5 h56m.test.betterleaks-scans.first-line */
 const FIRST_LINE = 1;
 
-/** @hime5 h56m.test.betterleaks-scans.nowhere Position recorded for a finding that matched only the file path and has no place in the text. */
+/** @hime5 h56m.test.betterleaks-scans.nowhere */
 const NOWHERE = 0;
 
-/** @hime5 h56m.test.betterleaks-scans.timeout Twenty minutes, enough for the replay of every recorded scan to finish. */
+/** @hime5 h56m.test.betterleaks-scans.timeout */
 const TIMEOUT = 1_200_000;
 
-/** @hime5 h56m.test.betterleaks-scans.sequential Runs the scans one at a time so the detectors do not compete for memory. */
+/** @hime5 h56m.test.betterleaks-scans.sequential */
 const SEQUENTIAL = { concurrency: 1 } as const;
 
 const ExpectedSchema = Schema.Struct({
@@ -115,19 +115,19 @@ const expectedOf =
     };
   };
 
-/** @hime5 h56m.test.betterleaks-scans.encoder Shared UTF-8 encoder used to count bytes of a line when converting Betterleaks byte columns. */
+/** @hime5 h56m.test.betterleaks-scans.encoder */
 const ENCODER = new TextEncoder();
 
-/** @hime5 h56m.test.betterleaks-scans.decoder Shared UTF-8 decoder that turns a byte prefix back into text to count its UTF-16 units. */
+/** @hime5 h56m.test.betterleaks-scans.decoder */
 const DECODER = new TextDecoder();
 
-/** @hime5 h56m.test.betterleaks-scans.coerced Replacement character that stands for an invalid byte in the recorded text. */
+/** @hime5 h56m.test.betterleaks-scans.coerced */
 const COERCED = "\uFFFD";
 
-/** @hime5 h56m.test.betterleaks-scans.one-byte Single-byte stand-in for a replacement character, since Betterleaks counted the original invalid byte as one byte. */
+/** @hime5 h56m.test.betterleaks-scans.one-byte */
 const ONE_BYTE = "?";
 
-/** @hime5 h56m.test.betterleaks-scans.line-start Byte index where a line begins when slicing a prefix of it. */
+/** @hime5 h56m.test.betterleaks-scans.line-start */
 const LINE_START = 0;
 
 const unitsIn = (text: string, bytes: number): number => {
@@ -170,14 +170,14 @@ const pathOf = (scan: Scan): string => {
   return scan.path;
 };
 
-/** @hime5 h56m.test.betterleaks-scans.test-directory Directory of the test file, where the fixtures are found. */
+/** @hime5 h56m.test.betterleaks-scans.test-directory */
 const here = Effect.gen(function* here() {
   const path = yield* Path.Path;
   const file = yield* path.fromFileUrl(new URL(import.meta.url));
   return path.dirname(file);
 });
 
-/** @hime5 h56m.test.betterleaks-scans.recorded Reads and unzips the fixture and decodes the recorded configs and scans. */
+/** @hime5 h56m.test.betterleaks-scans.recorded */
 const recorded = Effect.gen(function* recorded() {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -284,7 +284,7 @@ const verdictOf = (known: readonly string[], outcomes: readonly Outcome[]): Verd
   };
 };
 
-/** @hime5 h56m.test.betterleaks-scans.matches-every-scan Replays every recorded Betterleaks scan and expects no new failure and no stale known failure. */
+/** @hime5 h56m.test.betterleaks-scans.matches-every-scan */
 const matchesEveryScan = Effect.gen(function* matchesEveryScan() {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;

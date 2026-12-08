@@ -10,10 +10,10 @@ import {
 import type { PlatformError, Scope } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-/** @hime5 h56m.test.repository.data-first-arity Argument count that switches the dual helpers between data-first and data-last calls. */
+/** @hime5 h56m.test.repository.data-first-arity */
 const DATA_FIRST_ARITY = 2;
 
-/** @hime5 h56m.test.repository.token Fake GitHub personal access token that the scanners must find in committed files. @internal */
+/** @hime5 h56m.test.repository.token @internal */
 export const TOKEN = Arr.join(["ghp", "4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T"], "_");
 
 /** @internal */
@@ -31,7 +31,7 @@ export type Repository<Success> = Effect.Effect<
   RepositoryServices
 >;
 
-/** @hime5 h56m.test.repository.identity Git options that set a fixed author and turn off signing so test commits work on any machine. */
+/** @hime5 h56m.test.repository.identity */
 const IDENTITY = [
   "-c",
   "user.name=h56m",
@@ -86,7 +86,7 @@ export const commit: {
   (root: string, files: Files): Repository<string>;
 } = Fn.dual(DATA_FIRST_ARITY, commitIn);
 
-/** @hime5 h56m.test.repository.empty-repository Fresh git repository on main in a temporary directory removed when the scope closes. @internal */
+/** @hime5 h56m.test.repository.empty-repository @internal */
 export const emptyRepository: Effect.Effect<
   string,
   PlatformError.PlatformError,

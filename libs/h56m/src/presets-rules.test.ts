@@ -19,22 +19,22 @@ import type { H56mError } from "#/errors.ts";
 
 import { betterleaks } from "./presets/index.ts";
 
-/** @hime5 h56m.test.presets-rules.fixture Compressed recording of the Betterleaks rule tests, kept next to the test so the upstream cases run offline. */
+/** @hime5 h56m.test.presets-rules.fixture */
 const FIXTURE = "presets/fixtures/betterleaks-rule-tests.json.gz";
 
-/** @hime5 h56m.test.presets-rules.no-path File name to scan under when an upstream rule test gives no path of its own. */
+/** @hime5 h56m.test.presets-rules.no-path */
 const NO_PATH = "input";
 
-/** @hime5 h56m.test.presets-rules.no-decoding Decode depth that turns decoding off, so each rule sees its test input exactly as written. */
+/** @hime5 h56m.test.presets-rules.no-decoding */
 const NO_DECODING = 0;
 
-/** @hime5 h56m.test.presets-rules.timeout Time allowed for running every upstream rule test, which scans thousands of inputs one by one. */
+/** @hime5 h56m.test.presets-rules.timeout */
 const TIMEOUT = 1_200_000;
 
-/** @hime5 h56m.test.presets-rules.sequential Runs the rule tests one at a time so the native scanner is not flooded with parallel detectors. */
+/** @hime5 h56m.test.presets-rules.sequential */
 const SEQUENTIAL = { concurrency: 1 } as const;
 
-/** @hime5 h56m.test.presets-rules.intended-overrides Upstream test cases where a more specific rule is meant to win over the rule the test belongs to, with that winning rule. */
+/** @hime5 h56m.test.presets-rules.intended-overrides */
 const INTENDED_OVERRIDES: ReadonlyMap<string, string> = new Map([
   ["generic-api-key/assignment", "clojars-api-token"],
   ["generic-credential-uri/true positive 8", "mongodb-connection-string"],
@@ -76,14 +76,14 @@ const pathOf = (test: RuleTest): string => {
   return test.path;
 };
 
-/** @hime5 h56m.test.presets-rules.here Folder of this test file, where the recorded fixture is found. */
+/** @hime5 h56m.test.presets-rules.here */
 const here = Effect.gen(function* here() {
   const path = yield* Path.Path;
   const file = yield* path.fromFileUrl(new URL(import.meta.url));
   return path.dirname(file);
 });
 
-/** @hime5 h56m.test.presets-rules.recorded Reads and decompresses the recorded upstream rule tests. */
+/** @hime5 h56m.test.presets-rules.recorded */
 const recorded = Effect.gen(function* recorded() {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -96,7 +96,7 @@ const recorded = Effect.gen(function* recorded() {
   return yield* Schema.decodeEffect(Recorded)(text);
 });
 
-/** @hime5 h56m.test.presets-rules.preset-rules Reads the rule definitions of the shipped Betterleaks preset, keyed by rule id. */
+/** @hime5 h56m.test.presets-rules.preset-rules */
 const presetRules = Effect.gen(function* presetRules() {
   const fileSystem = yield* FileSystem.FileSystem;
   const text = yield* fileSystem.readFileString(betterleaks);
@@ -172,7 +172,7 @@ const isolatedOutcome =
 const differs = (outcome: Outcome): boolean =>
   !Arr.makeEquivalence(Str.Equivalence)(outcome.want, outcome.have);
 
-/** @hime5 h56m.test.presets-rules.matches-every-rule-test Checks that each rule, run alone, finds exactly the secrets its upstream tests expect. */
+/** @hime5 h56m.test.presets-rules.matches-every-rule-test */
 const matchesEveryRuleTest = Effect.gen(function* matchesEveryRuleTest() {
   const { rules, tests } = yield* recorded;
   const definitions = yield* presetRules;
@@ -213,7 +213,7 @@ const precedenceOutcome =
       return { id: idOf(test), want: [winner], have };
     });
 
-/** @hime5 h56m.test.presets-rules.keeps-every-rule-with-all-rules-on Checks that with the whole preset on, each positive upstream test is still reported by the rule meant to report it. */
+/** @hime5 h56m.test.presets-rules.keeps-every-rule-with-all-rules-on */
 const keepsEveryRuleWithAllRulesOn = Effect.gen(function* keepsEveryRuleWithAllRulesOn() {
   const { tests } = yield* recorded;
   const definitions = yield* presetRules;

@@ -8,10 +8,10 @@ import type { H56mError } from "#/errors.ts";
 import { native } from "#/native/index.ts";
 import type { NativeDetector } from "#/native/index.ts";
 
-/** @hime5 h56m.detector.one-file Files a text scan covers, recorded on its span. */
+/** @hime5 h56m.detector.one-file */
 const ONE_FILE = 1;
 
-/** @hime5 h56m.detector.whole-repository Stands for a scan that covers the whole repository rather than a count of files. */
+/** @hime5 h56m.detector.whole-repository */
 const WHOLE_REPOSITORY = 0;
 
 const decodeFindings = Schema.decodeUnknownEffect(Schema.Array(FindingSchema));
