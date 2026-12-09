@@ -35,6 +35,7 @@ export interface DetectorConfig extends H56mConfig {
   readonly prefilter?: string;
 }
 
+/** @hime5 h56m.config.finding-schema */
 export const FindingSchema = Schema.Struct({
   rule: Schema.String,
   description: Schema.String,

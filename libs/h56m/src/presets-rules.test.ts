@@ -41,6 +41,7 @@ const INTENDED_OVERRIDES: ReadonlyMap<string, string> = new Map([
   ["gitlab-incoming-mail-address-token/true positive 4", "gitlab-incoming-mail-token"],
 ]);
 
+/** @hime5 h56m.test.presets-rules.rule-test-schema */
 const RuleTestSchema = Schema.Struct({
   rule: Schema.String,
   components: Schema.Array(Schema.String),
@@ -53,10 +54,12 @@ const RuleTestSchema = Schema.Struct({
 
 type RuleTest = typeof RuleTestSchema.Type;
 
+/** @hime5 h56m.test.presets-rules.recorded-schema */
 const Recorded = Schema.fromJsonString(
   Schema.Struct({ rules: Schema.Array(Schema.String), tests: Schema.Array(RuleTestSchema) }),
 );
 
+/** @hime5 h56m.test.presets-rules.preset-file-schema */
 const PresetFile = Schema.Struct({
   rules: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
 });

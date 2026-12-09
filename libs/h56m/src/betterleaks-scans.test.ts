@@ -39,6 +39,7 @@ const TIMEOUT = 1_200_000;
 /** @hime5 h56m.test.betterleaks-scans.sequential */
 const SEQUENTIAL = { concurrency: 1 } as const;
 
+/** @hime5 h56m.test.betterleaks-scans.expected-schema */
 const ExpectedSchema = Schema.Struct({
   rule: Schema.String,
   secret: Schema.String,
@@ -50,6 +51,7 @@ const ExpectedSchema = Schema.Struct({
 
 type Expected = typeof ExpectedSchema.Type;
 
+/** @hime5 h56m.test.betterleaks-scans.scan-schema */
 const ScanSchema = Schema.Struct({
   id: Schema.String,
   config: Schema.String,
@@ -64,6 +66,7 @@ const ScanSchema = Schema.Struct({
 
 type Scan = typeof ScanSchema.Type;
 
+/** @hime5 h56m.test.betterleaks-scans.recorded-schema */
 const Recorded = Schema.fromJsonString(
   Schema.Struct({
     configs: Schema.Record(Schema.String, Schema.String),

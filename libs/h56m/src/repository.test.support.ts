@@ -13,16 +13,25 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 /** @hime5 h56m.test.repository.data-first-arity */
 const DATA_FIRST_ARITY = 2;
 
-/** @hime5 h56m.test.repository.token @internal */
+/**
+ * @hime5 h56m.test.repository.token
+ * @internal
+ */
 export const TOKEN = Arr.join(["ghp", "4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T"], "_");
 
-/** @hime5 h56m.test.repository.repository-services @internal */
+/**
+ * @hime5 h56m.test.repository.repository-services
+ * @internal
+ */
 export type RepositoryServices =
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
   | Path.Path;
 
-/** @hime5 h56m.test.repository.files @internal */
+/**
+ * @hime5 h56m.test.repository.files
+ * @internal
+ */
 export type Files = Readonly<Record<string, string>>;
 /** @internal */
 export type Repository<Success> = Effect.Effect<
@@ -86,7 +95,10 @@ export const commit: {
   (root: string, files: Files): Repository<string>;
 } = Fn.dual(DATA_FIRST_ARITY, commitIn);
 
-/** @hime5 h56m.test.repository.empty-repository @internal */
+/**
+ * @hime5 h56m.test.repository.empty-repository
+ * @internal
+ */
 export const emptyRepository: Effect.Effect<
   string,
   PlatformError.PlatformError,
