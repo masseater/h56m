@@ -27,8 +27,8 @@
     "dist",
     "logo.svg",
     "presets",
-    "skills/scan-secrets",
-    "skills/use-h56m-presets"
+    "skills/configure-secret-rules",
+    "skills/scan-for-secrets"
   ],
   "type": "module",
   "sideEffects": false,
