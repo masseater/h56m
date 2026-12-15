@@ -24,10 +24,8 @@ import { betterleaks } from "#/presets/index.ts";
 import { makeDetector } from "./index.ts";
 import type { Detector } from "./index.ts";
 import {
-  BLOCK_PUSHED_SECRETS_TASK,
-  PUSHED_SECRETS_SOLUTIONS,
-  TUNE_SECRET_RULES_SOLUTIONS,
-  TUNE_SECRET_RULES_TASK,
+  CONFIGURE_SECRET_RULES_SOLUTIONS,
+  SCAN_FOR_SECRETS_SOLUTIONS,
 } from "./skill-tasks.test.fixture.ts";
 
 const taggedError = Schema.TaggedError;
@@ -283,39 +281,30 @@ const gradeCandidate = (
     Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: grade })),
   );
 
-layer(nodeServicesLayer)("block-pushed-secrets", (it) => {
-  it.effect(
-    "states the task",
-    () =>
-      Effect.sync(() => {
-        expect(BLOCK_PUSHED_SECRETS_TASK).toContain("on top of main");
-      }),
-    TIMEOUT,
-  );
-
+layer(nodeServicesLayer)("skill task: scan-for-secrets", (it) => {
   it.effect(
     "accepts the scan of the commits after main",
-    () => gradePushedSecrets(pushedSecretsOf(PUSHED_SECRETS_SOLUTIONS.correct)),
+    () => gradePushedSecrets(pushedSecretsOf(SCAN_FOR_SECRETS_SOLUTIONS.correct)),
     TIMEOUT,
   );
 
   it.effect(
-    "grades the module in H56M_PUSHED_SECRETS_CANDIDATE",
+    "grades the module in H56M_SCAN_FOR_SECRETS_CANDIDATE",
     () =>
-      gradeCandidate("H56M_PUSHED_SECRETS_CANDIDATE", (file) =>
+      gradeCandidate("H56M_SCAN_FOR_SECRETS_CANDIDATE", (file) =>
         exportOf(file, "pushedSecrets", isScanner).pipe(Effect.flatMap(gradePushedSecrets)),
       ),
     TIMEOUT,
   );
 });
 
-layer(nodeServicesLayer)("block-pushed-secrets rejects", (it) => {
+layer(nodeServicesLayer)("skill task: scan-for-secrets, rejected solutions", (it) => {
   it.effect(
     "rejects a detector without a preset",
     () =>
       Effect.gen(function* withoutPreset() {
         const message = yield* messageOf(
-          gradePushedSecrets(pushedSecretsOf(PUSHED_SECRETS_SOLUTIONS.withoutPreset)),
+          gradePushedSecrets(pushedSecretsOf(SCAN_FOR_SECRETS_SOLUTIONS.withoutPreset)),
         );
 
         expect(message).toBe("expected only new.ts github-pat, got []");
@@ -328,7 +317,7 @@ layer(nodeServicesLayer)("block-pushed-secrets rejects", (it) => {
     () =>
       Effect.gen(function* unresolvedBase() {
         const message = yield* messageOf(
-          gradePushedSecrets(pushedSecretsOf(PUSHED_SECRETS_SOLUTIONS.unresolvedBase)),
+          gradePushedSecrets(pushedSecretsOf(SCAN_FOR_SECRETS_SOLUTIONS.unresolvedBase)),
         );
 
         expect(message).toBe(
@@ -343,7 +332,7 @@ layer(nodeServicesLayer)("block-pushed-secrets rejects", (it) => {
     () =>
       Effect.gen(function* wholeTree() {
         const message = yield* messageOf(
-          gradePushedSecrets(pushedSecretsOf(PUSHED_SECRETS_SOLUTIONS.wholeTree)),
+          gradePushedSecrets(pushedSecretsOf(SCAN_FOR_SECRETS_SOLUTIONS.wholeTree)),
         );
 
         expect(message).toBe(
@@ -354,26 +343,17 @@ layer(nodeServicesLayer)("block-pushed-secrets rejects", (it) => {
   );
 });
 
-layer(nodeServicesLayer)("tune-secret-rules", (it) => {
-  it.effect(
-    "states the task",
-    () =>
-      Effect.sync(() => {
-        expect(TUNE_SECRET_RULES_TASK).toContain("acme-live-key");
-      }),
-    TIMEOUT,
-  );
-
+layer(nodeServicesLayer)("skill task: configure-secret-rules", (it) => {
   it.effect(
     "accepts a path filter and an added rule",
-    () => gradeConfig(configOf(TUNE_SECRET_RULES_SOLUTIONS.correct)),
+    () => gradeConfig(configOf(CONFIGURE_SECRET_RULES_SOLUTIONS.correct)),
     TIMEOUT,
   );
 
   it.effect(
-    "grades the config in H56M_SECRET_RULES_CANDIDATE",
+    "grades the config in H56M_CONFIGURE_SECRET_RULES_CANDIDATE",
     () =>
-      gradeCandidate("H56M_SECRET_RULES_CANDIDATE", (file) =>
+      gradeCandidate("H56M_CONFIGURE_SECRET_RULES_CANDIDATE", (file) =>
         exportOf(file, "config", isConfig).pipe(Effect.flatMap(gradeConfig)),
       ),
     TIMEOUT,
@@ -384,7 +364,7 @@ layer(nodeServicesLayer)("tune-secret-rules", (it) => {
     () =>
       Effect.gen(function* untouched() {
         const message = yield* messageOf(
-          gradeConfig(configOf(TUNE_SECRET_RULES_SOLUTIONS.untouched)),
+          gradeConfig(configOf(CONFIGURE_SECRET_RULES_SOLUTIONS.untouched)),
         );
 
         expect(message).toBe("tests/fixtures/github.ts: expected nothing, got [github-pat]");
@@ -393,13 +373,13 @@ layer(nodeServicesLayer)("tune-secret-rules", (it) => {
   );
 });
 
-layer(nodeServicesLayer)("tune-secret-rules rejects", (it) => {
+layer(nodeServicesLayer)("skill task: configure-secret-rules, rejected solutions", (it) => {
   it.effect(
     "rejects rules without the preset",
     () =>
       Effect.gen(function* withoutPreset() {
         const message = yield* messageOf(
-          gradeConfig(configOf(TUNE_SECRET_RULES_SOLUTIONS.rulesWithoutPreset)),
+          gradeConfig(configOf(CONFIGURE_SECRET_RULES_SOLUTIONS.rulesWithoutPreset)),
         );
 
         expect(message).toBe("src/github.ts: expected github-pat, got []");
@@ -412,7 +392,7 @@ layer(nodeServicesLayer)("tune-secret-rules rejects", (it) => {
     () =>
       Effect.gen(function* disabledRule() {
         const message = yield* messageOf(
-          gradeConfig(configOf(TUNE_SECRET_RULES_SOLUTIONS.disabledRule)),
+          gradeConfig(configOf(CONFIGURE_SECRET_RULES_SOLUTIONS.disabledRule)),
         );
 
         expect(message).toBe("tests/fixtures/github.ts: expected nothing, got [generic-api-key]");
@@ -425,7 +405,7 @@ layer(nodeServicesLayer)("tune-secret-rules rejects", (it) => {
     () =>
       Effect.gen(function* missingKeyword() {
         const message = yield* messageOf(
-          gradeConfig(configOf(TUNE_SECRET_RULES_SOLUTIONS.missingKeyword)),
+          gradeConfig(configOf(CONFIGURE_SECRET_RULES_SOLUTIONS.missingKeyword)),
         );
 
         expect(message).toBe("src/acme.ts: expected acme-live-key, got []");
