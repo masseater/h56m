@@ -7,7 +7,7 @@ Our pre-push hook should stop a push when the commits of the current branch add 
 
 ## Starting files
 
-A project with `@r_masseater/h56m`, `effect` and `@effect/platform-node` installed and no module yet. The check builds its own repositories.
+A project with `@r_masseater/h56m` and `effect` installed and no module yet. The check builds its own repositories.
 
 ## Check
 

@@ -9,7 +9,7 @@ h56m is a secret scanner whose engine runs in a native addon. `makeDetector` bui
 
 ## Setup
 
-Install the package with its peers `effect` (4.1 or later) and `@effect/platform-node`. Node.js 26.13.1 or later is required, and the addon is built for `darwin-arm64`, `linux-x64-gnu` and `win32-x64-msvc` only; on any other platform the first scan fails with an `H56mError` saying there is no h56m addon for it.
+Install the package with its peer `effect` (4.1 or later). Node.js 26.13.1 or later is required, and the addon is built for `darwin-arm64`, `linux-x64-gnu` and `win32-x64-msvc` only; on any other platform the first scan fails with an `H56mError` saying there is no h56m addon for it.
 
 h56m has no rules of its own. Always give `extend.path` a preset: `betterleaks` from `@r_masseater/h56m/presets` is the absolute path of the default Betterleaks configuration.
 
