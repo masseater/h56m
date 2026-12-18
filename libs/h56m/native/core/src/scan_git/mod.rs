@@ -1,11 +1,16 @@
 mod added;
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use gix::ObjectId;
+use gix::bstr::{BStr, BString};
 use gix::index::entry::{Mode, Stage};
+use gix::objs::Tree;
+use gix::objs::tree::Entry;
+use rayon::prelude::{IndexedParallelIterator, IntoParallelIterator, ParallelIterator};
 use serde::Deserialize;
 use tracing::info_span;
 
@@ -171,36 +176,123 @@ fn snapshot(repository: &gix::Repository, revision: &str) -> Result<Vec<Blob>> {
         .collect())
 }
 
-fn staged(repository: &gix::Repository) -> Result<Vec<Blob>> {
-    let mut committed = Vec::new();
-    if let Ok(head) = commit_of(repository, "HEAD") {
-        changed_blobs(
-            repository,
-            None,
-            tree_of(repository, head)?,
-            "",
-            &mut committed,
-        )?;
+fn compare_tree_entry(entry: &Entry, name: &[u8], is_tree: bool) -> Ordering {
+    let left = entry.filename.as_slice();
+    let common = left.len().min(name.len());
+    match left[..common].cmp(&name[..common]) {
+        Ordering::Equal => {
+            let next_left = left
+                .get(common)
+                .copied()
+                .or_else(|| entry.mode.is_tree().then_some(b'/'));
+            let next_right = name
+                .get(common)
+                .copied()
+                .or_else(|| is_tree.then_some(b'/'));
+            next_left.cmp(&next_right)
+        }
+        other => other,
     }
-    let committed: HashMap<String, ObjectId> = committed
-        .into_iter()
-        .map(|(path, _, id)| (path, id))
-        .collect();
+}
+
+fn find_tree_entry<'a>(tree: &'a Tree, name: &[u8], is_tree: bool) -> Option<&'a Entry> {
+    let index = tree
+        .entries
+        .binary_search_by(|entry| compare_tree_entry(entry, name, is_tree))
+        .ok()?;
+    tree.entries.get(index)
+}
+
+fn decode_tree(repository: &gix::Repository, id: ObjectId) -> Result<Tree> {
+    Ok(repository.find_tree(id)?.decode()?.into())
+}
+
+struct HeadTreeCache<'a> {
+    repository: &'a gix::Repository,
+    trees: HashMap<BString, Option<Tree>>,
+}
+
+impl<'a> HeadTreeCache<'a> {
+    fn new(repository: &'a gix::Repository, root_tree: ObjectId) -> Result<Self> {
+        let mut trees = HashMap::new();
+        trees.insert(
+            BString::default(),
+            Some(decode_tree(repository, root_tree)?),
+        );
+        Ok(Self { repository, trees })
+    }
+
+    fn ensure_dir(&mut self, dir: &BStr) -> Result<()> {
+        if self.trees.contains_key(dir) {
+            return Ok(());
+        }
+        let (parent_dir, segment) = match dir.iter().rposition(|byte| *byte == b'/') {
+            Some(slash) => (BStr::new(&dir[..slash]), &dir[slash + 1..]),
+            None => (BStr::new(b""), dir),
+        };
+        self.ensure_dir(parent_dir)?;
+        let child_oid = self
+            .trees
+            .get(parent_dir)
+            .and_then(Option::as_ref)
+            .and_then(|parent| find_tree_entry(parent, segment, true))
+            .filter(|entry| entry.mode.is_tree())
+            .map(|entry| entry.oid);
+        let loaded = child_oid
+            .map(|oid| decode_tree(self.repository, oid))
+            .transpose()?;
+        self.trees.insert(dir.to_owned(), loaded);
+        Ok(())
+    }
+
+    fn blob_oid(&mut self, path: &BStr) -> Result<Option<ObjectId>> {
+        let (parent_dir, name) = match path.iter().rposition(|byte| *byte == b'/') {
+            Some(slash) => (BStr::new(&path[..slash]), &path[slash + 1..]),
+            None => (BStr::new(b""), path),
+        };
+        self.ensure_dir(parent_dir)?;
+        Ok(self
+            .trees
+            .get(parent_dir)
+            .and_then(Option::as_ref)
+            .and_then(|parent| find_tree_entry(parent, name, false))
+            .filter(|entry| entry.mode.is_blob())
+            .map(|entry| entry.oid))
+    }
+}
+
+fn staged(repository: &gix::Repository) -> Result<Vec<Blob>> {
     let index = repository.open_index()?;
-    Ok(index
+    let entries: Vec<(&BStr, ObjectId)> = index
         .entries()
         .iter()
         .filter(|entry| entry.stage() == Stage::Unconflicted)
         .filter(|entry| matches!(entry.mode, Mode::FILE | Mode::FILE_EXECUTABLE))
-        .map(|entry| (entry.path(&index).to_string(), entry.id))
-        .filter(|(path, id)| committed.get(path) != Some(id))
-        .map(|(path, id)| Blob {
-            parent: committed.get(&path).copied(),
-            path,
-            id,
-            commit: None,
-        })
-        .collect())
+        .map(|entry| (entry.path(&index), entry.id))
+        .collect();
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut head_trees = match commit_of(repository, "HEAD") {
+        Ok(head) => Some(HeadTreeCache::new(repository, tree_of(repository, head)?)?),
+        Err(_) => None,
+    };
+    let mut blobs = Vec::new();
+    for (path, id) in entries {
+        let committed_oid = match head_trees.as_mut() {
+            Some(cache) => cache.blob_oid(path)?,
+            None => None,
+        };
+        if committed_oid != Some(id) {
+            blobs.push(Blob {
+                path: path.to_string(),
+                id,
+                parent: committed_oid,
+                commit: None,
+            });
+        }
+    }
+    Ok(blobs)
 }
 
 const BINARY_PROBE: usize = 8_000;
@@ -242,35 +334,72 @@ impl Detector {
 
     pub fn scan_git(&self, root: &Path, source: &GitSource) -> Result<Vec<Finding>> {
         let _span = info_span!("h56m.scan_git", "h56m.source" = ?source).entered();
-        let repository = gix::open(root)?;
+        let shared = gix::ThreadSafeRepository::open(root)?;
+        let repository = shared.to_thread_local();
         let blobs = match source {
             GitSource::History { bases, head } => history(&repository, bases, head)?,
             GitSource::Staged => staged(&repository)?,
             GitSource::Snapshot { revision } => snapshot(&repository, revision)?,
         };
-        let mut findings = Vec::new();
-        for blob in blobs {
-            let commit = blob.commit.map(|id| id.to_string());
-            findings.extend(
-                self.scan_added(&repository, &blob)?
-                    .into_iter()
-                    .map(|finding| Finding {
-                        commit: commit.clone(),
-                        ..finding
-                    }),
-            );
+        drop(repository);
+        if blobs.is_empty() {
+            return Ok(Vec::new());
         }
-        findings.sort_by(|left, right| {
-            (&left.path, left.line, left.column).cmp(&(&right.path, right.line, right.column))
+        let mut indexed_findings: Vec<(usize, Finding)> = blobs
+            .into_par_iter()
+            .enumerate()
+            .map_init(
+                || shared.to_thread_local(),
+                |repo, (index, blob)| {
+                    let commit = blob.commit.map(|id| id.to_string());
+                    Ok(self
+                        .scan_added(repo, &blob)?
+                        .into_iter()
+                        .map(|finding| {
+                            (
+                                index,
+                                Finding {
+                                    commit: commit.clone(),
+                                    ..finding
+                                },
+                            )
+                        })
+                        .collect::<Vec<_>>())
+                },
+            )
+            .collect::<Result<Vec<Vec<(usize, Finding)>>>>()?
+            .into_iter()
+            .flatten()
+            .collect();
+        indexed_findings.sort_by(|(left_index, left), (right_index, right)| {
+            (
+                &left.path,
+                left.line,
+                left.column,
+                &left.rule,
+                &left.digest,
+                left_index,
+            )
+                .cmp(&(
+                    &right.path,
+                    right.line,
+                    right.column,
+                    &right.rule,
+                    &right.digest,
+                    right_index,
+                ))
         });
         let mut seen = HashSet::new();
-        findings.retain(|finding| {
-            seen.insert((
+        let mut findings = Vec::with_capacity(indexed_findings.len());
+        for (_, finding) in indexed_findings {
+            if seen.insert((
                 finding.path.clone(),
                 finding.rule.clone(),
                 finding.digest.clone(),
-            ))
-        });
+            )) {
+                findings.push(finding);
+            }
+        }
         Ok(findings)
     }
 }
@@ -603,5 +732,152 @@ mod tests {
                 }
             ]
         );
+    }
+
+    #[test]
+    fn staged_scans_only_changed_blob_in_deep_subdirectory() {
+        let (directory, _) = repository();
+        let root = directory.path();
+        for (relative, body) in [
+            ("a/b/c/keep.ts", format!("const k = \"{TOKEN}\";\n")),
+            ("a/b/c/edit.ts", "const e = 1;\n".to_owned()),
+            ("x/y/z/untouched.ts", format!("const u = \"{TOKEN}\";\n")),
+            ("foo-bar", "const dash = 1;\n".to_owned()),
+            ("foo/sub.ts", "const sub = 1;\n".to_owned()),
+        ] {
+            let full = root.join(relative);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, body).unwrap();
+        }
+        git(root, &["add", "."]);
+        git(root, &["commit", "-q", "-m", "deep tree"]);
+
+        std::fs::write(
+            root.join("a/b/c/edit.ts"),
+            format!("const e = 1;\nconst s = \"{TOKEN}\";\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("foo/sub.ts"),
+            format!("const sub = 1;\nconst s = \"{TOKEN}\";\n"),
+        )
+        .unwrap();
+        let added = root.join("new/deep/dir/added.ts");
+        std::fs::create_dir_all(added.parent().unwrap()).unwrap();
+        std::fs::write(&added, format!("const n = \"{TOKEN}\";\n")).unwrap();
+        std::fs::write(
+            root.join("x/y/z/unstaged.ts"),
+            format!("const unstaged = \"{TOKEN}\";\n"),
+        )
+        .unwrap();
+        git(
+            root,
+            &[
+                "add",
+                "a/b/c/edit.ts",
+                "foo/sub.ts",
+                "new/deep/dir/added.ts",
+            ],
+        );
+
+        let found = detector().scan_git(root, &GitSource::Staged).unwrap();
+        assert_eq!(
+            paths(&found),
+            ["a/b/c/edit.ts", "foo/sub.ts", "new/deep/dir/added.ts"]
+        );
+    }
+
+    #[test]
+    fn head_tree_cache_expands_only_queried_parent_directories() {
+        let (directory, _) = repository();
+        let root = directory.path();
+        for relative in ["a/b/c/target.ts", "untouched/deep/nested/other.ts"] {
+            let full = root.join(relative);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, "const x = 1;\n").unwrap();
+        }
+        git(root, &["add", "."]);
+        git(root, &["commit", "-q", "-m", "nested"]);
+
+        let repo = gix::open(root).unwrap();
+        let head = super::commit_of(&repo, "HEAD").unwrap();
+        let root_tree = super::tree_of(&repo, head).unwrap();
+        let mut cache = super::HeadTreeCache::new(&repo, root_tree).unwrap();
+
+        let target_oid = cache
+            .blob_oid(gix::bstr::BStr::new(b"a/b/c/target.ts"))
+            .unwrap();
+        assert!(target_oid.is_some());
+        assert!(cache.trees.contains_key(gix::bstr::BStr::new(b"a/b/c")));
+        assert!(!cache.trees.contains_key(gix::bstr::BStr::new(b"untouched")));
+        assert!(
+            !cache
+                .trees
+                .contains_key(gix::bstr::BStr::new(b"untouched/deep"))
+        );
+        assert!(
+            !cache
+                .trees
+                .contains_key(gix::bstr::BStr::new(b"untouched/deep/nested"))
+        );
+    }
+
+    #[test]
+    fn parallel_scan_returns_findings_in_deterministic_order() {
+        fn assert_sync<T: Sync>() {}
+        assert_sync::<Detector>();
+
+        let detector = Detector::new(
+            &json!({
+                "rules": [
+                    {
+                        "id": "zeta-rule",
+                        "regex": "(pair_[a-z0-9]{12}_ext)",
+                        "keywords": ["pair_"]
+                    },
+                    {
+                        "id": "alpha-rule",
+                        "regex": "(pair_[a-z0-9]{12})",
+                        "keywords": ["pair_"]
+                    }
+                ]
+            }),
+            [],
+        )
+        .unwrap();
+        let (directory, _) = repository();
+        let root = directory.path();
+        for index in 0..16usize {
+            let relative = format!("dir-{index:02}/file.ts");
+            let full = root.join(&relative);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(
+                full,
+                format!(
+                    "const a = \"pair_abcd1234ef{index:02}_ext\";\nconst b = \"pair_zyxw9876vu{index:02}_ext\";\n"
+                ),
+            )
+            .unwrap();
+        }
+        git(root, &["add", "."]);
+        git(root, &["commit", "-q", "-m", "many blobs"]);
+
+        let snapshot = GitSource::Snapshot {
+            revision: "HEAD".to_owned(),
+        };
+        let keys = |findings: Vec<crate::finding::Finding>| -> Vec<(String, usize, usize, String)> {
+            findings
+                .into_iter()
+                .map(|finding| (finding.path, finding.line, finding.column, finding.rule))
+                .collect()
+        };
+        let baseline = keys(detector.scan_git(root, &snapshot).unwrap());
+        assert_eq!(baseline.len(), 16 * 2 * 2);
+        let mut sorted = baseline.clone();
+        sorted.sort();
+        assert_eq!(baseline, sorted);
+        for _ in 0..5 {
+            assert_eq!(keys(detector.scan_git(root, &snapshot).unwrap()), baseline);
+        }
     }
 }
