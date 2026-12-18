@@ -1,5 +1,11 @@
 import { Schema } from "effect";
 
+/**
+ * @hime5 h56m.types.confidence
+ * @hime5-distinct how sure a rule is that its match is a secret, which is not how severe a finding is
+ */
+export type Confidence = "low" | "medium" | "high";
+
 /** @hime5 h56m.types.h56m-rule */
 export interface H56mRule {
   readonly id: string;
@@ -12,7 +18,7 @@ export interface H56mRule {
   readonly tags?: readonly string[];
   readonly skipReport?: boolean;
   readonly filter?: string;
-  readonly confidence?: "low" | "medium" | "high";
+  readonly confidence?: Confidence;
 }
 
 /** @hime5 h56m.types.h56m-extend */
