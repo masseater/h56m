@@ -77,7 +77,7 @@ const scannerOf = (detector: NativeDetector): Detector => ({
     ),
 });
 
-export const detectorOf = Effect.fn("h56m.detector")(function* detectorOf(config: DetectorConfig) {
+export const detectorOf = Effect.fn(function* detectorOf(config: DetectorConfig) {
   const { ignoredSecrets = [], ...rest } = config;
   const input = yield* withParent({ config: rest, ignored: ignoredSecrets });
   const detector = yield* callAddon({

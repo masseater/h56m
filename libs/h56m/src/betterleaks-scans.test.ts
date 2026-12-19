@@ -191,7 +191,7 @@ const recorded = Effect.gen(function* recorded() {
   return yield* Schema.decodeEffect(Recorded)(text);
 });
 
-const writtenConfigs = Effect.fn("writtenConfigs")(function* writtenConfigs(
+const writtenConfigs = Effect.fn(function* writtenConfigs(
   configs: Readonly<Record<string, string>>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
