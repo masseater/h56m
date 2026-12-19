@@ -62,7 +62,7 @@
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@r_masseater/lint-host": "workspace:*",
-    "@r_masseater/workers-otel": "workspace:>=0.1.0",
+    "@r_masseater/workers-otel": "workspace:*",
     "@types/node": "catalog:",
     "effect": "catalog:stack",
     "smol-toml": "catalog:",
