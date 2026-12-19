@@ -14,9 +14,9 @@ import {
 import { expect } from "vite-plus/test";
 
 import type { Finding } from "#/config/index.ts";
-import type { H56mError } from "#/errors.ts";
 
 import { detectorOf } from "./detector.ts";
+import type { Detector } from "./detector.ts";
 
 /** @hime5 h56m.test.betterleaks-scans.fixture */
 const FIXTURE = "fixtures/betterleaks-scans.json.gz";
@@ -32,9 +32,6 @@ const FIRST_LINE = 1;
 
 /** @hime5 h56m.test.betterleaks-scans.nowhere */
 const NOWHERE = 0;
-
-/** @hime5 h56m.test.betterleaks-scans.timeout */
-const TIMEOUT = 1_200_000;
 
 /** @hime5 h56m.test.betterleaks-scans.sequential */
 const SEQUENTIAL = { concurrency: 1 } as const;
@@ -214,15 +211,7 @@ const writtenConfigs = Effect.fn("writtenConfigs")(function* writtenConfigs(
 const configPath = (files: ReadonlyMap<string, string>, scan: Scan): string =>
   Option.getOrElse(Option.fromNullishOr(files.get(scan.config)), () => "");
 
-const found =
-  (files: ReadonlyMap<string, string>) =>
-  (scan: Scan): Effect.Effect<readonly Finding[], H56mError> =>
-    detectorOf({
-      extend: { path: configPath(files, scan) },
-      maxDecodeDepth: scan.maxDecodeDepth,
-    }).pipe(
-      Effect.flatMap((detector) => detector.scanText({ path: pathOf(scan), text: scan.raw })),
-    );
+const detectorKey = (scan: Scan): string => `${scan.config} ${String(scan.maxDecodeDepth)}`;
 
 const failureKeys = ({ message }: { readonly message: string }): readonly string[] => [
   `error: ${message}`,
@@ -235,25 +224,63 @@ const keysOf =
     return sortedKeys(expected);
   };
 
-const scanned =
-  (files: ReadonlyMap<string, string>) =>
-  (scan: Scan): Effect.Effect<readonly string[]> =>
-    Effect.match(found(files)(scan), { onFailure: failureKeys, onSuccess: keysOf(scan) });
+const wantOf = (scan: Scan): readonly string[] =>
+  pipe(scan.expect, Arr.map(inUnits(scan)), sortedKeys);
 
-const outcomeOf =
+const notRun = (scan: Scan): Outcome => ({
+  id: scan.id,
+  want: wantOf(scan),
+  have: [`not run: ${Arr.join(scan.unsupported, ", ")}`],
+});
+
+const scanned =
+  (detector: Detector) =>
+  (scan: Scan): Effect.Effect<Outcome> =>
+    detector.scanText({ path: pathOf(scan), text: scan.raw }).pipe(
+      Effect.match({ onFailure: failureKeys, onSuccess: keysOf(scan) }),
+      Effect.map((have) => ({ id: scan.id, want: wantOf(scan), have })),
+    );
+
+const outcomesOf =
   (files: ReadonlyMap<string, string>) =>
-  (scan: Scan): Effect.Effect<Outcome> => {
-    const converted = pipe(scan.expect, Arr.map(inUnits(scan)));
-    const want = sortedKeys(converted);
-    if (Arr.isReadonlyArrayNonEmpty(scan.unsupported)) {
-      return Effect.succeed({
-        id: scan.id,
-        want,
-        have: [`not run: ${Arr.join(scan.unsupported, ", ")}`],
-      });
-    }
-    return Effect.map(scanned(files)(scan), (have) => ({ id: scan.id, want, have }));
+  (group: Arr.NonEmptyReadonlyArray<Scan>): Effect.Effect<readonly Outcome[]> => {
+    const first = Arr.headNonEmpty(group);
+    return Effect.matchEffect(
+      detectorOf({
+        extend: { path: configPath(files, first) },
+        maxDecodeDepth: first.maxDecodeDepth,
+      }),
+      {
+        onFailure: (error) =>
+          Effect.succeed(
+            pipe(
+              group,
+              Arr.map((scan) => ({ id: scan.id, want: wantOf(scan), have: failureKeys(error) })),
+            ),
+          ),
+        onSuccess: (detector) => Effect.forEach(group, scanned(detector), SEQUENTIAL),
+      },
+    );
   };
+
+const allOutcomes =
+  (files: ReadonlyMap<string, string>) =>
+  (scans: readonly Scan[]): Effect.Effect<readonly Outcome[]> =>
+    pipe(
+      scans,
+      Arr.filter((scan) => Arr.isReadonlyArrayEmpty(scan.unsupported)),
+      Arr.groupBy(detectorKey),
+      Record.values,
+      (groups) => Effect.forEach(groups, outcomesOf(files), SEQUENTIAL),
+      Effect.map((ran) => [
+        ...pipe(
+          scans,
+          Arr.filter((scan) => Arr.isReadonlyArrayNonEmpty(scan.unsupported)),
+          Arr.map(notRun),
+        ),
+        ...Arr.flatten(ran),
+      ]),
+    );
 
 const differs = (outcome: Outcome): boolean =>
   !Arr.makeEquivalence(Str.Equivalence)(outcome.want, outcome.have);
@@ -296,16 +323,14 @@ const matchesEveryScan = Effect.gen(function* matchesEveryScan() {
   const dir = yield* here;
   const { configs, scans } = yield* recorded;
   const files = yield* writtenConfigs(configs);
-  const outcomes = yield* Effect.forEach(scans, outcomeOf(files), SEQUENTIAL);
+  const outcomes = yield* allOutcomes(files)(scans);
   const known = yield* fileSystem.readFileString(path.join(dir, KNOWN));
 
   expect(verdictOf(knownIds(known), outcomes)).toStrictEqual({ unexpected: [], fixed: [] });
 });
 
 layer(nodeServicesLayer)("Betterleaks engine scans", (it) => {
-  it.effect(
-    "finds what Betterleaks finds in every scan of its own tests",
-    () => Effect.scoped(matchesEveryScan),
-    TIMEOUT,
+  it.effect("finds what Betterleaks finds in every scan of its own tests", () =>
+    Effect.scoped(matchesEveryScan),
   );
 });

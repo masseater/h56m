@@ -6,6 +6,7 @@ import {
   FileSystem,
   Option,
   Path,
+  Record,
   Schema,
   String as Str,
   pipe,
@@ -15,6 +16,7 @@ import { expect } from "vite-plus/test";
 
 import type { DetectorConfig, Finding, H56mRule } from "#/config/index.ts";
 import { detectorOf } from "#/detector.ts";
+import type { Detector } from "#/detector.ts";
 import type { H56mError } from "#/errors.ts";
 
 import { betterleaks } from "./presets/index.ts";
@@ -27,9 +29,6 @@ const NO_PATH = "input";
 
 /** @hime5 h56m.test.presets-rules.no-decoding */
 const NO_DECODING = 0;
-
-/** @hime5 h56m.test.presets-rules.timeout */
-const TIMEOUT = 1_200_000;
 
 /** @hime5 h56m.test.presets-rules.sequential */
 const SEQUENTIAL = { concurrency: 1 } as const;
@@ -156,22 +155,34 @@ const secretsOf = (
     Str.Order,
   );
 
-const isolatedOutcome =
-  (isolation: Isolation) =>
+const isolationKey = (test: RuleTest): string =>
+  Arr.join([test.rule, String(test.match), ...test.components], "\n");
+
+const wantOf = (test: RuleTest): readonly string[] =>
+  Arr.sort(
+    pipe(
+      test.expect,
+      Arr.map((each) => each.secret),
+    ),
+    Str.Order,
+  );
+
+const outcomeOf =
+  (detector: Detector) =>
   (test: RuleTest): Effect.Effect<Outcome, H56mError> =>
-    detectorOf(isolatedConfig(isolation)(test)).pipe(
-      Effect.flatMap((detector) => detector.scanText({ path: pathOf(test), text: test.input })),
+    detector.scanText({ path: pathOf(test), text: test.input }).pipe(
       Effect.map((found) => ({
         id: idOf(test),
-        want: Arr.sort(
-          pipe(
-            test.expect,
-            Arr.map((each) => each.secret),
-          ),
-          Str.Order,
-        ),
+        want: wantOf(test),
         have: secretsOf(test.rule, found),
       })),
+    );
+
+const isolatedOutcomes =
+  (isolation: Isolation) =>
+  (group: Arr.NonEmptyReadonlyArray<RuleTest>): Effect.Effect<readonly Outcome[], H56mError> =>
+    detectorOf(isolatedConfig(isolation)(Arr.headNonEmpty(group))).pipe(
+      Effect.flatMap((detector) => Effect.forEach(group, outcomeOf(detector), SEQUENTIAL)),
     );
 
 const differs = (outcome: Outcome): boolean =>
@@ -182,12 +193,12 @@ const matchesEveryRuleTest = Effect.gen(function* matchesEveryRuleTest() {
   const { rules, tests } = yield* recorded;
   const definitions = yield* presetRules;
   const outcomes = yield* Effect.forEach(
-    tests,
-    isolatedOutcome({ rules, definitions }),
+    Record.values(Arr.groupBy(tests, isolationKey)),
+    isolatedOutcomes({ rules, definitions }),
     SEQUENTIAL,
   );
 
-  expect(pipe(outcomes, Arr.filter(differs))).toStrictEqual([]);
+  expect(pipe(Arr.flatten(outcomes), Arr.filter(differs))).toStrictEqual([]);
 });
 
 const isReported =
@@ -235,15 +246,7 @@ const keepsEveryRuleWithAllRulesOn = Effect.gen(function* keepsEveryRuleWithAllR
 });
 
 layer(nodeServicesLayer)("Betterleaks rule tests", (it) => {
-  it.effect(
-    "reports every positive test with all rules on",
-    () => keepsEveryRuleWithAllRulesOn,
-    TIMEOUT,
-  );
+  it.effect("reports every positive test with all rules on", () => keepsEveryRuleWithAllRulesOn);
 
-  it.effect(
-    "matches every rule's own tests with the rule isolated",
-    () => matchesEveryRuleTest,
-    TIMEOUT,
-  );
+  it.effect("matches every rule's own tests with the rule isolated", () => matchesEveryRuleTest);
 });
