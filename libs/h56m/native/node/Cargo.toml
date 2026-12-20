@@ -19,7 +19,7 @@ vpa-lintframe = { git = "https://github.com/masseater/vpa", tag = "vpa-lintframe
 ] }
 serde = "=1.0.230"
 serde_json = "=1.0.157"
-tracing = "=0.1.44"
+tracing = "=0.1.45"
 
 [lints.rust]
 unsafe_code = "deny"
