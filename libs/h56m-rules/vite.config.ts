@@ -14,7 +14,7 @@ export default defineConfig({
       build: { command: "vp pack", cache: LOCKED },
       test: {
         command: "vp test run",
-        dependsOn: ["build", { task: "native", from: "dependencies" }],
+        dependsOn: ["build", "@r_masseater/h56m#native"],
         cache: LOCKED,
       },
     },

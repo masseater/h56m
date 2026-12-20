@@ -205,8 +205,8 @@ catalogs:
       specifier: 0.2.0
       version: 0.2.0
     '@r_masseater/vpa-lintframe':
-      specifier: 0.2.0
-      version: 0.2.0
+      specifier: 0.2.1
+      version: 0.2.1
     '@types/node':
       specifier: 26.6.12
       version: 26.6.12
@@ -313,7 +313,7 @@ importers:
         version: 0.2.0(000a3c2b181c8293c89f211a5cc994cf)
       '@r_masseater/vpa-lintframe':
         specifier: 'catalog:'
-        version: 0.2.0(94935d7278aefb05439bc976cc69a8fd)
+        version: 0.2.1(94935d7278aefb05439bc976cc69a8fd)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.12
@@ -355,7 +355,7 @@ importers:
         version: 0.2.0(000a3c2b181c8293c89f211a5cc994cf)
       '@r_masseater/vpa-lintframe':
         specifier: 'catalog:'
-        version: 0.2.0(94935d7278aefb05439bc976cc69a8fd)
+        version: 0.2.1(94935d7278aefb05439bc976cc69a8fd)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.12
@@ -1651,8 +1651,8 @@ packages:
       validate-npm-package-name:
         optional: true
 
-  '@r_masseater/vpa-lintframe@0.2.0':
-    resolution: {integrity: sha512-WimjQuoAV8CWRU9jUc9/rc1+74lTvMvmfDhF6fGpRlgxXACvF10OW6V2Kb3xgV4MNsoEd5+YBpT/akZ2TV5xvg==}
+  '@r_masseater/vpa-lintframe@0.2.1':
+    resolution: {integrity: sha512-DcVgD241hTlWupIGNWI5S9GIN8MQlMSjTwG6eKiZybqMOU7qIg8VwXBIrxNypwuk+qhZzSPbkvw+QN/0q7FbLw==}
     engines: {node: '>=26.13.1'}
     hasBin: true
     peerDependencies:
@@ -6101,7 +6101,7 @@ snapshots:
       - supports-color
       - typescript
 
-  '@r_masseater/vpa-lintframe@0.2.0(94935d7278aefb05439bc976cc69a8fd)':
+  '@r_masseater/vpa-lintframe@0.2.1(94935d7278aefb05439bc976cc69a8fd)':
     dependencies:
       '@effect/platform-node-shared': 4.2.1(effect@4.2.1)
       '@r_masseater/node-repo': 0.17.0(@effect/platform-node-shared@4.2.1(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@npmcli/package-json@8.0.1)(@pnpm/deps.path@1101.0.11)(@pnpm/lockfile.fs@1100.2.20(@pnpm/logger@1100.0.0))(@pnpm/workspace.projects-reader@1101.1.9(@pnpm/logger@1100.0.0))(@pnpm/workspace.workspace-manifest-reader@1100.3.4)(@pnpm/workspace.workspace-manifest-writer@1100.2.13)(@r_masseater/quinvaro@0.2.0(effect@4.2.1)(minimatch@11.0.19))(@vscode/tree-sitter-wasm@0.3.1)(effect@4.2.1)(unbash@6.0.6)(vite-plus@1.10.0(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(oxlint-tsgolint@7.0.2009)(publint@0.3.25)(typescript@7.1.0-dev.20261129.1)(yaml@2.9.1))
