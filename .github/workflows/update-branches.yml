@@ -1,0 +1,14 @@
+name: update-branches
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  update-branches:
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: masseater/ecosystems/.github/workflows/update-branches.yml@8cd4769b8a3c7daf19f4f1e90c83bb2788a6198a

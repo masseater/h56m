@@ -1,59 +1,54 @@
 {
   "name": "@r_masseater/h56m",
   "version": "0.17.0",
-  "description": "A secret scanner engine written in Rust that scans git history, the staged changes or any text with Betterleaks-format rules from a preset, configured from vite.config.ts.",
+  "description": "A secret scanner written in Rust for the h56m key of vite.config.ts that checks the files of a repository and the commits a branch adds, with rules that are plain data or Rust, as a vpa linter.",
   "keywords": [
     "betterleaks",
     "gitleaks",
-    "preset",
+    "lint",
     "secrets",
     "security",
     "tanstack-intent",
     "vite-plus"
   ],
-  "homepage": "https://github.com/masseater/ecosystems/tree/main/libs/h56m#readme",
+  "homepage": "https://github.com/masseater/h56m/tree/main/libs/h56m#readme",
   "bugs": {
-    "url": "https://github.com/masseater/ecosystems/issues"
+    "url": "https://github.com/masseater/h56m/issues"
   },
   "license": "MIT AND CC-BY-SA-4.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/masseater/ecosystems.git",
+    "url": "git+https://github.com/masseater/h56m.git",
     "directory": "libs/h56m"
+  },
+  "bin": {
+    "h56m": "./bin/h56m.ts"
   },
   "files": [
     "LICENSE",
     "THIRD-PARTY-NOTICES.txt",
     "dist",
-    "logo.svg",
-    "presets",
     "skills/configure-secret-rules",
     "skills/scan-for-secrets"
   ],
   "type": "module",
   "sideEffects": false,
   "imports": {
-    "#/*": "./src/*"
+    "#/*": "./src/*",
+    "#package.json": "./package.json"
   },
   "exports": {
     ".": "./src/index.ts",
-    "./presets": "./src/presets/index.ts",
-    "./vite": {
-      "types": "./src/vite.ts"
-    },
     "./native/*": "./native/*",
-    "./package.json": "./package.json",
-    "./presets/*": "./presets/*"
+    "./package.json": "./package.json"
   },
   "publishConfig": {
+    "bin": {
+      "h56m": "./dist/h56m.mjs"
+    },
     "exports": {
       ".": "./dist/index.mjs",
-      "./presets": "./dist/presets.mjs",
-      "./vite": {
-        "types": "./dist/vite.d.mts"
-      },
-      "./package.json": "./package.json",
-      "./presets/*": "./presets/*"
+      "./package.json": "./package.json"
     },
     "access": "public",
     "provenance": true
@@ -61,26 +56,28 @@
   "devDependencies": {
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
-    "@r_masseater/lint-host": "workspace:*",
-    "@r_masseater/workers-otel": "workspace:*",
+    "@r_masseater/node-repo": "catalog:",
+    "@r_masseater/quinvaro": "catalog:",
+    "@r_masseater/vpa": "catalog:",
+    "@r_masseater/vpa-lintframe": "catalog:",
     "@types/node": "catalog:",
     "effect": "catalog:stack",
+    "publint": "catalog:",
     "smol-toml": "catalog:",
+    "string-width": "catalog:",
     "vite": "catalog:",
     "vite-plus": "catalog:stack"
   },
   "peerDependencies": {
+    "@effect/platform-node-shared": "^4.1.0",
+    "@r_masseater/node-repo": "catalog:",
+    "@r_masseater/quinvaro": "catalog:",
+    "@r_masseater/vpa": "catalog:",
+    "@r_masseater/vpa-lintframe": "catalog:",
     "effect": "^4.1.0",
+    "string-width": "catalog:",
     "vite": "*",
-    "vite-plus": ">=1.8.0"
-  },
-  "peerDependenciesMeta": {
-    "vite": {
-      "optional": true
-    },
-    "vite-plus": {
-      "optional": true
-    }
+    "vite-plus": ">=1.10.0"
   },
   "engines": {
     "node": ">=26.13.1"

@@ -1,0 +1,16 @@
+name: release
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  release:
+    permissions:
+      actions: write
+      contents: read
+      id-token: write
+    uses: masseater/ecosystems/.github/workflows/release.yml@8cd4769b8a3c7daf19f4f1e90c83bb2788a6198a
+    secrets:
+      TAKUMI_GUARD_TOKEN: ${{ secrets.TAKUMI_GUARD_TOKEN }}

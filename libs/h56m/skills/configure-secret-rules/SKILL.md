@@ -1,107 +1,98 @@
 ---
 name: configure-secret-rules
-description: Use when deciding what the @r_masseater/h56m secret scanner reports, in the h56m key of vite.config.ts or in the config given to makeDetector. Covers extending the Betterleaks preset, turning off one of its rules, adding a rule for an in-house token format, excluding test fixtures or other paths, silencing one known false positive by its digest or an inline comment, and reading the H56mError an invalid config produces. For writing code that runs a scan, use scan-for-secrets.
+description: Use when deciding what the @r_masseater/h56m secret scanner reports, in the h56m key of vite.config.ts. Covers turning on the Betterleaks rules with recommended() of @r_masseater/h56m-rules, turning off one of them, adding a rule for an in-house token format as a plugin, excluding test fixtures or other paths, silencing one known false positive by its digest or an inline comment, and reading the failure that an unknown rule id causes. For writing code that runs a scan, use scan-for-secrets.
 ---
 
 # configure-secret-rules
 
-Every setting is one `H56mConfig` object. The same object goes in the `h56m` key of `vite.config.ts`, where the tool that runs the scan (such as `vpa` of `@r_masseater/vite-plus-adopt`) reads it, or straight into `makeDetector(config)`. h56m itself does not read `vite.config.ts`; `import "@r_masseater/h56m/vite"` only adds the `h56m` key to the type of `defineConfig`.
-
-The config is checked when the detector is built. A config that h56m cannot load makes `makeDetector` fail with `H56mError` before anything is scanned.
+The `h56m` key takes the five words of every vpa linter: `extends`, `plugins`, `rules`, `overrides` and `ignores`, and two settings of its own, `filter` and `ignoredSecrets`. h56m has no rules and none is on by default: a rule reports only after a function such as `recommended()` is in `extends`, or the rule is listed in `rules` as `"error"`. Run with no rule on, `h56m` fails with `有効なルールが 0 個`.
 
 ## Setup
 
 ```ts
-import "@r_masseater/h56m/vite";
-import { betterleaks } from "@r_masseater/h56m/presets";
-import { defineConfig } from "vite-plus";
+import { h56m } from "@r_masseater/h56m";
+import { recommended } from "@r_masseater/h56m-rules";
+import { defineConfig } from "@r_masseater/vpa";
 
 export default defineConfig({
-  h56m: {
-    extend: { path: betterleaks },
-  },
+  h56m: { extends: [recommended()] },
+  run: { tasks: { h56m: h56m.task } },
 });
 ```
 
-h56m has no rules of its own, so `extend.path` is what makes it report anything. `betterleaks` is the absolute path of the default Betterleaks configuration that the package ships. `extend.path` also takes the absolute path of your own TOML file in the Betterleaks format, and that file may extend one more file; a third level fails with `config extension exceeds maximum depth of 2`.
+`recommended()` adds the plugin `betterleaks` and turns every one of its rules on, as `betterleaks/<rule>` such as `betterleaks/github-pat`.
 
 ## Core Patterns
 
 ### Decide where each change goes
 
-| Goal                                                   | Setting                                                          |
-| ------------------------------------------------------ | ---------------------------------------------------------------- |
-| Stop one preset rule everywhere                        | `extend.disabledRules: ["rule-id"]`                              |
-| Replace one preset rule with your version              | A rule in `rules` with the same `id`                             |
-| Report a token format the preset does not know         | A new rule in `rules`                                            |
-| Drop findings in some paths or on some lines           | `filter`                                                         |
-| Drop one known value wherever it appears               | `ignoredSecrets: ["<digest>"]`                                   |
-| Drop one occurrence where the file can carry a comment | `h56m:allow` (or `betterleaks:allow`) on the line of the finding |
+- Stop one rule everywhere: `rules: { "betterleaks/generic-api-key": "off" }`.
+- Stop a rule in some paths: an entry of `overrides` with `files` and `rules`.
+- Report a token format the rules do not know: a rule in your own plugin, turned on in `rules`.
+- Drop findings in some paths or on some lines: `filter`.
+- Skip files altogether: `ignores`.
+- Drop one known value wherever it appears: `ignoredSecrets: ["<digest>"]`.
+- Drop one occurrence where the file can carry a comment: `h56m:allow` (or `betterleaks:allow`) on the line of the finding.
 
 Prefer the narrowest setting that removes the false positive. Turning off a rule to hide fixtures also hides real leaks of that kind everywhere else.
 
 ### Add a rule for an in-house token
 
 ```ts
-import "@r_masseater/h56m/vite";
-import { betterleaks } from "@r_masseater/h56m/presets";
-import { defineConfig } from "vite-plus";
+import { definePlugin, defineRule } from "@r_masseater/h56m";
+
+const acmeLiveKey = defineRule({
+  meta: { description: "Acme live API key" },
+  regex: String.raw`\b(acme_live_[A-Za-z0-9]{24})\b`,
+  keywords: ["acme_live_"],
+  confidence: "high",
+});
+
+export const local = definePlugin({ rules: { "acme-live-key": acmeLiveKey } });
+```
+
+```ts
+import { local } from "./lint/secrets.ts";
 
 export default defineConfig({
   h56m: {
-    extend: { path: betterleaks },
-    rules: [
-      {
-        id: "acme-live-key",
-        description: "Acme live API key",
-        regex: String.raw`\b(acme_live_[A-Za-z0-9]{24})\b`,
-        keywords: ["acme_live_"],
-        confidence: "high",
-      },
-    ],
+    extends: [recommended()],
+    plugins: { local },
+    rules: { "local/acme-live-key": "error" },
   },
 });
 ```
 
-- `regex` uses the Go RE2 syntax of Betterleaks. The reported `secret` is the capture group `valueGroup` names, otherwise the first non-empty capture group, otherwise the whole match. Write it with `String.raw` or double every backslash.
+- `regex` uses the Go RE2 syntax of Betterleaks. The reported secret is the capture group `valueGroup` names, otherwise the first non-empty capture group, otherwise the whole match. Write it with `String.raw` or double every backslash.
 - `keywords` gate the rule: it runs only on text that contains one of them, compared without case. Use a literal part of what the regex matches. A rule without `keywords` runs on every text.
-- `id` must be unique within `rules`. An `id` that the preset also has replaces the preset's rule.
-- `path` alone (no `regex`) reports every file whose path matches, such as `\.p12$`. A rule needs a `regex` or a `path`.
+- `path` alone, without `regex`, reports every file whose path matches, such as `\.p12$`. A rule needs a `regex` or a `path`.
 - `filter` on a rule drops that rule's findings, such as `entropy(finding["secret"]) < 3.5`.
 - `confidence` is `"low"`, `"medium"` (the default) or `"high"`. `specificity` lets a rule with a higher value hide a more generic rule that matches the same secret. `skipReport: true` keeps a rule only as a component of other rules.
 
 ### Exclude paths and lines with a filter
 
 ```ts
-import "@r_masseater/h56m/vite";
-import { betterleaks } from "@r_masseater/h56m/presets";
-import { defineConfig } from "vite-plus";
-
 export default defineConfig({
   h56m: {
-    extend: { path: betterleaks },
+    extends: [recommended()],
     filter:
       'matchesAny(attributes["path"], [`^tests/fixtures/`]) || matchesAny(finding.line, [`\\bPUBLIC_DEMO_KEY = `])',
   },
 });
 ```
 
-`filter` is a Betterleaks expression evaluated for each finding; when it is true, the finding is dropped. It sees `attributes["path"]` (the path the scan gave), `finding["secret"]`, `finding.line` (the whole line), `finding["match"]` (the text the regex matched), `finding["rule_id"]` and `finding["captures"]["name"]` for named groups. Regular expressions go between backticks inside the expression. Useful functions are `matchesAny(text, [patterns])`, `containsAny(text, [words])`, `startsWithAny(text, [prefixes])`, `entropy(text)` and `len(value)`, combined with `||`, `&&` and `!`.
+`filter` is a Betterleaks expression evaluated for each finding; when it is true, the finding is dropped. It sees `attributes["path"]`, `finding["secret"]`, `finding.line` (the whole line), `finding["match"]` (the text the regex matched), `finding["rule_id"]` and `finding["captures"]["name"]` for named groups. Regular expressions go between backticks inside the expression. Useful functions are `matchesAny(text, [patterns])`, `containsAny(text, [words])`, `startsWithAny(text, [prefixes])`, `entropy(text)` and `len(value)`, combined with `||`, `&&` and `!`.
 
-Your `filter` is joined to the preset's filter with `||`. It can drop more findings, never bring back one that the preset drops.
+The `filter` of the Betterleaks rules is part of each of their rules, so yours adds to it: it can drop more findings and never brings back one that they drop. To skip whole paths, `ignores` is cheaper than a filter.
 
 ### Ignore one known value
 
-Copy `digest` from the finding (it is also printed by runners such as `vpa`) into `ignoredSecrets`:
+Copy the `sha256:` value that `h56m` prints in the message of the finding into `ignoredSecrets`:
 
 ```ts
-import "@r_masseater/h56m/vite";
-import { betterleaks } from "@r_masseater/h56m/presets";
-import { defineConfig } from "vite-plus";
-
 export default defineConfig({
   h56m: {
-    extend: { path: betterleaks },
+    extends: [recommended()],
     ignoredSecrets: ["87eade6498cc0be3207bf8dbb25e298cf66c568e42fc08e699c36d32faf58791"],
   },
 });
@@ -113,68 +104,72 @@ When the file can carry a comment, `h56m:allow` or `betterleaks:allow` anywhere 
 
 ## Common Mistakes
 
-### HIGH: Listing `rules` without `extend`
+### HIGH: Listing `rules` without `extends`
 
 Wrong:
 
 ```ts
-const config = { rules: [acmeRule] };
+const settings = { plugins: { local }, rules: { "local/acme-live-key": "error" } };
 ```
 
 Right:
 
 ```ts
-const config = { extend: { path: betterleaks }, rules: [acmeRule] };
+const settings = {
+  extends: [recommended()],
+  plugins: { local },
+  rules: { "local/acme-live-key": "error" },
+};
 ```
 
-`rules` adds to the extended preset. Without `extend.path`, the detector runs your rules alone and stops reporting every token the preset knows. No error is raised.
+Without `recommended()` the scanner runs your rule alone and stops reporting every token the Betterleaks rules know. Nothing says so.
 
 ### HIGH: Turning off a rule to hide fixtures
 
 Wrong:
 
 ```ts
-const config = { extend: { path: betterleaks, disabledRules: ["github-pat"] } };
+const settings = { extends: [recommended()], rules: { "betterleaks/github-pat": "off" } };
 ```
 
 Right:
 
 ```ts
-const config = {
-  extend: { path: betterleaks },
+const settings = {
+  extends: [recommended()],
   filter: 'matchesAny(attributes["path"], [`^tests/fixtures/`])',
 };
 ```
 
-`disabledRules` removes the rule from every path, so a real GitHub token in `src/` is no longer reported as `github-pat`. The fixtures are not silenced either: with the specific rule gone, the low-confidence `generic-api-key` rule, which `github-pat` used to hide through its higher `specificity`, reports the same token.
+Turning the rule off removes it from every path, so a real GitHub token in `src/` is no longer reported as `betterleaks/github-pat`. The fixtures are not silenced either: with the specific rule gone, the low-confidence `betterleaks/generic-api-key` rule, which `github-pat` used to hide through its higher `specificity`, reports the same token.
 
 ### HIGH: A keyword that is not in the secret's text
 
 Wrong:
 
 ```ts
-const rule = {
-  id: "acme",
+const rule = defineRule({
+  meta: { description: "Acme live API key" },
   regex: String.raw`\b(acme_live_[A-Za-z0-9]{24})\b`,
   keywords: ["acme-live"],
-};
+});
 ```
 
 Right:
 
 ```ts
-const rule = {
-  id: "acme",
+const rule = defineRule({
+  meta: { description: "Acme live API key" },
   regex: String.raw`\b(acme_live_[A-Za-z0-9]{24})\b`,
   keywords: ["acme_live_"],
-};
+});
 ```
 
 The rule only runs on text that contains a keyword. `acme-live` never appears in `acme_live_…`, so the rule loads without error and never reports.
 
-### MEDIUM: Copying settings from gitleaks
+### MEDIUM: A rule id that no plugin has
 
-`[allowlist]`, `[[allowlists]]`, `extend.useDefault` and other keys outside the Betterleaks format make `makeDetector` fail with `H56mError` (`invalid h56m config`, or `h56m has no built-in rules; extend a preset file with extend.path instead of useDefault`). Express allowlists as `filter`, and extend a preset by path. `tags`, `validate`, `analyze`, `revoke` and `tests` in a rule are accepted and ignored; h56m never sends a secret to a service to check it.
+`rules: { "local/acme": "error" }` fails before any file is read when `plugins` has no `local` with a rule `acme`. A `"warn"` entry fails too: a rule is `"error"` or `"off"`.
 
 ### MEDIUM: Single backslashes in a regex string
 
@@ -182,20 +177,19 @@ The rule only runs on text that contains a keyword. `acme-live` never appears in
 
 ## Completion
 
-The config is done when:
+The settings are done when:
 
-1. `makeDetector(config)` succeeds. An `H56mError` names the problem, such as `acme: invalid regex "("`, `duplicate rule ID "acme"` or `invalid h56m config`.
-2. A scan of a sample that holds a token the preset knows, in a path you did not exclude, still reports it.
+1. `h56m` runs without an unknown rule id or a bad regex. A rule that the engine cannot compile fails with its message, such as `invalid regex "("`.
+2. A file that holds a token the Betterleaks rules know, in a path you did not exclude, is still reported.
 3. Each sample you meant to report (your own token format) is reported, and each sample you meant to silence (a fixture path, an ignored digest) is not.
 
-To run such scans from code, read <skill:@r_masseater/h56m#scan-for-secrets>.
+To run such scans from code, read <skill:@r_masseater/h56m#scan-for-secrets>. To see which Betterleaks rule ids exist, read <skill:@r_masseater/h56m-rules#enable-betterleaks-rules>.
 
 ## 出典
 
-- [H56mConfig and H56mRule](../../src/config/types.ts)
-- [the vite.config.ts key](../../src/vite.ts)
-- [the presets](../../src/presets/index.ts)
-- [loading, extending and checking the config](../../native/core/src/detector/config.rs)
+- [the rule and the settings types](../../src/rule.ts)
+- [the settings of the key](../../src/settings.ts)
+- [how data rules reach the engine](../../src/engine.ts)
+- [loading and checking the rules](../../native/core/src/detector/config.rs)
 - [ignored digests and inline allow comments](../../native/core/src/detector/mod.rs)
 - [the filter expressions](../../native/core/src/expr/mod.rs)
-- [the README](../../README.md)

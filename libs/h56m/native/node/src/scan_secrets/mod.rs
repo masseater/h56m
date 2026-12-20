@@ -3,9 +3,9 @@ use std::path::Path;
 use h56m_core::{Detector, GitSource};
 use napi::bindgen_prelude::Result;
 use napi_derive::napi;
-use napi_telemetry as telemetry;
 use serde_json::Value;
 use tracing::info_span;
+use vpa_lintframe::telemetry;
 
 const SERVICE: &str = "h56m";
 

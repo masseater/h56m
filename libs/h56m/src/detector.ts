@@ -1,12 +1,16 @@
-import { callAddon, traceparent } from "@r_masseater/lint-host";
-import { Effect, Option, Schema } from "effect";
+import type { Plugin } from "@r_masseater/vpa-lintframe";
+import { callAddon, traceparent } from "@r_masseater/vpa-lintframe/addon";
+import { Array as Arr, Effect, Option, Record as Rec, Schema, pipe } from "effect";
 
-import { FindingSchema } from "#/config/index.ts";
-import type { DetectorConfig, Finding, GitSource, H56mConfig } from "#/config/index.ts";
+import { engineRulesOf } from "#/engine.ts";
+import type { Chosen, EngineConfig } from "#/engine.ts";
 import { failedWith } from "#/errors.ts";
 import type { H56mError } from "#/errors.ts";
-import { native } from "#/native/index.ts";
-import type { NativeDetector } from "#/native/index.ts";
+import { FindingSchema } from "#/finding.ts";
+import type { Finding, GitSource } from "#/finding.ts";
+import { native } from "#/native.ts";
+import type { NativeDetector } from "#/native.ts";
+import type { H56mRule } from "#/rule.ts";
 
 /** @hime5 h56m.detector.one-file */
 const ONE_FILE = 1;
@@ -77,7 +81,7 @@ const scannerOf = (detector: NativeDetector): Detector => ({
     ),
 });
 
-export const detectorOf = Effect.fn(function* detectorOf(config: DetectorConfig) {
+export const detectorOf = Effect.fn(function* detectorOf(config: EngineConfig) {
   const { ignoredSecrets = [], ...rest } = config;
   const input = yield* withParent({ config: rest, ignored: ignoredSecrets });
   const detector = yield* callAddon({
@@ -90,5 +94,21 @@ export const detectorOf = Effect.fn(function* detectorOf(config: DetectorConfig)
   return scannerOf(detector);
 });
 
-export const makeDetector = (config: H56mConfig = {}): ReturnType<typeof detectorOf> =>
-  detectorOf(config);
+/** @hime5 h56m.detector.detector-config */
+export interface DetectorConfig {
+  readonly rules: readonly Chosen[];
+  readonly filter?: string;
+  readonly ignoredSecrets?: readonly string[];
+  readonly maxDecodeDepth?: number;
+}
+
+export const makeDetector = ({ rules, ...rest }: DetectorConfig): ReturnType<typeof detectorOf> => {
+  const engine = engineRulesOf(rules);
+  return detectorOf({ ...rest, rules: engine.rules, prefilter: engine.prefilter });
+};
+
+export const chosenIn = (name: string, plugin: Plugin<H56mRule>): readonly Chosen[] =>
+  pipe(
+    Rec.toEntries(plugin.rules),
+    Arr.map(([id, rule]): Chosen => ({ id: `${name}/${id}`, rule })),
+  );

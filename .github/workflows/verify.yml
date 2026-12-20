@@ -1,0 +1,66 @@
+name: verify
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 18 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  TAKUMI_GUARD_TOKEN: ${{ secrets.TAKUMI_GUARD_TOKEN }}
+  VP_REMOTE_CACHE: ${{ github.event_name == 'schedule' && 'off' || 'read-write' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: verify-${{ github.ref }}
+    env:
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://127.0.0.1:4318
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: masseater/ecosystems/.github/shared-actions/setup@8cd4769b8a3c7daf19f4f1e90c83bb2788a6198a
+        with:
+          cache: "true"
+          toolchain: native
+      - uses: masseater/ecosystems/.github/shared-actions/verify@8cd4769b8a3c7daf19f4f1e90c83bb2788a6198a
+        timeout-minutes: 30
+        with:
+          full-history: "true"
+          task: ci
+          save-caches: "true"
+          shard: "0"
+          shards: "1"
+      - if: always()
+        uses: masseater/ecosystems/.github/shared-actions/telemetry-files@8cd4769b8a3c7daf19f4f1e90c83bb2788a6198a
+        with:
+          suffix: ""
+
+  release:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run release.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
+  finished:
+    needs: [verify, release]
+    if: always()
+    permissions:
+      actions: read
+      contents: read
+    uses: masseater/ecosystems/.github/workflows/finished.yml@8cd4769b8a3c7daf19f4f1e90c83bb2788a6198a

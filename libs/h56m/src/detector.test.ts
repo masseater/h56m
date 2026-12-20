@@ -13,10 +13,11 @@ import type { PlatformError, Scope } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { expect } from "vite-plus/test";
 
-import type { Finding } from "#/config/index.ts";
 import { H56mError } from "#/errors.ts";
+import type { Finding } from "#/finding.ts";
 
 import { makeDetector } from "./index.ts";
+import type { Chosen } from "./index.ts";
 
 /** @hime5 h56m.test.repository.data-first-arity */
 const DATA_FIRST_ARITY = 2;
@@ -103,14 +104,27 @@ const emptyRepository: Effect.Effect<
 const WATASHI = "wt_abcdefghij0123456789";
 
 /** @hime5 h56m.test.detector.watashi-rule */
-const WATASHI_RULE = {
+const WATASHI_RULE: Chosen = {
   id: "watashi-token",
-  regex: String.raw`\b(wt_[A-Za-z0-9]{20})\b`,
-  keywords: ["wt_"],
+  rule: {
+    meta: { description: "A watashi token" },
+    regex: String.raw`\b(wt_[A-Za-z0-9]{20})\b`,
+    keywords: ["wt_"],
+  },
+};
+
+/** @hime5 h56m.test.detector.github-rule */
+const GITHUB_RULE: Chosen = {
+  id: "github-pat",
+  rule: {
+    meta: { description: "Uncovered a GitHub Personal Access Token" },
+    regex: "ghp_[0-9a-zA-Z]{36}",
+    keywords: ["ghp_"],
+  },
 };
 
 /** @hime5 h56m.test.detector.preset */
-const PRESET = { path: `${import.meta.dirname}/../native/core/tests/fixtures/preset.toml` };
+const PRESET: readonly Chosen[] = [GITHUB_RULE];
 
 /** @hime5 h56m.test.detector.assigned */
 const ASSIGNED = `const t = "${TOKEN}";\n`;
@@ -126,7 +140,7 @@ const rulesOf = Arr.map(({ rule }: Finding) => rule);
 const pathsOf = Arr.map(({ path }: Finding) => path);
 
 const scanned = (text: string): Effect.Effect<readonly Finding[], H56mError> =>
-  makeDetector({ extend: PRESET }).pipe(
+  makeDetector({ rules: PRESET }).pipe(
     Effect.flatMap((detector) => detector.scanText({ path: "a.ts", text })),
   );
 
@@ -161,7 +175,7 @@ const findsNothingInPlainText = Effect.gen(function* findsNothingInPlainText() {
 
 /** @hime5 h56m.test.detector.adds-configured-rules */
 const addsConfiguredRules = Effect.gen(function* addsConfiguredRules() {
-  const detector = yield* makeDetector({ extend: PRESET, rules: [WATASHI_RULE] });
+  const detector = yield* makeDetector({ rules: [...PRESET, WATASHI_RULE] });
   const found = yield* detector.scanText({ path: "chat.md", text: BOTH });
 
   expect(rulesOf(found)).toStrictEqual(["github-pat", "watashi-token"]);
@@ -178,7 +192,7 @@ const dropsUpstreamRules = Effect.gen(function* dropsUpstreamRules() {
 /** @hime5 h56m.test.detector.skips-ignored-digests */
 const skipsIgnoredDigests = Effect.gen(function* skipsIgnoredDigests() {
   const { digest } = yield* onlyFinding(ASSIGNED);
-  const detector = yield* makeDetector({ extend: PRESET, ignoredSecrets: [digest] });
+  const detector = yield* makeDetector({ rules: PRESET, ignoredSecrets: [digest] });
   const found = yield* detector.scanText({ path: "a.ts", text: ASSIGNED });
 
   expect(found).toStrictEqual([]);
@@ -187,7 +201,7 @@ const skipsIgnoredDigests = Effect.gen(function* skipsIgnoredDigests() {
 /** @hime5 h56m.test.detector.filters-by-path */
 const filtersByPath = Effect.gen(function* filtersByPath() {
   const detector = yield* makeDetector({
-    extend: PRESET,
+    rules: PRESET,
     filter: 'matchesAny(attributes["path"], [`^fixtures/`])',
   });
   const inFixtures = yield* detector.scanText({ path: "fixtures/a.ts", text: ASSIGNED });
@@ -198,7 +212,9 @@ const filtersByPath = Effect.gen(function* filtersByPath() {
 
 /** @hime5 h56m.test.detector.rejects-invalid-rules */
 const rejectsInvalidRules = Effect.gen(function* rejectsInvalidRules() {
-  const error = yield* Effect.flip(makeDetector({ rules: [{ id: "bad", regex: "(" }] }));
+  const error = yield* Effect.flip(
+    makeDetector({ rules: [{ id: "bad", rule: { meta: { description: "bad" }, regex: "(" } }] }),
+  );
 
   expect(error).toBeInstanceOf(H56mError);
 });
@@ -208,7 +224,7 @@ const scansStagedChanges = Effect.gen(function* scansStagedChanges() {
   const root = yield* emptyRepository;
   yield* write(root, { "staged.ts": ASSIGNED, "unstaged.ts": ASSIGNED });
   yield* git(root, ["add", "staged.ts"]);
-  const detector = yield* makeDetector({ extend: PRESET });
+  const detector = yield* makeDetector({ rules: PRESET });
   const found = yield* detector.scanGit({ root, source: { type: "staged" } });
 
   expect(pathsOf(found)).toStrictEqual(["staged.ts"]);
@@ -219,7 +235,7 @@ const scansHistoryAndTrees = Effect.gen(function* scansHistoryAndTrees() {
   const root = yield* emptyRepository;
   const base = yield* commit(root, { "old.ts": ASSIGNED });
   const head = yield* commit(root, { "new.ts": ASSIGNED });
-  const detector = yield* makeDetector({ extend: PRESET });
+  const detector = yield* makeDetector({ rules: PRESET });
   const after = yield* detector.scanGit({
     root,
     source: { type: "history", bases: ["origin/main", base], head: "HEAD" },
@@ -236,7 +252,7 @@ const scansHistoryAndTrees = Effect.gen(function* scansHistoryAndTrees() {
 const rejectsUnknownRevisions = Effect.gen(function* rejectsUnknownRevisions() {
   const root = yield* emptyRepository;
   yield* commit(root, { "a.ts": "export const a = 1;\n" });
-  const detector = yield* makeDetector({ extend: PRESET });
+  const detector = yield* makeDetector({ rules: PRESET });
   const error = yield* Effect.flip(
     detector.scanGit({ root, source: { type: "snapshot", revision: "no-such-branch" } }),
   );
@@ -245,13 +261,13 @@ const rejectsUnknownRevisions = Effect.gen(function* rejectsUnknownRevisions() {
 }).pipe(Effect.scoped);
 
 layer(nodeServicesLayer)("scanning text", (it) => {
-  it.effect("uses the rules of the extended preset", () => usesUpstreamRules, TIMEOUT);
+  it.effect("uses the rules it is given", () => usesUpstreamRules, TIMEOUT);
 
   it.effect("finds nothing in plain text", () => findsNothingInPlainText, TIMEOUT);
 
-  it.effect("adds configured rules to the preset", () => addsConfiguredRules, TIMEOUT);
+  it.effect("scans with every rule it is given", () => addsConfiguredRules, TIMEOUT);
 
-  it.effect("has no rules without a preset", () => dropsUpstreamRules, TIMEOUT);
+  it.effect("has only the rules it is given", () => dropsUpstreamRules, TIMEOUT);
 
   it.effect("skips ignored digests", () => skipsIgnoredDigests, TIMEOUT);
 

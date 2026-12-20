@@ -1,0 +1,77 @@
+{
+  "name": "@r_masseater/h56m-rules",
+  "version": "0.1.0",
+  "description": "The official rules of the h56m secret scanner: the rules of Betterleaks as a plugin, and recommended(), which turns them on from the h56m key of vite.config.ts.",
+  "keywords": [
+    "betterleaks",
+    "gitleaks",
+    "rules",
+    "secrets",
+    "security",
+    "tanstack-intent",
+    "vite-plus"
+  ],
+  "homepage": "https://github.com/masseater/h56m/tree/main/libs/h56m-rules#readme",
+  "bugs": {
+    "url": "https://github.com/masseater/h56m/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/masseater/h56m.git",
+    "directory": "libs/h56m-rules"
+  },
+  "files": [
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.txt",
+    "dist",
+    "skills/enable-betterleaks-rules"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "imports": {
+    "#/*": "./src/*",
+    "#package.json": "./package.json"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": "./dist/index.mjs",
+      "./package.json": "./package.json"
+    },
+    "access": "public",
+    "provenance": true
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/platform-node-shared": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@r_masseater/h56m": "workspace:*",
+    "@r_masseater/vpa": "catalog:",
+    "@r_masseater/vpa-lintframe": "catalog:",
+    "@types/node": "catalog:",
+    "effect": "catalog:stack",
+    "publint": "catalog:",
+    "smol-toml": "catalog:",
+    "vite": "catalog:",
+    "vite-plus": "catalog:stack"
+  },
+  "peerDependencies": {
+    "@effect/platform-node-shared": "^4.1.0",
+    "@r_masseater/h56m": "workspace:*",
+    "effect": "^4.1.0"
+  },
+  "engines": {
+    "node": ">=26.13.1"
+  },
+  "upstream": {
+    "github:betterleaks/betterleaks": {
+      "reviewed": "2.0.0-rc.17",
+      "verdict": "adopted",
+      "reason": "The rules are the default configuration of Betterleaks at commit 768c4b6 (v2.0.0-rc.17)."
+    }
+  }
+}

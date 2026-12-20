@@ -1,65 +1,65 @@
 ---
 name: scan-for-secrets
-description: Use when TypeScript code must look for leaked secrets with @r_masseater/h56m, such as a pre-push or pre-commit hook, a CI step or a script that blocks tokens and keys. Covers building the detector with makeDetector and a preset, choosing whether to scan the commits a branch adds, the staged changes, the tree of one revision or a plain string, handling H56mError, and reporting findings without printing the secret. For changing which rules run or silencing a false positive, use configure-secret-rules.
+description: Use when TypeScript code must look for leaked secrets with @r_masseater/h56m, such as a pre-push or pre-commit hook, a CI step or a script that blocks tokens and keys. Covers building the detector with makeDetector and the rules of @r_masseater/h56m-rules, choosing whether to scan the commits a branch adds, the staged changes, the tree of one revision or a plain string, handling H56mError, running the h56m commits command, and reporting findings without printing the secret. For changing which rules run or silencing a false positive, use configure-secret-rules.
 ---
 
 # scan-for-secrets
 
-h56m is a secret scanner whose engine runs in a native addon. `makeDetector` builds a detector from a config, and the detector scans either a string (`scanText`) or a Git repository (`scanGit`). Both return Effect values that fail with `H56mError`.
+h56m is a secret scanner whose engine runs in a native addon. From the command line, `h56m` checks the files of the repository and `h56m commits <range>` checks the lines that the commits of a range add. From code, `makeDetector` builds a detector from rules, and the detector scans either a string (`scanText`) or a Git repository (`scanGit`). Both return Effect values that fail with `H56mError`.
 
 ## Setup
 
 Install the package with its peer `effect` (4.1 or later). Node.js 26.13.1 or later is required, and the addon is built for `darwin-arm64`, `linux-x64-gnu` and `win32-x64-msvc` only; on any other platform the first scan fails with an `H56mError` saying there is no h56m addon for it.
 
-h56m has no rules of its own. Always give `extend.path` a preset: `betterleaks` from `@r_masseater/h56m/presets` is the absolute path of the default Betterleaks configuration.
+h56m has no rules of its own. Give `makeDetector` the rules to run; `chosenIn` names the rules of a plugin the way a config does, so the Betterleaks rules are `chosenIn("betterleaks", betterleaks)`.
 
 ```ts
-import { makeDetector } from "@r_masseater/h56m";
-import { betterleaks } from "@r_masseater/h56m/presets";
+import { chosenIn, makeDetector } from "@r_masseater/h56m";
+import { betterleaks } from "@r_masseater/h56m-rules";
 import { Effect } from "effect";
 
 const token = ["ghp", "4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T"].join("_");
 
-const program = makeDetector({ extend: { path: betterleaks } }).pipe(
+const program = makeDetector({ rules: chosenIn("betterleaks", betterleaks) }).pipe(
   Effect.flatMap((detector) =>
     detector.scanText({ path: "src/config.ts", text: `const t = "${token}";\n` }),
   ),
 );
 
 const findings = await Effect.runPromise(program);
-// [{ rule: "github-pat", path: "src/config.ts", line: 1, column: 12, endLine: 1, endColumn: 51,
-//    confidence: "high", secret: "ghp_…", digest: "87eade64…", encoded: false }]
+// [{ rule: "betterleaks/github-pat", path: "src/config.ts", line: 1, column: 12, endLine: 1,
+//    endColumn: 51, confidence: "high", secret: "ghp_…", digest: "87eade64…", encoded: false }]
 ```
 
-The setup works when this prints one `github-pat` finding. An empty array here means the detector has no rules: check `extend.path` first.
+The setup works when this prints one `betterleaks/github-pat` finding. An empty array here means the detector has no rules: check the `rules` you gave first.
 
 ## Core Patterns
 
 ### Choose what to scan
 
-`scanGit({ root, source })` takes the repository directory and one of three sources:
+`scanGit({ root, source })` takes the repository directory and one of four sources:
 
-| `source`                                                            | Scans                                                                                                              | `commit` on findings |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------- |
-| `{ type: "history", bases: ["origin/main", "main"], head: "HEAD" }` | The commits reachable from `head` and not from the first base that resolves; in each commit only the lines it adds | Yes                  |
-| `{ type: "history", head: "HEAD" }`                                 | Every commit reachable from `head`                                                                                 | Yes                  |
-| `{ type: "staged" }`                                                | The files in the index that differ from `HEAD`; only the added lines                                               | No                   |
-| `{ type: "snapshot", revision: "HEAD" }`                            | Every file of the tree of that revision                                                                            | No                   |
+- `{ type: "history", bases: ["origin/main", "main"], head: "HEAD" }` scans the commits reachable from `head` and not from the first base that resolves, and in each commit only the lines it adds. Findings carry the `commit`.
+- `{ type: "history", head: "HEAD" }` scans every commit reachable from `head`.
+- `{ type: "staged" }` scans the files in the index that differ from `HEAD`, only the added lines.
+- `{ type: "snapshot", revision: "HEAD" }` scans every file of the tree of that revision.
 
 Pick `history` with a base for a pre-push hook or a CI job on pushed commits, `staged` for a pre-commit hook, and `snapshot` for a one-time audit of the current files. `scanText({ path, text })` scans a string you already hold, such as a chat message or a generated file; `path` is what path filters and path rules see.
 
 Findings of `scanGit` are sorted by path, line and column, and a secret that several commits add to the same path under the same rule is reported once.
 
+From a task or a hook that needs no code, `h56m commits origin/main..HEAD` scans the same range with the rules of the `h56m` key of `vite.config.ts`, honouring `rules`, `overrides`, `ignores`, `filter` and `ignoredSecrets`. In a shallow or partial clone it scans the tree of `HEAD` instead.
+
 ### Block the commits a branch adds
 
 ```ts
-import { makeDetector } from "@r_masseater/h56m";
+import { chosenIn, makeDetector } from "@r_masseater/h56m";
 import type { Finding, H56mError } from "@r_masseater/h56m";
-import { betterleaks } from "@r_masseater/h56m/presets";
+import { betterleaks } from "@r_masseater/h56m-rules";
 import { Effect } from "effect";
 
 export const pushedSecrets = (root: string): Effect.Effect<readonly Finding[], H56mError> =>
-  makeDetector({ extend: { path: betterleaks } }).pipe(
+  makeDetector({ rules: chosenIn("betterleaks", betterleaks) }).pipe(
     Effect.flatMap((detector) =>
       detector.scanGit({
         root,
@@ -79,7 +79,7 @@ process.exitCode = found.length === 0 ? 0 : 1;
 
 ### Handle failures
 
-`makeDetector` fails with `H56mError` when the config is invalid (a bad regex, a duplicate rule ID, a key the Betterleaks format does not have, an `extend.path` that cannot be read). `scanGit` fails with `H56mError` when `head` or `revision` does not resolve or when the repository lacks objects the scan needs. These are Effect failures, not thrown exceptions: inside Effect, handle them with `Effect.catchTag("H56mError", …)`; `Effect.runPromise` rejects with the `H56mError` instance, whose `message` names the cause, such as `h56m.git could not lint: Error: unknown revision "nope"`.
+`makeDetector` fails with `H56mError` when a rule is invalid (a bad regex, a duplicate rule id). `scanGit` fails with `H56mError` when `head` or `revision` does not resolve or when the repository lacks objects the scan needs. These are Effect failures, not thrown exceptions: inside Effect, handle them with `Effect.catchTag("H56mError", …)`; `Effect.runPromise` rejects with the `H56mError` instance, whose `message` names the cause, such as `h56m.git could not lint: Error: unknown revision "nope"`.
 
 Treat a failure as a failed check. A hook that turns an `H56mError` into "no findings" lets every secret through.
 
@@ -101,21 +101,21 @@ console.error(`${finding.path}:${finding.line} ${finding.rule} sha256:${finding.
 
 `secret` is the raw value. Printed to a terminal or a CI log, the scan leaks what it was meant to stop. `digest` is the lowercase SHA-256 hex of the secret, enough to identify it and the value `ignoredSecrets` takes.
 
-### HIGH: Building the detector without a preset
+### HIGH: Building the detector without rules
 
 Wrong:
 
 ```ts
-const detector = makeDetector();
+const detector = makeDetector({ rules: [] });
 ```
 
 Right:
 
 ```ts
-const detector = makeDetector({ extend: { path: betterleaks } });
+const detector = makeDetector({ rules: chosenIn("betterleaks", betterleaks) });
 ```
 
-With no `extend.path`, the detector holds only the rules listed in `rules`, so `makeDetector()` succeeds and every scan returns `[]`. Nothing tells you the check is empty. The same happens when you list your own `rules` and leave out `extend`.
+With no rules the detector builds, and every scan returns `[]`. Nothing tells you the check is empty.
 
 ### HIGH: A base that never resolves
 
@@ -153,9 +153,9 @@ To tune which rules run, ignore a known value or exclude paths, read <skill:@r_m
 
 ## 出典
 
-- [makeDetector, scanText and scanGit](../../src/detector.ts)
-- [H56mConfig, GitSource and Finding](../../src/config/types.ts)
-- [the presets](../../src/presets/index.ts)
+- [makeDetector, chosenIn, scanText and scanGit](../../src/detector.ts)
+- [Finding and GitSource](../../src/finding.ts)
+- [the commits command](../../src/commits.ts)
 - [the tests of the detector](../../src/detector.test.ts)
 - [the Git sources](../../native/core/src/scan_git/mod.rs)
 - [the native error messages](../../native/node/src/scan_secrets/mod.rs)

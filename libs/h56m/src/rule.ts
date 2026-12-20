@@ -1,0 +1,25 @@
+import type { RuleMeta } from "@r_masseater/vpa-lintframe";
+
+/** @hime5 h56m.rule.confidence */
+export type Confidence = "low" | "medium" | "high";
+
+/** @hime5 h56m.rule.component */
+export interface Component {
+  readonly rule: H56mRule;
+  readonly within?: string;
+  readonly optional?: boolean;
+}
+
+/** @hime5 h56m.rule.h56m-rule */
+export interface H56mRule extends RuleMeta {
+  readonly regex?: string;
+  readonly path?: string;
+  readonly keywords?: readonly string[];
+  readonly valueGroup?: number;
+  readonly specificity?: number;
+  readonly skipReport?: boolean;
+  readonly filter?: string;
+  readonly prefilter?: string;
+  readonly confidence?: Confidence;
+  readonly components?: readonly Component[];
+}

@@ -1,0 +1,26 @@
+name: publish
+
+run-name: publish ${{ inputs.workspace }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      workspace:
+        description: Workspace directory to publish
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  publish:
+    permissions:
+      actions: write
+      contents: write
+      id-token: write
+    uses: masseater/ecosystems/.github/workflows/publish.yml@8cd4769b8a3c7daf19f4f1e90c83bb2788a6198a
+    with:
+      workspace: ${{ inputs.workspace }}
+    secrets:
+      TAKUMI_GUARD_TOKEN: ${{ secrets.TAKUMI_GUARD_TOKEN }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

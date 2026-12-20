@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = ["libs/h56m/native/core", "libs/h56m/native/node", "libs/h56m/test-plugin"]
+
+[workspace.package]
+edition = "2024"
+repository = "https://github.com/masseater/h56m"
+rust-version = "1.100"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+similar_names = "allow"
+many_single_char_names = "allow"
+needless_range_loop = "allow"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+lto = "thin"
+strip = "symbols"

@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "env": {
+    "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1"
+  },
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "permissions": {
+    "deny": ["Bash(pnpm *)", "Bash(pnpx *)", "Bash(pn *)", "Bash(pnx *)"]
+  },
+  "enabledMcpjsonServers": ["fallow"],
+  "extraKnownMarketplaces": {
+    "masseater-dev": {
+      "source": {
+        "source": "github",
+        "repo": "masseater/masseater.dev"
+      }
+    },
+    "masseater": {
+      "source": {
+        "source": "github",
+        "repo": "masseater/skills"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "cc-jev-teacher@masseater": true,
+    "watashi@masseater-dev": true,
+    "kogane@masseater": true,
+    "mstyle@masseater": true,
+    "mstyle-principles@masseater": true,
+    "cogload@masseater": true
+  }
+}

@@ -11,9 +11,11 @@ import {
   String as Str,
   pipe,
 } from "effect";
+import { parse } from "smol-toml";
 import { expect } from "vite-plus/test";
 
-import type { Finding } from "#/config/index.ts";
+import type { EngineConfig } from "#/engine.ts";
+import type { Finding } from "#/finding.ts";
 
 import { detectorOf } from "./detector.ts";
 import type { Detector } from "./detector.ts";
@@ -191,25 +193,73 @@ const recorded = Effect.gen(function* recorded() {
   return yield* Schema.decodeEffect(Recorded)(text);
 });
 
-const writtenConfigs = Effect.fn(function* writtenConfigs(
-  configs: Readonly<Record<string, string>>,
-) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const dir = yield* fileSystem.makeTempDirectoryScoped();
-  const written = yield* Effect.forEach(
-    Record.toEntries(configs),
-    ([hash, text]) => {
-      const file = path.join(dir, `${hash}.toml`);
-      return Effect.as(fileSystem.writeFileString(file, text), [hash, file] as const);
-    },
-    SEQUENTIAL,
-  );
-  return new Map(written);
+/** @hime5 h56m.test.betterleaks-scans.text */
+const Text = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("")));
+
+/** @hime5 h56m.test.betterleaks-scans.flag */
+const Flag = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)));
+
+/** @hime5 h56m.test.betterleaks-scans.count */
+const Count = Schema.Finite.pipe(Schema.withDecodingDefaultKey(Effect.succeed(NOWHERE)));
+
+/** @hime5 h56m.test.betterleaks-scans.words */
+const Words = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
+
+/** @hime5 h56m.test.betterleaks-scans.component-schema */
+const ComponentSchema = Schema.Struct({ id: Schema.String, within: Text, optional: Flag });
+
+/** @hime5 h56m.test.betterleaks-scans.components */
+const Components = Schema.Array(ComponentSchema).pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed([])),
+);
+
+/** @hime5 h56m.test.betterleaks-scans.rule-schema */
+const RuleSchema = Schema.Struct({
+  id: Schema.String,
+  description: Text,
+  regex: Text,
+  path: Text,
+  keywords: Words,
+  filter: Text,
+  skipReport: Flag,
+  specificity: Count,
+  valueGroup: Count,
+  confidence: Text,
+  components: Components,
 });
 
-const configPath = (files: ReadonlyMap<string, string>, scan: Scan): string =>
-  Option.getOrElse(Option.fromNullishOr(files.get(scan.config)), () => "");
+/** @hime5 h56m.test.betterleaks-scans.rules */
+const Rules = Schema.Array(RuleSchema).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
+
+/** @hime5 h56m.test.betterleaks-scans.config-schema */
+const ConfigSchema = Schema.Struct({
+  prefilter: Text,
+  filter: Text,
+  rules: Rules,
+});
+
+type Config = typeof ConfigSchema.Type;
+
+const decodedConfigs = (
+  configs: Readonly<Record<string, string>>,
+): Effect.Effect<ReadonlyMap<string, Config>, Schema.SchemaError> =>
+  Effect.forEach(
+    Record.toEntries(configs),
+    ([hash, text]) =>
+      Schema.decodeEffect(ConfigSchema)(parse(text)).pipe(
+        Effect.map((config) => [hash, config] as const),
+      ),
+    SEQUENTIAL,
+  ).pipe(Effect.map((entries) => new Map(entries)));
+
+const configOf = (configs: ReadonlyMap<string, Config>, scan: Scan): EngineConfig => {
+  const config = Option.getOrElse(Option.fromNullishOr(configs.get(scan.config)), (): Config => ({
+    prefilter: "",
+    filter: "",
+    rules: [],
+  }));
+  return { ...config, maxDecodeDepth: scan.maxDecodeDepth };
+};
 
 const detectorKey = (scan: Scan): string => `${scan.config} ${String(scan.maxDecodeDepth)}`;
 
@@ -242,29 +292,23 @@ const scanned =
     );
 
 const outcomesOf =
-  (files: ReadonlyMap<string, string>) =>
+  (files: ReadonlyMap<string, Config>) =>
   (group: Arr.NonEmptyReadonlyArray<Scan>): Effect.Effect<readonly Outcome[]> => {
     const first = Arr.headNonEmpty(group);
-    return Effect.matchEffect(
-      detectorOf({
-        extend: { path: configPath(files, first) },
-        maxDecodeDepth: first.maxDecodeDepth,
-      }),
-      {
-        onFailure: (error) =>
-          Effect.succeed(
-            pipe(
-              group,
-              Arr.map((scan) => ({ id: scan.id, want: wantOf(scan), have: failureKeys(error) })),
-            ),
+    return Effect.matchEffect(detectorOf(configOf(files, first)), {
+      onFailure: (error) =>
+        Effect.succeed(
+          pipe(
+            group,
+            Arr.map((scan) => ({ id: scan.id, want: wantOf(scan), have: failureKeys(error) })),
           ),
-        onSuccess: (detector) => Effect.forEach(group, scanned(detector), SEQUENTIAL),
-      },
-    );
+        ),
+      onSuccess: (detector) => Effect.forEach(group, scanned(detector), SEQUENTIAL),
+    });
   };
 
 const allOutcomes =
-  (files: ReadonlyMap<string, string>) =>
+  (files: ReadonlyMap<string, Config>) =>
   (scans: readonly Scan[]): Effect.Effect<readonly Outcome[]> =>
     pipe(
       scans,
@@ -322,7 +366,7 @@ const matchesEveryScan = Effect.gen(function* matchesEveryScan() {
   const path = yield* Path.Path;
   const dir = yield* here;
   const { configs, scans } = yield* recorded;
-  const files = yield* writtenConfigs(configs);
+  const files = yield* decodedConfigs(configs);
   const outcomes = yield* allOutcomes(files)(scans);
   const known = yield* fileSystem.readFileString(path.join(dir, KNOWN));
 

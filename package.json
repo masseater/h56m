@@ -1,0 +1,36 @@
+{
+  "name": "h56m-repository",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Repository of @r_masseater/h56m, a secret scanner that runs from vite.config.ts, and of @r_masseater/h56m-rules, its official rules.",
+  "author": {
+    "name": "masseater",
+    "url": "https://github.com/masseater"
+  },
+  "type": "module",
+  "scripts": {
+    "prepare": "vp config && effect-tsgo patch --no-typescript --oxlint --tsrs && msch --prepare"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "catalog:stack",
+    "@r_masseater/msch": "catalog:",
+    "@types/node": "catalog:",
+    "effect": "catalog:stack",
+    "fallow": "catalog:stack",
+    "fallow-type-aware": "catalog:stack",
+    "oxlint-tsgolint": "catalog:",
+    "tsrs": "catalog:stack",
+    "typescript": "catalog:stack",
+    "vite-plus": "catalog:stack"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.29.0",
+      "onFail": "download"
+    }
+  },
+  "engines": {
+    "node": "26.15.0"
+  }
+}
