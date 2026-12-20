@@ -28,7 +28,7 @@
       {
         "name": "@effect/language-service",
         "diagnostics": false,
-        "allowedDuplicatedPackages": ["@r_masseater/vite-plus-adopt"],
+        "allowedDuplicatedPackages": ["@r_masseater/vite-plus-adopt", "@r_masseater/h56m"],
         "allowedExperimentalApis": [
           "@r_masseater/h56m",
           "@r_masseater/h56m-rules",

@@ -14,7 +14,7 @@ crate-type = ["cdylib"]
 h56m-core = { path = "../core" }
 napi = { version = "=3.17.0", default-features = false, features = ["napi6", "serde-json"] }
 napi-derive = "=3.8.0"
-vpa-lintframe = { git = "https://github.com/masseater/vpa", tag = "vpa-lintframe-v0.1.0", features = [
+vpa-lintframe = { git = "https://github.com/masseater/vpa", tag = "vpa-lintframe-v0.2.0", features = [
   "telemetry",
 ] }
 serde = "=1.0.230"
