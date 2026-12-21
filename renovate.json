@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "github>masseater/ecosystems//libs/msch/renovate",
+    "github>masseater/msch//libs/msch/renovate",
     "github>masseater/ecosystems//libs/vite-plus-adopt/renovate"
   ],
   "packageRules": [
