@@ -22,7 +22,7 @@
     "masseater": {
       "source": {
         "source": "github",
-        "repo": "masseater/skills"
+        "repo": "masseater/agent-plugins"
       }
     }
   },
