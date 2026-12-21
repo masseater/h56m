@@ -10,4 +10,4 @@ The packages are published to npm under the `@r_masseater` scope. Each package h
 
 ## License
 
-MIT. Each package carries its own `LICENSE` and the notices of the upstream data it ships.
+[AGPL-3.0](LICENSE) for the repository. Each package carries its own `LICENSE` and the notices of the upstream data it ships.
