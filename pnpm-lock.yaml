@@ -205,8 +205,8 @@ catalogs:
       specifier: 0.2.2
       version: 0.2.2
     '@r_masseater/vpa-lintframe':
-      specifier: 0.2.3
-      version: 0.2.3
+      specifier: 0.2.4
+      version: 0.2.4
     '@types/node':
       specifier: 26.6.12
       version: 26.6.12
@@ -310,7 +310,7 @@ importers:
         version: 0.2.2(2f7efea5de3726412fe4a9522cc074c3)
       '@r_masseater/vpa-lintframe':
         specifier: 'catalog:'
-        version: 0.2.3(48eb038cef1d87b8c7a22cd94fc22338)
+        version: 0.2.4(48eb038cef1d87b8c7a22cd94fc22338)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.12
@@ -352,7 +352,7 @@ importers:
         version: 0.2.2(2f7efea5de3726412fe4a9522cc074c3)
       '@r_masseater/vpa-lintframe':
         specifier: 'catalog:'
-        version: 0.2.3(48eb038cef1d87b8c7a22cd94fc22338)
+        version: 0.2.4(48eb038cef1d87b8c7a22cd94fc22338)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.12
@@ -1733,6 +1733,22 @@ packages:
 
   '@r_masseater/vpa-lintframe@0.2.3':
     resolution: {integrity: sha512-/tefMcfy125jaqegK/6DsjMZqcOUnMWr/IYKVGY/k6NQGd9XUp4UOFyV0V2AsGQfPYPxe1EDbyA7c7pPx9QB9Q==}
+    engines: {node: '>=26.13.1'}
+    hasBin: true
+    peerDependencies:
+      '@effect/platform-node-shared': ^4.1.0
+      '@r_masseater/node-repo': 0.17.2
+      '@r_masseater/quinvaro': 0.2.1
+      '@r_masseater/vpa': 0.2.2
+      effect: ^4.1.0
+      vite: '*'
+      vite-plus: '>=1.10.0'
+    peerDependenciesMeta:
+      '@r_masseater/quinvaro':
+        optional: true
+
+  '@r_masseater/vpa-lintframe@0.2.4':
+    resolution: {integrity: sha512-Oy3QZ3cqLitSbE6eRjyPNtU4tjSr4Vgxh8kir+61BxBj0wULUdXzA2Xjl15/0+8oPqCG7SI8Tt44njVWhBaIig==}
     engines: {node: '>=26.13.1'}
     hasBin: true
     peerDependencies:
@@ -6228,6 +6244,17 @@ snapshots:
       - typescript
 
   '@r_masseater/vpa-lintframe@0.2.3(48eb038cef1d87b8c7a22cd94fc22338)':
+    dependencies:
+      '@effect/platform-node-shared': 4.2.1(effect@4.2.1)
+      '@r_masseater/node-repo': 0.17.2(@effect/platform-node-shared@4.2.1(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@npmcli/package-json@8.0.1)(@pnpm/deps.path@1101.0.11)(@pnpm/lockfile.fs@1100.2.20(@pnpm/logger@1100.0.0))(@pnpm/workspace.projects-reader@1101.1.9(@pnpm/logger@1100.0.0))(@pnpm/workspace.workspace-manifest-reader@1100.3.4)(@pnpm/workspace.workspace-manifest-writer@1100.2.13)(@r_masseater/quinvaro@0.2.1(effect@4.2.1)(minimatch@11.0.19))(@vscode/tree-sitter-wasm@0.3.1)(effect@4.2.1)(unbash@6.0.6)(vite-plus@1.11.1(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(oxlint-tsgolint@7.1.2000)(publint@0.3.25)(typescript@7.1.0-dev.20261129.1)(yaml@2.9.1))
+      '@r_masseater/vpa': 0.2.2(2f7efea5de3726412fe4a9522cc074c3)
+      effect: 4.2.1
+      vite: '@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.0-dev.20261129.1)(yaml@2.9.1)'
+      vite-plus: 1.11.1(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(oxlint-tsgolint@7.1.2000)(publint@0.3.25)(typescript@7.1.0-dev.20261129.1)(yaml@2.9.1)
+    optionalDependencies:
+      '@r_masseater/quinvaro': 0.2.1(effect@4.2.1)(minimatch@11.0.19)
+
+  '@r_masseater/vpa-lintframe@0.2.4(48eb038cef1d87b8c7a22cd94fc22338)':
     dependencies:
       '@effect/platform-node-shared': 4.2.1(effect@4.2.1)
       '@r_masseater/node-repo': 0.17.2(@effect/platform-node-shared@4.2.1(effect@4.2.1))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(@npmcli/package-json@8.0.1)(@pnpm/deps.path@1101.0.11)(@pnpm/lockfile.fs@1100.2.20(@pnpm/logger@1100.0.0))(@pnpm/workspace.projects-reader@1101.1.9(@pnpm/logger@1100.0.0))(@pnpm/workspace.workspace-manifest-reader@1100.3.4)(@pnpm/workspace.workspace-manifest-writer@1100.2.13)(@r_masseater/quinvaro@0.2.1(effect@4.2.1)(minimatch@11.0.19))(@vscode/tree-sitter-wasm@0.3.1)(effect@4.2.1)(unbash@6.0.6)(vite-plus@1.11.1(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(oxlint-tsgolint@7.1.2000)(publint@0.3.25)(typescript@7.1.0-dev.20261129.1)(yaml@2.9.1))

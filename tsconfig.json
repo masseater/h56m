@@ -28,7 +28,11 @@
       {
         "name": "@effect/language-service",
         "diagnostics": false,
-        "allowedDuplicatedPackages": ["@r_masseater/vite-plus-adopt", "@r_masseater/h56m"],
+        "allowedDuplicatedPackages": [
+          "@r_masseater/vite-plus-adopt",
+          "@r_masseater/h56m",
+          "@r_masseater/vpa-lintframe"
+        ],
         "allowedExperimentalApis": [
           "@r_masseater/h56m",
           "@r_masseater/h56m-rules",
