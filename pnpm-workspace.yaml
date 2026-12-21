@@ -31,7 +31,7 @@ catalogs:
     fallow: 3.59.0
     fallow-type-aware: 3.59.0
     tsrs: 7.1.0
-    typescript: 7.1.0-dev.20261129.1
+    typescript: 7.1.2
     vite-plus: 1.11.1
 overrides:
   vite@*: "catalog:" # exit: unused

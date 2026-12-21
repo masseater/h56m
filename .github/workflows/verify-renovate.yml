@@ -11,6 +11,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: masseater/ecosystems/.github/workflows/verify-renovate.yml@dd90faea872954e51ba59553c822c30ed3ffc723
+    uses: masseater/ecosystems/.github/workflows/verify-renovate.yml@8f211caec6bbd708f7681aba37e0345f4f66b53d
     secrets:
       TAKUMI_GUARD_TOKEN: ${{ secrets.TAKUMI_GUARD_TOKEN }}
