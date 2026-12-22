@@ -13,7 +13,7 @@ catalog:
   "@effect/platform-node": 4.2.1
   "@effect/platform-node-shared": 4.2.1
   "@effect/vitest": 4.2.1
-  "@r_masseater/msch": 0.198.1
+  "@r_masseater/msch": 0.198.3
   "@r_masseater/glossary": 0.2.0
   "@r_masseater/node-repo": 0.19.0
   "@r_masseater/quinvaro": 0.4.0
