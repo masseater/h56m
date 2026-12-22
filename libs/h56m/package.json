@@ -1,6 +1,6 @@
 {
   "name": "@r_masseater/h56m",
-  "version": "0.19.1",
+  "version": "0.19.2",
   "description": "A secret scanner written in Rust for the h56m key of vite.config.ts that checks the files of a repository and the commits a branch adds, with rules that are plain data or Rust, as a vpa linter.",
   "keywords": [
     "betterleaks",
@@ -56,6 +56,7 @@
   "devDependencies": {
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
+    "@r_masseater/glossary": "catalog:",
     "@r_masseater/node-repo": "catalog:",
     "@r_masseater/quinvaro": "catalog:",
     "@r_masseater/vpa": "catalog:",
@@ -70,6 +71,7 @@
   },
   "peerDependencies": {
     "@effect/platform-node-shared": "^4.1.0",
+    "@r_masseater/glossary": "catalog:",
     "@r_masseater/node-repo": "catalog:",
     "@r_masseater/quinvaro": "catalog:",
     "@r_masseater/vpa": "catalog:",
