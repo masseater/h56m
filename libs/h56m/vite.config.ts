@@ -1,4 +1,4 @@
-import { ADDON_TEST, addonTasks } from "@r_masseater/msch/addon-tasks";
+import { addonTest, addonTasks } from "@r_masseater/msch/addon-tasks";
 import { library } from "@r_masseater/msch/library";
 import { defineConfig } from "vite-plus";
 
@@ -12,7 +12,7 @@ export default defineConfig({
         crate: "h56m",
         release: true,
       })),
-      test: ADDON_TEST,
+      test: addonTest(),
     },
   },
   pack: await library({ directory: import.meta.dirname }),
