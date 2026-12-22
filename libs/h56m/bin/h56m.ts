@@ -1,10 +1,6 @@
 #!/usr/bin/env node
-import { enableCompileCache, setSourceMapsSupport } from "node:module";
+import { start } from "@r_masseater/node-repo/command";
 
-enableCompileCache();
-setSourceMapsSupport(true, { nodeModules: true });
+import manifest from "#package.json" with { type: "json" };
 
-const { runTool } = await import("@r_masseater/vpa/run");
-const { h56m } = await import("#/index.ts");
-
-runTool(h56m());
+start(manifest, import("#/command.ts"));
