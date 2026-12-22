@@ -24,4 +24,4 @@ The base stack is TypeScript 7, Effect, Rust and Vite+.
 - Do not write the owner's email address in this repository.
 - A directory under `libs/` is named after its npm package, so `libs/<name>` is `@r_masseater/<name>`.
 - The scanner has no rules. Official rules go in their own package, written with the API that the scanner exports and enabled by a function such as `recommended()`.
-- Every deviation from an upstream package is temporary. Put it only in the root `pnpm-workspace.yaml` (`overrides`, `patchedDependencies`, `packageExtensions`) and end its line with `# exit: <condition>` that msch-exits can check.
+- Run tests that use real repositories as upstream tests (the gitleaks repositories) only on demand, from a bin command or a manual workflow, and never on a schedule or in `verify`.
