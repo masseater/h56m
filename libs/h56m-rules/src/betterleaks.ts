@@ -82,6 +82,8 @@ const entries = pipe(
 );
 
 /** @hime5 h56m-rules.betterleaks.plugin */
-const BETTERLEAKS = definePlugin({ rules: Rec.fromEntries(entries) });
+const BETTERLEAKS: ReturnType<typeof definePlugin> = definePlugin({
+  rules: Rec.fromEntries(entries),
+});
 
 export const betterleaks = (): typeof BETTERLEAKS => BETTERLEAKS;
