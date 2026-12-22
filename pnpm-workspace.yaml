@@ -40,6 +40,8 @@ overrides:
 allowBuilds:
   "@r_masseater/vite-plus-adopt": true
 permissions:
+  "@r_masseater/glossary":
+    skills: true
   "@r_masseater/h56m":
     skills: true
   "@r_masseater/h56m-rules":
