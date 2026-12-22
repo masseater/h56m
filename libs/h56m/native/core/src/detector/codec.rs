@@ -15,37 +15,17 @@ impl Range {
         o.start <= self.end && o.end >= self.start
     }
 
-    fn contains(self, o: Range) -> bool {
-        self.start <= o.start && o.end <= self.end
-    }
-
     fn merge(self, o: Range) -> Range {
         Range {
             start: self.start.min(o.start),
             end: self.end.max(o.end),
         }
     }
-
-    fn shift(self, by: (isize, isize)) -> Range {
-        Range {
-            start: (self.start as isize + by.0).max(0) as usize,
-            end: (self.end as isize + by.1).max(0) as usize,
-        }
-    }
-
-    fn overflow(self, o: Range) -> (isize, isize) {
-        let m = self.merge(o);
-        (
-            m.start as isize - self.start as isize,
-            m.end as isize - self.end as isize,
-        )
-    }
 }
 
 #[derive(Debug)]
 pub struct Segment {
     predecessors: Vec<Rc<Segment>>,
-    original: Range,
     encoded: Range,
     decoded: Range,
     pub encodings: u8,
@@ -457,7 +437,6 @@ pub fn decode(data: &str, predecessors: &[Rc<Segment>]) -> (String, Vec<Rc<Segme
         shift += value.len() as isize - (range.end - range.start) as isize;
         segments.push(Rc::new(Segment {
             predecessors: predecessors.to_vec(),
-            original: to_original(predecessors, range),
             encoded: range,
             decoded: Range {
                 start,
@@ -482,25 +461,48 @@ pub fn decode(data: &str, predecessors: &[Rc<Segment>]) -> (String, Vec<Rc<Segme
     (out, segments)
 }
 
-pub fn to_original(predecessors: &[Rc<Segment>], decoded: Range) -> Range {
-    if predecessors.is_empty() {
-        return decoded;
+fn encoded_offset(segments: &[Rc<Segment>], offset: usize, round_up: bool) -> usize {
+    let after = segments.partition_point(|s| s.decoded.start < offset);
+    let Some(previous) = after.checked_sub(1).map(|i| &segments[i]) else {
+        return offset;
+    };
+    if offset >= previous.decoded.end {
+        previous.encoded.end + (offset - previous.decoded.end)
+    } else if round_up {
+        previous.encoded.end
+    } else {
+        previous.encoded.start
     }
-    let mut encoded: Option<Range> = None;
-    for p in predecessors {
-        if !p.decoded.overlaps(decoded) {
-            continue;
+}
+
+fn encoded_range(segments: &[Rc<Segment>], decoded: Range) -> Range {
+    Range {
+        start: encoded_offset(segments, decoded.start, false),
+        end: encoded_offset(segments, decoded.end, decoded.end > decoded.start),
+    }
+}
+
+pub fn to_original(segments: &[Rc<Segment>], decoded: Range) -> Range {
+    let mut range = decoded;
+    let mut pass = segments;
+    while let Some(first) = pass.first() {
+        range = encoded_range(pass, range);
+        pass = &first.predecessors;
+    }
+    range
+}
+
+pub fn decoded_earlier(segments: &[Rc<Segment>], decoded: Range) -> bool {
+    let mut range = decoded;
+    let mut pass = segments;
+    while let Some(first) = pass.first() {
+        if pass.iter().any(|s| s.decoded.overlaps(range)) {
+            return true;
         }
-        if p.decoded.contains(decoded) {
-            return p.original;
-        }
-        let part = p.encoded.shift(p.decoded.overflow(decoded));
-        encoded = Some(encoded.map_or(part, |e| e.merge(part)));
+        range = encoded_range(pass, range);
+        pass = &first.predecessors;
     }
-    match encoded {
-        None => decoded,
-        Some(e) => to_original(&predecessors[0].predecessors, e),
-    }
+    false
 }
 
 pub fn overlapping(segments: &[Rc<Segment>], start: usize, end: usize) -> Vec<Rc<Segment>> {
