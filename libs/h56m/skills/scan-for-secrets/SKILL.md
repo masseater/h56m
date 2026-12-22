@@ -48,7 +48,7 @@ Pick `history` with a base for a pre-push hook or a CI job on pushed commits, `s
 
 Findings of `scanGit` are sorted by path, line and column, and a secret that several commits add to the same path under the same rule is reported once.
 
-From a task or a hook that needs no code, `h56m commits origin/main..HEAD` scans the same range with the rules of the `h56m` key of `vite.config.ts`, honouring `rules`, `overrides`, `ignores`, `filter` and `ignoredSecrets`. In a shallow or partial clone it scans the tree of `HEAD` instead.
+From a task or a hook that needs no code, `h56m commits origin/main..HEAD` scans the same range with the rules of the `h56m` key of `vite.config.ts`, honouring `rules`, `overrides`, `ignores`, `filter` and `ignoredSecrets`. In a shallow or partial clone it scans the tree of `HEAD` instead. `h56m staged` scans the staged changes the same way, for a pre-commit hook.
 
 ### Block the commits a branch adds
 

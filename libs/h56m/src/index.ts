@@ -1,6 +1,6 @@
 import { defineTool } from "@r_masseater/vpa";
 
-import { commitsCheck } from "#/commits.ts";
+import { commitsCheck, stagedCheck } from "#/commits.ts";
 import { linter } from "#/linter.ts";
 import manifest from "#package.json" with { type: "json" };
 
@@ -18,6 +18,10 @@ const H56M: ReturnType<typeof defineTool<"h56m", Frame["settings"]["Type"], unkn
       description:
         "Scans the lines that the commits of a range add; the argument is a range such as origin/main..HEAD",
       run: commitsCheck,
+    },
+    staged: {
+      description: "Scans the lines that the staged changes add, for a pre-commit hook",
+      run: stagedCheck,
     },
   },
 });

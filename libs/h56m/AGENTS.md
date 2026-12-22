@@ -1,6 +1,6 @@
 # @r_masseater/h56m
 
-This workspace is the secret scanner. The matching engine is written in Rust (`native/core`) and called from TypeScript through the napi addon (`native/node`). `src/` defines the linter with `defineLinter` of `@r_masseater/vpa-lintframe`, and `bin/h56m.ts` is the binary, which checks the files of the repository and, with `commits <range>`, the lines that the commits of a range add. Settings go in the `h56m` key of vite.config.ts.
+This workspace is the secret scanner. The matching engine is written in Rust (`native/core`) and called from TypeScript through the napi addon (`native/node`). `src/` defines the linter with `defineLinter` of `@r_masseater/vpa-lintframe`, and `bin/h56m.ts` is the binary, which checks the files of the repository and, with `commits <range>`, the lines that the commits of a range add or, with `staged`, those that the staged changes add. Settings go in the `h56m` key of vite.config.ts.
 
 - The matching engine in `native/core` follows the semantics of Betterleaks: the rule tests of Betterleaks pass against it (`@r_masseater/h56m-rules` runs them), and its findings on encoded text match Betterleaks. Keep it that way when changing the scanner, the expression functions, the search windows or the decoders.
 - This package has no rules and no default settings. Official rules go in `@r_masseater/h56m-rules`, written with `defineRule` and `definePlugin` like the rules of any repository.

@@ -16,7 +16,7 @@ import {
 import type { Scope } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { commitsCheck } from "./commits.ts";
+import { commitsCheck, stagedCheck } from "./commits.ts";
 import { definePlugin, defineRule, h56m, nativePlugin } from "./index.ts";
 import { linter } from "./linter.ts";
 
@@ -254,6 +254,24 @@ const scansCommits = Effect.gen(function* scansCommits() {
   deepStrictEqual([outcome.commits, outcome.rules], [ONE, ONE]);
 });
 
+/** @hime5 h56m.test.linter.scans-staged */
+const scansStaged = Effect.gen(function* scansStaged() {
+  const root = yield* repository({ "old.ts": LEAK });
+  yield* gitIn(root, ["add", "-A"]);
+  yield* gitIn(root, ["commit", "-q", "-m", "old"]);
+  yield* writeFiles(root, { "staged.ts": LEAK, "loose.ts": LEAK });
+  yield* gitIn(root, ["add", "staged.ts"]);
+  const outcome = yield* stagedCheck({
+    key: "h56m",
+    root,
+    configFiles: [],
+    settings: SETTINGS,
+    arguments: [],
+  });
+
+  deepStrictEqual(filesOf(outcome), ["staged.ts"]);
+});
+
 layer(nodeServicesLayer)("h56m linter", (it) => {
   it.effect(
     "reports a secret under the id of the rule",
@@ -286,6 +304,8 @@ layer(nodeServicesLayer)("h56m linter", (it) => {
     () => runsRustRules.pipe(Effect.scoped),
     NATIVE_TIMEOUT,
   );
+
+  it.effect("scans the staged changes", () => scansStaged.pipe(Effect.scoped), TIMEOUT);
 
   it.effect("scans the commits of a range", () => scansCommits.pipe(Effect.scoped), TIMEOUT);
 });

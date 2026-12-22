@@ -36,9 +36,10 @@ The key takes `extends`, `plugins`, `rules`, `overrides` and `ignores` like ever
 ```sh
 vp exec h56m
 vp exec h56m commits origin/main..HEAD
+vp exec h56m staged
 ```
 
-`h56m` checks the files of the repository. `h56m commits <range>` checks the lines that the commits of the range add, for a pre-push hook or a CI job.
+`h56m` checks the files of the repository. `h56m commits <range>` checks the lines that the commits of the range add, for a pre-push hook or a CI job. `h56m staged` checks the lines that the staged changes add, for a pre-commit hook.
 
 ## Skills
 
