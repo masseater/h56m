@@ -1,24 +1,40 @@
 import { toolFailed } from "@r_masseater/vpa";
-import type { Finding, ToolError, ToolServices } from "@r_masseater/vpa";
-import type { ActiveRule, Lint, LintGroup } from "@r_masseater/vpa-lintframe";
+import type { mergeOutcomes, installAll, defineTool } from "@r_masseater/vpa";
+import type { defineLinter } from "@r_masseater/vpa-lintframe";
 import { checkNative, encodeInput, isNativeRule } from "@r_masseater/vpa-lintframe/addon";
-import type { NativeRule } from "@r_masseater/vpa-lintframe/addon";
 import { Array as Arr, Effect, FileSystem, Path, pipe } from "effect";
 
 import { detectorOf } from "#/detector.ts";
 import { engineRulesOf } from "#/engine.ts";
 import type { Finding as Secret } from "#/finding.ts";
 import type { H56mRule } from "#/rule.ts";
-import type { Own } from "#/settings.ts";
+import type { Own, OwnSchema } from "#/settings.ts";
+
+type Finding = ReturnType<typeof mergeOutcomes>["findings"][number];
+
+type ToolError = Effect.Error<typeof installAll>;
+
+type ToolServices = Effect.Services<
+  ReturnType<NonNullable<Parameters<typeof defineTool>[0]["check"]>>
+>;
+
+type LintCall = Parameters<
+  Parameters<typeof defineLinter<H56mRule, typeof OwnSchema.fields>>[0]["lint"]
+>[0];
+
+type LintGroup = LintCall["groups"][number];
+
+type Active = LintGroup["rules"][number];
+
+type ActiveRule<Given> = Omit<Active, "rule"> & Readonly<{ rule: Given }>;
+
+type NativeRule = Parameters<ReturnType<typeof checkNative>>[0]["rule"];
 
 /** @hime5 h56m.lint.read-file */
 interface ReadFile {
   readonly path: string;
   readonly text: string;
 }
-
-/** @hime5 h56m.lint.active */
-type Active = ActiveRule<H56mRule | NativeRule>;
 
 /** @hime5 h56m.lint.data-rule */
 type DataRule = ActiveRule<H56mRule>;
@@ -90,7 +106,7 @@ const scanNative = (
   });
 
 const scanGroup =
-  (root: string, settings: Own, group: LintGroup<H56mRule | NativeRule>) =>
+  (root: string, settings: Own, group: LintGroup) =>
   (files: readonly ReadFile[]): Effect.Effect<readonly Finding[], ToolError> => {
     const data = pipe(group.rules, Arr.filter(isDataRule));
     const native = pipe(group.rules, Arr.filter(isNativeActive));
@@ -101,15 +117,17 @@ const scanGroup =
 
 const lintGroup =
   (root: string, settings: Own) =>
-  (
-    group: LintGroup<H56mRule | NativeRule>,
-  ): Effect.Effect<readonly Finding[], ToolError, ToolServices> =>
+  (group: LintGroup): Effect.Effect<readonly Finding[], ToolError, ToolServices> =>
     Effect.forEach(group.files, readIn(root), { concurrency: 1 }).pipe(
       Effect.flatMap(scanGroup(root, settings, group)),
     );
 
 /** @internal */
-export const lint: Lint<H56mRule, Own> = ({ root, groups, settings }) =>
+export const lint = ({
+  root,
+  groups,
+  settings,
+}: LintCall): Effect.Effect<readonly Finding[], ToolError, ToolServices> =>
   Effect.forEach(groups, lintGroup(root, settings), { concurrency: 1 }).pipe(
     Effect.map(Arr.flatten),
   );

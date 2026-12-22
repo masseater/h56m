@@ -11,7 +11,7 @@ h56m is a secret scanner whose engine runs in a native addon. From the command l
 
 Install the package with its peer `effect` (4.1 or later). Node.js 26.13.1 or later is required, and the addon is built for `darwin-arm64`, `linux-x64-gnu` and `win32-x64-msvc` only; on any other platform the first scan fails with an `H56mError` saying there is no h56m addon for it.
 
-h56m has no rules of its own. Give `makeDetector` the rules to run; `chosenIn` names the rules of a plugin the way a config does, so the Betterleaks rules are `chosenIn("betterleaks", betterleaks)`.
+h56m has no rules of its own. Give `makeDetector` the rules to run; `chosenIn` names the rules of a plugin the way a config does, so the Betterleaks rules are `chosenIn("betterleaks", betterleaks())`.
 
 ```ts
 import { chosenIn, makeDetector } from "@r_masseater/h56m";
@@ -20,7 +20,7 @@ import { Effect } from "effect";
 
 const token = ["ghp", "4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T"].join("_");
 
-const program = makeDetector({ rules: chosenIn("betterleaks", betterleaks) }).pipe(
+const program = makeDetector({ rules: chosenIn("betterleaks", betterleaks()) }).pipe(
   Effect.flatMap((detector) =>
     detector.scanText({ path: "src/config.ts", text: `const t = "${token}";\n` }),
   ),
@@ -54,12 +54,13 @@ From a task or a hook that needs no code, `h56m commits origin/main..HEAD` scans
 
 ```ts
 import { chosenIn, makeDetector } from "@r_masseater/h56m";
-import type { Finding, H56mError } from "@r_masseater/h56m";
 import { betterleaks } from "@r_masseater/h56m-rules";
 import { Effect } from "effect";
 
-export const pushedSecrets = (root: string): Effect.Effect<readonly Finding[], H56mError> =>
-  makeDetector({ rules: chosenIn("betterleaks", betterleaks) }).pipe(
+type Detector = Effect.Success<ReturnType<typeof makeDetector>>;
+
+export const pushedSecrets = (root: string): ReturnType<Detector["scanGit"]> =>
+  makeDetector({ rules: chosenIn("betterleaks", betterleaks()) }).pipe(
     Effect.flatMap((detector) =>
       detector.scanGit({
         root,
@@ -79,7 +80,7 @@ process.exitCode = found.length === 0 ? 0 : 1;
 
 ### Handle failures
 
-`makeDetector` fails with `H56mError` when a rule is invalid (a bad regex, a duplicate rule id). `scanGit` fails with `H56mError` when `head` or `revision` does not resolve or when the repository lacks objects the scan needs. These are Effect failures, not thrown exceptions: inside Effect, handle them with `Effect.catchTag("H56mError", …)`; `Effect.runPromise` rejects with the `H56mError` instance, whose `message` names the cause, such as `h56m.git could not lint: Error: unknown revision "nope"`.
+`makeDetector` fails with `H56mError` when a rule is invalid (a bad regex, a duplicate rule id). `scanGit` fails with `H56mError` when `head` or `revision` does not resolve or when the repository lacks objects the scan needs. These are Effect failures, not thrown exceptions: inside Effect, handle them with `Effect.catchTag("H56mError", …)`; `Effect.runPromise` rejects with the error, whose `message` names the cause, such as `h56m.git could not lint: Error: unknown revision "nope"`.
 
 Treat a failure as a failed check. A hook that turns an `H56mError` into "no findings" lets every secret through.
 
@@ -112,7 +113,7 @@ const detector = makeDetector({ rules: [] });
 Right:
 
 ```ts
-const detector = makeDetector({ rules: chosenIn("betterleaks", betterleaks) });
+const detector = makeDetector({ rules: chosenIn("betterleaks", betterleaks()) });
 ```
 
 With no rules the detector builds, and every scan returns `[]`. Nothing tells you the check is empty.
@@ -154,7 +155,7 @@ To tune which rules run, ignore a known value or exclude paths, read <skill:@r_m
 ## 出典
 
 - [makeDetector, chosenIn, scanText and scanGit](../../src/detector.ts)
-- [Finding and GitSource](../../src/finding.ts)
+- [what a finding holds and which commits a scan reads](../../src/finding.ts)
 - [the commits command](../../src/commits.ts)
 - [the tests of the detector](../../src/detector.test.ts)
 - [the Git sources](../../native/core/src/scan_git/mod.rs)

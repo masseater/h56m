@@ -16,8 +16,8 @@ import { expect } from "vite-plus/test";
 import { H56mError } from "#/errors.ts";
 import type { Finding } from "#/finding.ts";
 
+import type { Chosen } from "./engine.ts";
 import { makeDetector } from "./index.ts";
-import type { Chosen } from "./index.ts";
 
 /** @hime5 h56m.test.repository.data-first-arity */
 const DATA_FIRST_ARITY = 2;

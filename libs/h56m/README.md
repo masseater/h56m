@@ -4,6 +4,12 @@
 
 A secret scanner for a [Vite+](https://viteplus.dev) repository that finds leaked tokens and keys in its files and in the lines that commits add, and reports them as findings of `vp run verify`. It holds no rules itself: they come from plugins such as [`@r_masseater/h56m-rules`](https://www.npmjs.com/package/@r_masseater/h56m-rules), which ships the rules of [Betterleaks](https://betterleaks.com) (see also [gitleaks](https://gitleaks.io)), or from rules you write.
 
+## Core Concepts
+
+- **Rule**: a pattern for one kind of secret. The scanner has none, so they come from plugins or your own.
+- **Finding**: a secret in a tracked file or in a line that a commit adds.
+- **Ignored secret**: a value the repository has accepted, listed under `ignoredSecrets`.
+
 ## Usage
 
 Requires Node.js 26.13.1 or later and Vite+ 1.10 or later. The addon is built for `darwin-arm64`, `linux-x64-gnu` and `win32-x64-msvc`.
@@ -21,7 +27,7 @@ import { defineConfig } from "@r_masseater/vpa";
 
 export default defineConfig({
   h56m: { extends: [recommended()], ignores: ["tests/fixtures/**"] },
-  run: { tasks: { h56m: h56m.task } },
+  run: { tasks: { h56m: h56m().task } },
 });
 ```
 

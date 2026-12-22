@@ -1,9 +1,11 @@
-import type { NativePlugin, Plugin } from "@r_masseater/vpa-lintframe";
+import type { defineLinter } from "@r_masseater/vpa-lintframe";
 import { Array as Arr, Option, Predicate, Record as Rec, pipe } from "effect";
 
 import type { Chosen } from "#/engine.ts";
 import type { H56mRule } from "#/rule.ts";
-import type { H56mSettings } from "#/settings.ts";
+import type { H56mSettings, Plugin } from "#/settings.ts";
+
+type NativePlugin = ReturnType<ReturnType<typeof defineLinter>["nativePlugin"]>;
 
 /** @hime5 h56m.chosen.separator */
 const SEPARATOR = "/";
@@ -14,12 +16,10 @@ export const layersOf = (settings: H56mSettings): readonly H56mSettings[] => [
   settings,
 ];
 
-const isDeclared = (plugin: NativePlugin | Plugin<H56mRule>): plugin is Plugin<H56mRule> =>
+const isDeclared = (plugin: NativePlugin | Plugin): plugin is Plugin =>
   Predicate.hasProperty(plugin, "rules");
 
-const rulesOfPlugin = (
-  plugin: NativePlugin | Plugin<H56mRule>,
-): Readonly<Record<string, H56mRule>> =>
+const rulesOfPlugin = (plugin: NativePlugin | Plugin): Readonly<Record<string, H56mRule>> =>
   pipe(
     Option.liftPredicate(plugin, isDeclared),
     Option.map(({ rules }) => rules),

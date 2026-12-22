@@ -1,7 +1,7 @@
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
 import { assertTrue, deepStrictEqual } from "@effect/vitest/utils";
-import type { Outcome, ToolError, ToolServices } from "@r_masseater/vpa";
+import type { mergeOutcomes, installAll, defineTool } from "@r_masseater/vpa";
 import { checkTool } from "@r_masseater/vpa/run";
 import {
   Array as Arr,
@@ -18,8 +18,17 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { commitsCheck } from "./commits.ts";
 import { definePlugin, defineRule, h56m, nativePlugin } from "./index.ts";
-import type { H56mSettings } from "./index.ts";
 import { linter } from "./linter.ts";
+
+type H56mSettings = (typeof linter)["settings"]["Type"];
+
+type Outcome = ReturnType<typeof mergeOutcomes>;
+
+type ToolError = Effect.Error<typeof installAll>;
+
+type ToolServices = Effect.Services<
+  ReturnType<NonNullable<Parameters<typeof defineTool>[0]["check"]>>
+>;
 
 /** @hime5 h56m.test.linter.token */
 const TOKEN = Arr.join(["ghp", "4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T"], "_");
@@ -198,7 +207,7 @@ const refusesUnknownRules = Effect.gen(function* refusesUnknownRules() {
 /** @hime5 h56m.test.linter.fails-without-rules */
 const failsWithoutRules = Effect.gen(function* failsWithoutRules() {
   const root = yield* repository({ ...FILES, "vite.config.ts": "export default { h56m: {} };\n" });
-  const error = yield* checkTool(h56m, root).pipe(Effect.flip);
+  const error = yield* checkTool(h56m(), root).pipe(Effect.flip);
 
   assertTrue(Str.includes("0")(error.message));
 });

@@ -1,6 +1,6 @@
 # Silence test fixtures and add a rule for our own keys
 
-The repository scans for secrets with `@r_masseater/h56m` and the Betterleaks rules. Write a module that exports `settings`, an `H56mSettings`, so that:
+The repository scans for secrets with `@r_masseater/h56m` and the Betterleaks rules. Write a module that exports `settings`, the settings of the `h56m` key, so that:
 
 - Fake GitHub tokens in files under `tests/fixtures/` are no longer reported.
 - A real GitHub token anywhere else, such as `src/`, is still reported.

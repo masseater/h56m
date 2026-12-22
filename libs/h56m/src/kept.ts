@@ -1,11 +1,23 @@
 import { selects } from "@r_masseater/quinvaro/glob";
-import type { Finding, ToolContext, ToolError, ToolServices } from "@r_masseater/vpa";
+import type { mergeOutcomes, defineTool, installAll } from "@r_masseater/vpa";
 import { Array as Arr, Effect, Option, String as Str, pipe } from "effect";
 
 import { ignoresOf } from "#/chosen.ts";
 import type { Finding as Secret } from "#/finding.ts";
 import { linter } from "#/linter.ts";
 import type { H56mSettings } from "#/settings.ts";
+
+type Finding = ReturnType<typeof mergeOutcomes>["findings"][number];
+
+type ToolContext<Given> = Parameters<
+  NonNullable<Parameters<typeof defineTool<string, Given, unknown>>[0]["check"]>
+>[0];
+
+type ToolError = Effect.Error<typeof installAll>;
+
+type ToolServices = Effect.Services<
+  ReturnType<NonNullable<Parameters<typeof defineTool>[0]["check"]>>
+>;
 
 /** @hime5 h56m.kept.short-commit */
 const SHORT_COMMIT = 12;

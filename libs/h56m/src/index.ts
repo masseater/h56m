@@ -4,8 +4,10 @@ import { commitsCheck } from "#/commits.ts";
 import { linter } from "#/linter.ts";
 import manifest from "#package.json" with { type: "json" };
 
+type Frame = typeof linter;
+
 /** @hime5 h56m.index.h56m */
-export const h56m = defineTool({
+const H56M: ReturnType<typeof defineTool<"h56m", Frame["settings"]["Type"], unknown>> = defineTool({
   key: "h56m",
   manifest,
   module: import.meta.url,
@@ -20,15 +22,16 @@ export const h56m = defineTool({
   },
 });
 
-export const { defineRule, definePlugin, nativePlugin } = linter;
+/** @stability experimental */
+export const h56m = (): typeof H56M => H56M;
+
+export const defineRule: Frame["defineRule"] = linter.defineRule;
+
+export const definePlugin: Frame["definePlugin"] = linter.definePlugin;
+
+export const nativePlugin: Frame["nativePlugin"] = linter.nativePlugin;
 
 /** @stability experimental */
-export const resolve: typeof linter.resolve = linter.resolve;
+export const resolve: Frame["resolve"] = linter.resolve;
 
 export { chosenIn, makeDetector } from "#/detector.ts";
-export type { Detector, DetectorConfig, GitScan, TextScan } from "#/detector.ts";
-export type { Chosen } from "#/engine.ts";
-export { H56mError } from "#/errors.ts";
-export type { Confidence, Component, H56mRule } from "#/rule.ts";
-export type { Finding, GitSource } from "#/finding.ts";
-export type { H56mSettings, Own } from "#/settings.ts";
