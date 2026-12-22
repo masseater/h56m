@@ -31,7 +31,9 @@
         "allowedDuplicatedPackages": [
           "@r_masseater/vite-plus-adopt",
           "@r_masseater/h56m",
-          "@r_masseater/vpa-lintframe"
+          "@r_masseater/vpa-lintframe",
+          "@r_masseater/node-repo",
+          "@r_masseater/vpa"
         ],
         "allowedExperimentalApis": [
           "@r_masseater/h56m",
