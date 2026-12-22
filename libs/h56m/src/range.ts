@@ -63,7 +63,7 @@ export const countCommits = (
     const output = yield* spawner.string(
       ChildProcess.make("git", ["rev-list", "--count", range], { cwd: root }),
     );
-    return Option.some(Number(Str.trim(output)));
+    return pipe(Str.trim(output), Option.liftPredicate(Str.isNonEmpty), Option.map(Number));
   });
 
 /**
