@@ -18,8 +18,8 @@ catalog:
   "@r_masseater/glossary": 0.2.1
   "@r_masseater/node-repo": 0.20.0
   "@r_masseater/quinvaro": 0.5.0
-  "@r_masseater/vpa": 0.4.0
-  "@r_masseater/vpa-lintframe": 0.4.0
+  "@r_masseater/vpa": 0.5.0
+  "@r_masseater/vpa-lintframe": 0.5.0
   "@types/node": 26.6.12
   oxlint-tsgolint: 7.1.2000
   publint: 0.3.25
