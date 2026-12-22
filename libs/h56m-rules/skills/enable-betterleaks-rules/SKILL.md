@@ -42,8 +42,8 @@ An entry is `"error"` or `"off"`; `"warn"` is rejected. A rule id that the plugi
 ### Use the rules from code
 
 ```ts
-import { chosenIn, makeDetector } from "@r_masseater/h56m";
 import { betterleaks } from "@r_masseater/h56m-rules";
+import { chosenIn, makeDetector } from "@r_masseater/h56m/detector";
 
 const detector = makeDetector({ rules: chosenIn("betterleaks", betterleaks()) });
 ```

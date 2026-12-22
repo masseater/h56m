@@ -14,8 +14,8 @@ Install the package with its peer `effect` (4.1 or later). Node.js 26.13.1 or la
 h56m has no rules of its own. Give `makeDetector` the rules to run; `chosenIn` names the rules of a plugin the way a config does, so the Betterleaks rules are `chosenIn("betterleaks", betterleaks())`.
 
 ```ts
-import { chosenIn, makeDetector } from "@r_masseater/h56m";
 import { betterleaks } from "@r_masseater/h56m-rules";
+import { chosenIn, makeDetector } from "@r_masseater/h56m/detector";
 import { Effect } from "effect";
 
 const token = ["ghp", "4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T"].join("_");
@@ -53,8 +53,8 @@ From a task or a hook that needs no code, `h56m commits origin/main..HEAD` scans
 ### Block the commits a branch adds
 
 ```ts
-import { chosenIn, makeDetector } from "@r_masseater/h56m";
 import { betterleaks } from "@r_masseater/h56m-rules";
+import { chosenIn, makeDetector } from "@r_masseater/h56m/detector";
 import { Effect } from "effect";
 
 type Detector = Effect.Success<ReturnType<typeof makeDetector>>;

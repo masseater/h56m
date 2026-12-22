@@ -37,5 +37,3 @@ export const nativePlugin: Frame["nativePlugin"] = linter.nativePlugin;
 
 /** @stability experimental */
 export const resolve: Frame["resolve"] = linter.resolve;
-
-export { chosenIn, makeDetector } from "#/detector.ts";

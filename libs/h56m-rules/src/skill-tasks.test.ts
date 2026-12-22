@@ -1,7 +1,8 @@
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
-import { chosenIn, makeDetector, resolve } from "@r_masseater/h56m";
+import { resolve } from "@r_masseater/h56m";
 import type { defineRule, h56m } from "@r_masseater/h56m";
+import { chosenIn, makeDetector } from "@r_masseater/h56m/detector";
 import {
   Array as Arr,
   Boolean as Bool,
