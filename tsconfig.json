@@ -38,6 +38,7 @@
         "allowedExperimentalApis": [
           "@r_masseater/h56m",
           "@r_masseater/h56m-rules",
+          "@r_masseater/kestrion",
           "@r_masseater/node-repo",
           "@r_masseater/vpa",
           "@r_masseater/vpa-lintframe"
