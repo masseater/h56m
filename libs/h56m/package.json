@@ -39,6 +39,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./detector": "./src/detector-entry.ts",
     "./native/*": "./native/*",
     "./package.json": "./package.json"
   },
@@ -48,6 +49,7 @@
     },
     "exports": {
       ".": "./dist/index.mjs",
+      "./detector": "./dist/detector.mjs",
       "./package.json": "./package.json"
     },
     "access": "public",

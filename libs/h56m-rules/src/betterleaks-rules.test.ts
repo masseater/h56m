@@ -1,7 +1,7 @@
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
-import { makeDetector } from "@r_masseater/h56m";
-import type { chosenIn } from "@r_masseater/h56m";
+import { makeDetector } from "@r_masseater/h56m/detector";
+import type { chosenIn } from "@r_masseater/h56m/detector";
 import {
   Array as Arr,
   Effect,

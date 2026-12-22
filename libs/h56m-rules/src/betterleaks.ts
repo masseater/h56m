@@ -1,4 +1,4 @@
-import { definePlugin, defineRule } from "@r_masseater/h56m";
+import type { definePlugin, defineRule } from "@r_masseater/h56m";
 import {
   Array as Arr,
   Boolean as Bool,
@@ -42,12 +42,12 @@ const confidenceOf = (level: string): Confidence =>
   );
 
 const ruleOf = (id: string): H56mRule =>
-  built.getOrInsertComputed(id, () => {
+  built.getOrInsertComputed(id, (): H56mRule => {
     const rule = Option.getOrThrowWith(
       Option.fromNullishOr(declared.get(id)),
       () => new Error(`betterleaks has no rule ${id}`),
     );
-    return defineRule({
+    return {
       meta: { description: rule.description },
       prefilter: betterleaksData.prefilter,
       filter: joined(rule.filter),
@@ -66,7 +66,7 @@ const ruleOf = (id: string): H56mRule =>
           optional,
         })),
       ),
-    });
+    };
   });
 
 /** @hime5 h56m-rules.betterleaks.ids */
@@ -82,8 +82,6 @@ const entries = pipe(
 );
 
 /** @hime5 h56m-rules.betterleaks.plugin */
-const BETTERLEAKS: ReturnType<typeof definePlugin> = definePlugin({
-  rules: Rec.fromEntries(entries),
-});
+const BETTERLEAKS: ReturnType<typeof definePlugin> = { rules: Rec.fromEntries(entries) };
 
 export const betterleaks = (): typeof BETTERLEAKS => BETTERLEAKS;
