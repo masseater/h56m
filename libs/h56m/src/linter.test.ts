@@ -172,6 +172,21 @@ const foldsOverridesAndIgnores = Effect.gen(function* foldsOverridesAndIgnores()
   deepStrictEqual(filesOf(ignored), ["fixtures/b.ts"]);
 });
 
+/** @hime5 h56m.test.linter.skips-links-and-removed-files */
+const skipsLinksAndRemovedFiles = Effect.gen(function* skipsLinksAndRemovedFiles() {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* repository({ ...FILES, "removed.ts": LEAK });
+  yield* Effect.orDie(fs.symlink("fixtures", path.join(root, "linked")));
+  yield* Effect.orDie(fs.symlink("src/a.ts", path.join(root, "linked.ts")));
+  yield* Effect.orDie(fs.symlink("nowhere", path.join(root, "broken")));
+  yield* gitIn(root, ["add", "-A"]);
+  yield* Effect.orDie(fs.remove(path.join(root, "removed.ts")));
+  const outcome = yield* checked(root, SETTINGS);
+
+  deepStrictEqual(filesOf(outcome), ["fixtures/b.ts", "src/a.ts"]);
+});
+
 const digestOf = (outcome: Outcome): string =>
   pipe(
     Arr.head(outcome.findings),
@@ -276,6 +291,12 @@ layer(nodeServicesLayer)("h56m linter", (it) => {
   it.effect(
     "reports a secret under the id of the rule",
     () => reportsSecrets.pipe(Effect.scoped),
+    TIMEOUT,
+  );
+
+  it.effect(
+    "reads each tracked file once and skips links and removed files",
+    () => skipsLinksAndRemovedFiles.pipe(Effect.scoped),
     TIMEOUT,
   );
 

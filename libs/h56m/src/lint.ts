@@ -2,7 +2,7 @@ import { toolFailed } from "@r_masseater/vpa";
 import type { mergeOutcomes, installAll, defineTool } from "@r_masseater/vpa";
 import type { defineLinter } from "@r_masseater/vpa-lintframe";
 import { checkNative, encodeInput, isNativeRule } from "@r_masseater/vpa-lintframe/addon";
-import { Array as Arr, Effect, FileSystem, Path, pipe } from "effect";
+import { Array as Arr, Effect, FileSystem, Option, Path, pipe } from "effect";
 
 import { detectorOf } from "#/detector.ts";
 import { engineRulesOf } from "#/engine.ts";
@@ -52,14 +52,29 @@ const findingOf = (secret: Secret): Finding => ({
   message: `${secret.description} sha256:${secret.digest}`,
 });
 
+const isRegularFile = (file: string): Effect.Effect<boolean, never, FileSystem.FileSystem> =>
+  Effect.gen(function* regular() {
+    const fs = yield* FileSystem.FileSystem;
+    const linked = yield* fs.readLink(file).pipe(Effect.option);
+    const info = yield* fs.stat(file).pipe(Effect.option);
+    return Option.isNone(linked) && Option.exists(info, ({ type }) => type === "File");
+  });
+
 const readIn =
   (root: string) =>
-  (path: string): Effect.Effect<ReadFile, ToolError, FileSystem.FileSystem | Path.Path> =>
+  (
+    path: string,
+  ): Effect.Effect<readonly ReadFile[], ToolError, FileSystem.FileSystem | Path.Path> =>
     Effect.gen(function* read() {
       const fs = yield* FileSystem.FileSystem;
       const join = yield* Path.Path;
-      const bytes = yield* fs.readFile(join.join(root, path));
-      return { path, text: new TextDecoder().decode(bytes) };
+      const file = join.join(root, path);
+      const regular = yield* isRegularFile(file);
+      if (!regular) {
+        return [];
+      }
+      const bytes = yield* fs.readFile(file);
+      return [{ path, text: new TextDecoder().decode(bytes) }];
     });
 
 const scanData = (
@@ -119,6 +134,7 @@ const lintGroup =
   (root: string, settings: Own) =>
   (group: LintGroup): Effect.Effect<readonly Finding[], ToolError, ToolServices> =>
     Effect.forEach(group.files, readIn(root), { concurrency: 1 }).pipe(
+      Effect.map(Arr.flatten),
       Effect.flatMap(scanGroup(root, settings, group)),
     );
 
