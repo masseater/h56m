@@ -16,7 +16,7 @@ import { defineConfig } from "@r_masseater/vpa";
 
 export default defineConfig({
   h56m: { extends: [recommended()] },
-  run: { tasks: { h56m: h56m.task } },
+  run: { tasks: { h56m: h56m().task } },
 });
 ```
 

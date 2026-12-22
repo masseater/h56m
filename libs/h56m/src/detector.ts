@@ -1,4 +1,3 @@
-import type { Plugin } from "@r_masseater/vpa-lintframe";
 import { callAddon, traceparent } from "@r_masseater/vpa-lintframe/addon";
 import { Array as Arr, Effect, Option, Record as Rec, Schema, pipe } from "effect";
 
@@ -10,7 +9,7 @@ import { FindingSchema } from "#/finding.ts";
 import type { Finding, GitSource } from "#/finding.ts";
 import { native } from "#/native.ts";
 import type { NativeDetector } from "#/native.ts";
-import type { H56mRule } from "#/rule.ts";
+import type { Plugin } from "#/settings.ts";
 
 /** @hime5 h56m.detector.one-file */
 const ONE_FILE = 1;
@@ -21,13 +20,13 @@ const WHOLE_REPOSITORY = 0;
 const decodeFindings = Schema.decodeUnknownEffect(Schema.Array(FindingSchema));
 
 /** @hime5 h56m.detector.text-scan */
-export interface TextScan {
+interface TextScan {
   readonly path: string;
   readonly text: string;
 }
 
 /** @hime5 h56m.detector.git-scan */
-export interface GitScan {
+interface GitScan {
   readonly root: string;
   readonly source: GitSource;
 }
@@ -95,7 +94,7 @@ export const detectorOf = Effect.fn(function* detectorOf(config: EngineConfig) {
 });
 
 /** @hime5 h56m.detector.detector-config */
-export interface DetectorConfig {
+interface DetectorConfig {
   readonly rules: readonly Chosen[];
   readonly filter?: string;
   readonly ignoredSecrets?: readonly string[];
@@ -107,7 +106,7 @@ export const makeDetector = ({ rules, ...rest }: DetectorConfig): ReturnType<typ
   return detectorOf({ ...rest, rules: engine.rules, prefilter: engine.prefilter });
 };
 
-export const chosenIn = (name: string, plugin: Plugin<H56mRule>): readonly Chosen[] =>
+export const chosenIn = (name: string, plugin: Plugin): readonly Chosen[] =>
   pipe(
     Rec.toEntries(plugin.rules),
     Arr.map(([id, rule]): Chosen => ({ id: `${name}/${id}`, rule })),

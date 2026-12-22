@@ -1,5 +1,4 @@
 import { definePlugin, defineRule } from "@r_masseater/h56m";
-import type { Confidence, H56mRule } from "@r_masseater/h56m";
 import {
   Array as Arr,
   Boolean as Bool,
@@ -11,6 +10,10 @@ import {
 } from "effect";
 
 import betterleaksData from "./upstream/betterleaks.json" with { type: "json" };
+
+type Confidence = NonNullable<Parameters<typeof defineRule>[0]["confidence"]>;
+
+type H56mRule = Parameters<typeof defineRule>[0];
 
 type Declared = (typeof betterleaksData.rules)[number];
 
@@ -79,4 +82,6 @@ const entries = pipe(
 );
 
 /** @hime5 h56m-rules.betterleaks.plugin */
-export const betterleaks = definePlugin({ rules: Rec.fromEntries(entries) });
+const BETTERLEAKS = definePlugin({ rules: Rec.fromEntries(entries) });
+
+export const betterleaks = (): typeof BETTERLEAKS => BETTERLEAKS;

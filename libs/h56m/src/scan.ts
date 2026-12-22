@@ -1,5 +1,5 @@
 import { toolFailed } from "@r_masseater/vpa";
-import type { ToolError } from "@r_masseater/vpa";
+import type { installAll } from "@r_masseater/vpa";
 import { Effect, Match, Option } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 
@@ -9,6 +9,8 @@ import type { Chosen } from "#/engine.ts";
 import type { GitSource } from "#/finding.ts";
 import { countCommits } from "#/range.ts";
 import type { H56mSettings } from "#/settings.ts";
+
+type ToolError = Effect.Error<typeof installAll>;
 
 /** @internal */
 export const detectorOver = (

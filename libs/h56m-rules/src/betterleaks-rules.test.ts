@@ -1,7 +1,7 @@
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
 import { makeDetector } from "@r_masseater/h56m";
-import type { Chosen, Detector, Finding, H56mError } from "@r_masseater/h56m";
+import type { chosenIn } from "@r_masseater/h56m";
 import {
   Array as Arr,
   Effect,
@@ -16,6 +16,16 @@ import {
 import { expect } from "vite-plus/test";
 
 import { betterleaks } from "./betterleaks.ts";
+
+type Chosen = ReturnType<typeof chosenIn>[number];
+
+type Detector = Effect.Success<ReturnType<typeof makeDetector>>;
+
+type Finding = Effect.Success<
+  ReturnType<Effect.Success<ReturnType<typeof makeDetector>>["scanGit"]>
+>[number];
+
+type H56mError = Effect.Error<ReturnType<typeof makeDetector>>;
 
 /** @hime5 h56m-rules.test.betterleaks-rules.fixture */
 const FIXTURE = "fixtures/betterleaks-rule-tests.json.gz";
@@ -91,7 +101,7 @@ const recorded = Effect.gen(function* recorded() {
 });
 
 const ruleOf = (id: string): Option.Option<Chosen["rule"]> =>
-  Option.fromNullishOr(betterleaks.rules[id]);
+  Option.fromNullishOr(betterleaks().rules[id]);
 
 const isolatedRules = (test: RuleTest): readonly Chosen[] =>
   pipe(
@@ -193,9 +203,10 @@ const precedenceOutcome =
 /** @hime5 h56m-rules.test.betterleaks-rules.keeps-every-rule-with-all-rules-on */
 const keepsEveryRuleWithAllRulesOn = Effect.gen(function* keepsEveryRuleWithAllRulesOn() {
   const { tests } = yield* recorded;
+  const { rules } = betterleaks();
   const detector = yield* makeDetector({
     rules: pipe(
-      Record.toEntries(betterleaks.rules),
+      Record.toEntries(rules),
       Arr.map(([id, rule]): Chosen => ({ id, rule })),
     ),
     maxDecodeDepth: NO_DECODING,

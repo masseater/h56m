@@ -1,5 +1,5 @@
 import { toolFailed } from "@r_masseater/vpa";
-import type { Outcome, ToolContext, ToolError, ToolServices } from "@r_masseater/vpa";
+import type { mergeOutcomes, defineTool, installAll } from "@r_masseater/vpa";
 import { Array as Arr, Effect, Option, pipe } from "effect";
 
 import { chosenOf } from "#/chosen.ts";
@@ -8,6 +8,18 @@ import { linter } from "#/linter.ts";
 import { DEFAULT_RANGE, lacksHistory, sourceOf } from "#/range.ts";
 import { countOf, detectorOver } from "#/scan.ts";
 import type { H56mSettings } from "#/settings.ts";
+
+type Outcome = ReturnType<typeof mergeOutcomes>;
+
+type ToolContext<Given> = Parameters<
+  NonNullable<Parameters<typeof defineTool<string, Given, unknown>>[0]["check"]>
+>[0];
+
+type ToolError = Effect.Error<typeof installAll>;
+
+type ToolServices = Effect.Services<
+  ReturnType<NonNullable<Parameters<typeof defineTool>[0]["check"]>>
+>;
 
 /** @internal */
 export const commitsCheck = (

@@ -18,7 +18,7 @@ import { defineConfig } from "@r_masseater/vpa";
 
 export default defineConfig({
   h56m: { extends: [recommended()] },
-  run: { tasks: { h56m: h56m.task } },
+  run: { tasks: { h56m: h56m().task } },
 });
 ```
 
@@ -45,10 +45,10 @@ An entry is `"error"` or `"off"`; `"warn"` is rejected. A rule id that the plugi
 import { chosenIn, makeDetector } from "@r_masseater/h56m";
 import { betterleaks } from "@r_masseater/h56m-rules";
 
-const detector = makeDetector({ rules: chosenIn("betterleaks", betterleaks) });
+const detector = makeDetector({ rules: chosenIn("betterleaks", betterleaks()) });
 ```
 
-`chosenIn("betterleaks", betterleaks)` lists every rule of the plugin under its id. To keep only some of them, filter that list by id.
+`chosenIn("betterleaks", betterleaks())` lists every rule of the plugin under its id. To keep only some of them, filter that list by id.
 
 ## Common Mistakes
 
@@ -57,7 +57,7 @@ const detector = makeDetector({ rules: chosenIn("betterleaks", betterleaks) });
 Wrong:
 
 ```ts
-export default defineConfig({ h56m: {}, run: { tasks: { h56m: h56m.task } } });
+export default defineConfig({ h56m: {}, run: { tasks: { h56m: h56m().task } } });
 ```
 
 Right:
@@ -65,7 +65,7 @@ Right:
 ```ts
 export default defineConfig({
   h56m: { extends: [recommended()] },
-  run: { tasks: { h56m: h56m.task } },
+  run: { tasks: { h56m: h56m().task } },
 });
 ```
 

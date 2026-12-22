@@ -1,14 +1,7 @@
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
 import { chosenIn, makeDetector, resolve } from "@r_masseater/h56m";
-import type {
-  Chosen,
-  Finding,
-  GitSource,
-  H56mError,
-  H56mRule,
-  H56mSettings,
-} from "@r_masseater/h56m";
+import type { defineRule, h56m } from "@r_masseater/h56m";
 import {
   Array as Arr,
   Boolean as Bool,
@@ -34,6 +27,22 @@ import {
   CONFIGURE_SECRET_RULES_SOLUTIONS,
   SCAN_FOR_SECRETS_SOLUTIONS,
 } from "./skill-tasks.test.fixture.ts";
+
+type Chosen = ReturnType<typeof chosenIn>[number];
+
+type Finding = Effect.Success<
+  ReturnType<Effect.Success<ReturnType<typeof makeDetector>>["scanGit"]>
+>[number];
+
+type GitSource = Parameters<
+  Effect.Success<ReturnType<typeof makeDetector>>["scanGit"]
+>[0]["source"];
+
+type H56mError = Effect.Error<ReturnType<typeof makeDetector>>;
+
+type H56mRule = Parameters<typeof defineRule>[0];
+
+type H56mSettings = ReturnType<typeof h56m>["settings"]["Type"];
 
 const taggedError = Schema.TaggedError;
 
@@ -215,7 +224,7 @@ const gradePushedSecrets = (scanner: Scanner): Effect.Effect<void, GradeError, S
   });
 
 const rulesIf = (preset: boolean): readonly Chosen[] =>
-  Bool.match(preset, { onTrue: () => chosenIn("betterleaks", betterleaks), onFalse: () => [] });
+  Bool.match(preset, { onTrue: () => chosenIn("betterleaks", betterleaks()), onFalse: () => [] });
 
 const pushedSecretsOf =
   ({ preset, source }: { readonly preset: boolean; readonly source: GitSource }): Scanner =>

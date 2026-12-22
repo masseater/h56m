@@ -8,9 +8,10 @@ import { OwnSchema } from "#/settings.ts";
  * @hime5 h56m.linter.linter
  * @stability experimental
  */
-export const linter = defineLinter<H56mRule, typeof OwnSchema.fields>({
-  files: ["**"],
-  scope: "file",
-  settings: OwnSchema,
-  lint,
-});
+export const linter: ReturnType<typeof defineLinter<H56mRule, typeof OwnSchema.fields>> =
+  defineLinter({
+    files: ["**"],
+    scope: "file",
+    settings: OwnSchema,
+    lint,
+  });
