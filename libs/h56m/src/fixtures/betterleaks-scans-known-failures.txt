@@ -7,14 +7,15 @@ cmd.TestAllowSignatureFlags.func1#6 # not run: allow signatures
 cmd.TestExplicitIgnoreOverridesEveryTarget#0 # not run: ignored fingerprints
 cmd.TestExplicitIgnoreOverridesEveryTarget#1 # not run: ignored fingerprints
 cmd.TestHMACFingerprintAndIgnoreCLI.func1#0 # not run: ignored fingerprints
+cmd.TestIgnoreFileCLIAndEnv.func2#0 # not run: ignored fingerprints
+cmd.TestIgnoreFileCLIAndEnv.func2#1 # not run: ignored fingerprints
+cmd.TestIgnoreFileCLIAndEnv.func4#0 # not run: ignored fingerprints
 cmd.TestIgnoreFileComposesWithGlobalFilter#0 # not run: ignored fingerprints
 cmd.TestIgnoreFileComposesWithGlobalFilter#1 # not run: ignored fingerprints
-cmd.TestIgnoreFileDiscovery.func1#0 # not run: ignored fingerprints
-cmd.TestIgnoreFileDiscovery.func2#0 # not run: ignored fingerprints
-cmd.TestIgnoreFileDiscovery.func3#0 # not run: ignored fingerprints
 cmd.TestIgnoreFileErrorsAndDiagnostics#0 # not run: ignored fingerprints
 cmd.TestIgnorePoliciesDoNotLeakBetweenDetectors#0 # not run: ignored fingerprints
 cmd.TestIgnorePoliciesDoNotLeakBetweenDetectors#1 # not run: ignored fingerprints
+cmd.TestRedactedOutputMasksNeighborSecrets.func1#1 # not run: match context
 cmd.TestSourceAndFindingFilters#0 # not run: ignored fingerprints
 cmd.TestSourceAndFindingFilters#1 # not run: ignored fingerprints
 pipeline.TestExplicitContextSurvivesHandoff#0 # not run: match context
@@ -30,6 +31,24 @@ pipeline.TestIgnoredFingerprintsSkipProviderRequests.func1#6 # not run: ignored 
 pipeline.TestIgnoredFingerprintsSkipProviderRequests.func1#7 # not run: ignored fingerprints
 pipeline.TestIgnoredFingerprintsSkipProviderRequests.func1#8 # not run: ignored fingerprints
 pipeline.TestIgnoredFingerprintsSkipProviderRequests.func1#9 # not run: ignored fingerprints
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#1204 # Betterleaks starts the match at the line break before it
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#316 # Betterleaks starts the match at the line break before it
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#321 # Betterleaks starts the match at the line break before it
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#323 # Betterleaks starts the match at the line break before it
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#324 # Betterleaks starts the match at the line break before it
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#326 # Betterleaks starts the match at the line break before it
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#327 # Betterleaks starts the match at the line break before it
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#328 # Betterleaks starts the match at the line break before it
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#329 # Betterleaks starts the match at the line break before it
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#352 # Betterleaks starts the match at the line break before it
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#353 # Betterleaks starts the match at the line break before it
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#356 # Betterleaks starts the match at the line break before it
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#407 # Betterleaks starts the match at the line break before it
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#409 # Betterleaks starts the match at the line break before it
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#412 # Betterleaks starts the match at the line break before it
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#413 # Betterleaks starts the match at the line break before it
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#415 # Betterleaks starts the match at the line break before it
+scan.TestAllRuleNarrowingPreservesGeneratedMatches.func1#418 # Betterleaks starts the match at the line break before it
 scan.TestAllowSignatures.func1#10 # not run: allow signatures
 scan.TestAllowSignatures.func1#11 # not run: allow signatures
 scan.TestAllowSignatures.func1#12 # not run: allow signatures
@@ -46,6 +65,41 @@ scan.TestAllowSignatures.func1#8 # not run: allow signatures
 scan.TestAllowSignatures.func1#9 # not run: allow signatures
 scan.TestComponentMatchesRetainSourceText#0 # not run: match context
 scan.TestConfidenceAttributeAndFilter#0 # not run: minimum confidence
+scan.TestContextGuardsPreserveGeneratedMatches.func1#1966 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#1970 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#1971 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#1972 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#1977 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#1978 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#1979 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#1980 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#361 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#366 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#368 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#369 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#371 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#372 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#373 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#374 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#375 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#377 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#407 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#408 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#411 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#415 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#416 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#417 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#4367 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#4368 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#4369 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#4370 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#4371 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#4372 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#4374 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#4375 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#4376 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#4378 # Betterleaks starts the match at the line break before it
+scan.TestContextGuardsPreserveGeneratedMatches.func1#4379 # Betterleaks starts the match at the line break before it
 scan.TestContextRetentionIsExplicit.func1#1 # not run: match context
 scan.TestContextRetentionIsExplicit.func1#2 # not run: match context
 scan.TestFindingTextDoesNotRetainFragment#0 # not run: match context
@@ -98,6 +152,10 @@ scan.TestPrefixWindowsPreserveEligibility.func1#6 # not run: match context
 scan.TestPrefixWindowsPreserveEligibility.func1#7 # not run: match context
 scan.TestPrefixWindowsPreserveEligibility.func1#8 # not run: match context
 scan.TestPrefixWindowsPreserveEligibility.func1#9 # not run: match context
+scan.TestRedactionMasksNeighborsInSourceText#0 # not run: match context
+scan.TestRedactionMasksSuppressedFindingsInSourceText.func1#0 # not run: match context, minimum confidence
+scan.TestRedactionMasksSuppressedFindingsInSourceText.func2#0 # not run: ignored fingerprints, match context
+scan.TestRedactionMasksSuppressedFindingsInSourceText.func3#0 # not run: match context
 scan.TestScanBinaryFiles.func1.1#4 # SDK scanner leaves the prefilter to sources
 scan.TestScanBinaryFiles.func1.1#5 # SDK scanner leaves the prefilter to sources
 scan.TestScannerDoesNotOwnSourcePrefilter#0 # SDK scanner leaves the prefilter to sources

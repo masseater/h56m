@@ -118,7 +118,17 @@ pub struct Hit {
     pub end_line: usize,
     pub confidence: String,
     pub encoded: bool,
+    decoded: bool,
     components: Vec<Hit>,
+}
+
+impl Hit {
+    fn same_primary(&self, other: &Hit) -> bool {
+        self.rule == other.rule
+            && self.start == other.start
+            && self.end == other.end
+            && self.secret == other.secret
+    }
 }
 
 pub struct Scanner {
@@ -344,6 +354,7 @@ impl Scanner {
         for &i in &self.no_keyword {
             marked[i] = true;
         }
+        let earlier = hits.len();
         for (i, rule) in self.rules.iter().enumerate() {
             let skipped = !marked[i]
                 || rule.skip_report
@@ -353,7 +364,16 @@ impl Scanner {
                 continue;
             }
             let found = self.detect(i, input, Some(hits), false, &windows[i].spans)?;
-            hits.extend(found);
+            for hit in found {
+                let same = hits[..earlier]
+                    .iter_mut()
+                    .find(|other| !rule.components.is_empty() && other.same_primary(&hit));
+                if let Some(same) = same {
+                    same.components = hit.components;
+                } else {
+                    hits.push(hit);
+                }
+            }
         }
         Ok(())
     }
@@ -439,6 +459,7 @@ impl Scanner {
             end_line: 1,
             confidence: level.unwrap_or_else(|| rule.confidence.clone()),
             encoded: false,
+            decoded: false,
             components: Vec::new(),
         }]
     }
@@ -475,10 +496,11 @@ impl Scanner {
             end: input.current.len(),
         }];
         let ranges = if spans.is_empty() { &full[..] } else { spans };
+        let unchanged = component || self.has_decoded_component(rule, input)?;
         let mut out = Vec::new();
         for range in ranges {
             for caps in regex.captures_iter(&input.current[range.start..range.end]) {
-                if let Some(hit) = self.hit(i, input, &caps, range.start, prior) {
+                if let Some(hit) = self.hit(i, input, &caps, (range.start, unchanged), prior) {
                     out.push(hit);
                 }
             }
@@ -494,7 +516,7 @@ impl Scanner {
         i: usize,
         input: &Input<'_>,
         caps: &Captures<'_>,
-        base: usize,
+        (base, unchanged): (usize, bool),
         prior: Option<&[Hit]>,
     ) -> Option<Hit> {
         let rule = &self.rules[i];
@@ -503,18 +525,26 @@ impl Scanner {
         let (ws, we) = (base + whole.start(), base + whole.end());
         let full = whole.as_str().trim_matches('\n');
         let lead = whole.as_str().len() - whole.as_str().trim_start_matches('\n').len();
-        let mut decoded_line = None;
-        let (start, end) = if input.segments.is_empty() {
-            (ws + lead, ws + lead + full.len())
-        } else {
-            let near = codec::overlapping(input.segments, ws, we);
-            if near.is_empty() {
-                return None;
+        let near = codec::overlapping(input.segments, ws, we);
+        if near.is_empty() && !input.segments.is_empty() && !unchanged {
+            return None;
+        }
+        let matched = if near.is_empty() {
+            codec::Range {
+                start: ws + lead,
+                end: ws + lead + full.len(),
             }
-            let range = codec::to_original(&near, codec::Range { start: ws, end: we });
-            decoded_line = Some(codec::current_line(&near, current));
-            (range.start.min(raw.len()), range.end.min(raw.len()))
+        } else {
+            codec::Range { start: ws, end: we }
         };
+        let encoded = codec::decoded_earlier(input.segments, matched);
+        let decoded_line = if near.is_empty() {
+            encoded.then(|| line_around(current, matched).to_owned())
+        } else {
+            Some(codec::current_line(&near, current))
+        };
+        let original = codec::to_original(input.segments, matched);
+        let (start, end) = (original.start.min(raw.len()), original.end.min(raw.len()));
         let start_line = line_of(input.lines, start);
         let end_line = line_of(input.lines, end.max(start));
         let line_start = input.lines[start_line - 1];
@@ -524,19 +554,7 @@ impl Scanner {
         if ALLOW.iter().any(|sig| line.contains(sig)) {
             return None;
         }
-        let mut secret = full.to_owned();
-        if caps.len() > 1 {
-            if rule.value_group > 0 {
-                secret = caps
-                    .get(rule.value_group)
-                    .map_or(String::new(), |m| m.as_str().to_owned());
-            } else if let Some(m) = (1..caps.len())
-                .filter_map(|g| caps.get(g))
-                .find(|m| !m.as_str().is_empty())
-            {
-                m.as_str().clone_into(&mut secret);
-            }
-        }
+        let secret = secret_of(rule, caps, full);
         let mut hit = Hit {
             rule: i,
             rule_id: rule.id.clone(),
@@ -547,7 +565,8 @@ impl Scanner {
             start_line,
             end_line,
             confidence: rule.confidence.clone(),
-            encoded: !input.segments.is_empty(),
+            encoded,
+            decoded: !near.is_empty(),
             components: Vec::new(),
         };
         if prior.is_some_and(|prior| self.suppressed(&hit, prior)) {
@@ -593,6 +612,31 @@ impl Scanner {
         Some(hit)
     }
 
+    fn has_decoded_component(&self, rule: &Rule, input: &Input<'_>) -> Result<bool> {
+        if input.segments.is_empty() {
+            return Ok(false);
+        }
+        for (i, _, _) in &rule.components {
+            let component = &self.rules[*i];
+            let Some(regex) = &component.regex else {
+                continue;
+            };
+            if let Some(path) = &component.path
+                && !path.get()?.is_match(input.path)
+            {
+                continue;
+            }
+            let regex = regex.get().with_context(|| component.id.clone())?;
+            if regex
+                .find_iter(input.current)
+                .any(|m| !codec::overlapping(input.segments, m.start(), m.end()).is_empty())
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn with_components(
         &self,
         rule: &Rule,
@@ -607,6 +651,7 @@ impl Scanner {
         Ok(primary
             .into_iter()
             .filter_map(|mut primary| {
+                let mut new = input.segments.is_empty() || primary.decoded;
                 for ((_, window, optional), candidates) in rule.components.iter().zip(&found) {
                     let near: Vec<Hit> = candidates
                         .iter()
@@ -616,12 +661,29 @@ impl Scanner {
                     if near.is_empty() && !optional {
                         return None;
                     }
+                    new |= near.iter().any(|c| c.decoded);
                     primary.components.extend(near);
                 }
-                Some(primary)
+                new.then_some(primary)
             })
             .collect())
     }
+}
+
+fn secret_of(rule: &Rule, caps: &Captures<'_>, full: &str) -> String {
+    if caps.len() == 1 {
+        return full.to_owned();
+    }
+    if rule.value_group > 0 {
+        return caps
+            .get(rule.value_group)
+            .map_or(String::new(), |m| m.as_str().to_owned());
+    }
+    (1..caps.len())
+        .filter_map(|g| caps.get(g))
+        .find(|m| !m.as_str().is_empty())
+        .map_or(full, |m| m.as_str())
+        .to_owned()
 }
 
 fn captures_of(rule: &Rule, caps: &Captures<'_>) -> Value {
@@ -653,6 +715,14 @@ fn within(len: usize, primary: &Hit, component: &Hit, window: Window) -> bool {
                 && component.start < (primary.end + after).min(len)
         }
     }
+}
+
+fn line_around(text: &str, range: codec::Range) -> &str {
+    let start = text[..range.start].rfind('\n').map_or(0, |n| n + 1);
+    let end = text[range.end..]
+        .find('\n')
+        .map_or(text.len(), |n| range.end + n);
+    &text[start..end]
 }
 
 fn line_offsets(raw: &str) -> Vec<usize> {

@@ -6,7 +6,7 @@ windows and decoders of Betterleaks, and embeds its word list
 
 ===== Betterleaks (MIT) =====
 
-https://github.com/betterleaks/betterleaks/blob/768c4b6a5c6fd9a85bff89435fa4750dd2d814fa/LICENSE
+https://github.com/betterleaks/betterleaks/blob/bc75d2b1c15aa90276023ec7fd4c61ef5853af76/LICENSE
 
 MIT License
 

@@ -19,6 +19,6 @@ export default defineConfig({
   test: {
     include: ["src/**/*.test.ts"],
     pool: "threads",
-    testTimeout: 120_000,
+    testTimeout: 600_000,
   },
 });

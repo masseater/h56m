@@ -1,12 +1,12 @@
 h56m-rules third-party notices
 
 The rules in src/upstream/betterleaks.json are the rules of the default configuration of
-Betterleaks, config/betterleaks.toml at commit 768c4b6 (v2.0.0-rc.17), kept in
+Betterleaks, config/betterleaks.toml at commit bc75d2b (v2.0.3), kept in
 src/upstream/betterleaks.toml.
 
 ===== Betterleaks (MIT) =====
 
-https://github.com/betterleaks/betterleaks/blob/768c4b6a5c6fd9a85bff89435fa4750dd2d814fa/LICENSE
+https://github.com/betterleaks/betterleaks/blob/bc75d2b1c15aa90276023ec7fd4c61ef5853af76/LICENSE
 
 MIT License
 

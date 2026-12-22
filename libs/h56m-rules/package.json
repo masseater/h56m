@@ -69,9 +69,9 @@
   },
   "upstream": {
     "github:betterleaks/betterleaks": {
-      "reviewed": "2.0.0-rc.17",
+      "reviewed": "2.0.3",
       "verdict": "adopted",
-      "reason": "The rules are the default configuration of Betterleaks at commit 768c4b6 (v2.0.0-rc.17)."
+      "reason": "The rules are the default configuration of Betterleaks at commit bc75d2b (v2.0.3)."
     }
   }
 }
