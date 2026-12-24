@@ -3308,8 +3308,8 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "vpa-lintframe"
-version = "0.6.0"
-source = "git+https://github.com/masseater/vpa?tag=vpa-lintframe-v0.6.0#adc17348417f697866bf873e771bb0733c00e15d"
+version = "0.6.1"
+source = "git+https://github.com/masseater/vpa?tag=vpa-lintframe-v0.6.1#f4e6af9e32598bcffbfcb844138a46ec31d5fa67"
 dependencies = [
  "init-tracing-opentelemetry",
  "napi",
