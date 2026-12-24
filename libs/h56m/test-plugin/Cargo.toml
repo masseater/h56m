@@ -11,7 +11,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-vpa-lintframe = { git = "https://github.com/masseater/vpa", tag = "vpa-lintframe-v0.6.0" }
+vpa-lintframe = { git = "https://github.com/masseater/vpa", tag = "vpa-lintframe-v0.6.1" }
 serde_json = "=1.0.157"
 
 [lints.rust]
