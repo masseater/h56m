@@ -27,11 +27,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: masseater/ecosystems/.github/shared-actions/setup@a55f6d5310882de5c90ff10efdc21a72aa22de5a
+      - uses: masseater/ecosystems/.github/shared-actions/setup@f5065d5abdd44c873ed989429e6baaf7c0d92429
         with:
           cache: "true"
           toolchain: native
-      - uses: masseater/ecosystems/.github/shared-actions/verify@a55f6d5310882de5c90ff10efdc21a72aa22de5a
+      - uses: masseater/ecosystems/.github/shared-actions/verify@f5065d5abdd44c873ed989429e6baaf7c0d92429
         timeout-minutes: 60
         with:
           full-history: "true"
@@ -40,7 +40,7 @@ jobs:
           shard: "0"
           shards: "1"
       - if: always()
-        uses: masseater/ecosystems/.github/shared-actions/telemetry-files@a55f6d5310882de5c90ff10efdc21a72aa22de5a
+        uses: masseater/ecosystems/.github/shared-actions/telemetry-files@f5065d5abdd44c873ed989429e6baaf7c0d92429
         with:
           suffix: ""
 
@@ -50,7 +50,7 @@ jobs:
     permissions:
       actions: write
       contents: read
-    uses: masseater/ecosystems/.github/workflows/maintain-caches.yml@a55f6d5310882de5c90ff10efdc21a72aa22de5a
+    uses: masseater/ecosystems/.github/workflows/maintain-caches.yml@f5065d5abdd44c873ed989429e6baaf7c0d92429
     secrets:
       TAKUMI_GUARD_TOKEN: ${{ secrets.TAKUMI_GUARD_TOKEN }}
 
@@ -60,4 +60,4 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: masseater/ecosystems/.github/workflows/finished.yml@a55f6d5310882de5c90ff10efdc21a72aa22de5a
+    uses: masseater/ecosystems/.github/workflows/finished.yml@f5065d5abdd44c873ed989429e6baaf7c0d92429
