@@ -74,14 +74,14 @@
     "vite-plus": "catalog:stack"
   },
   "peerDependencies": {
-    "@effect/platform-node-shared": "^4.1.0",
+    "@effect/platform-node-shared": "^4.2.0",
     "@effect/sql-sqlite-node": ">=4.1.5",
     "@r_masseater/glossary": "catalog:",
     "@r_masseater/node-repo": "catalog:",
     "@r_masseater/quinvaro": "catalog:",
     "@r_masseater/vpa": "catalog:",
     "@r_masseater/vpa-lintframe": "catalog:",
-    "effect": "^4.1.0",
+    "effect": "^4.2.0",
     "string-width": "catalog:",
     "vite": "*",
     "vite-plus": ">=1.10.0"
