@@ -1,3 +1,5 @@
+mod check;
+
 use std::collections::{BTreeMap, HashMap};
 
 use std::sync::{Arc, LazyLock, Mutex};
@@ -8,6 +10,26 @@ use regex::Regex;
 
 use crate::text;
 
+use check::Kind;
+pub use check::{check_filter, check_prefilter};
+
+const CONFIDENCES: [&str; 3] = ["low", "medium", "high"];
+const LONGEST_REPEAT: usize = 1 << 20;
+
+fn confidence(level: &str) -> Result<&str> {
+    if CONFIDENCES.contains(&level) {
+        Ok(level)
+    } else {
+        bail!("setConfidence takes low, medium or high")
+    }
+}
+
+fn whole(value: Option<i64>) -> Result<Value> {
+    value
+        .map(Value::Int)
+        .ok_or_else(|| anyhow!("the number is out of range"))
+}
+
 #[derive(Debug, Clone)]
 pub enum Value {
     Nil,
@@ -17,34 +39,37 @@ pub enum Value {
     Str(Arc<str>),
     List(Arc<[Self]>),
     Map(Arc<BTreeMap<String, Self>>),
+    Captures(Option<Arc<BTreeMap<String, Arc<str>>>>),
 }
 
 impl Value {
+    const fn is_nil(&self) -> bool {
+        matches!(self, Self::Nil | Self::Captures(None))
+    }
     fn truthy(&self) -> Result<bool> {
         match self {
             Self::Bool(b) => Ok(*b),
-            Self::Nil => Ok(false),
-            other => bail!("expected a bool, got {other:?}"),
+            other => bail!("expected true or false, got {}", Kind::of(other)),
         }
     }
     fn str(&self) -> Result<&str> {
         match self {
             Self::Str(s) => Ok(s),
-            other => bail!("expected a string, got {other:?}"),
+            other => bail!("expected a text, got {}", Kind::of(other)),
         }
     }
     fn int(&self) -> Result<i64> {
         match self {
             Self::Int(i) => Ok(*i),
             Self::Float(f) => Ok(*f as i64),
-            other => bail!("expected an int, got {other:?}"),
+            other => bail!("expected a whole number, got {}", Kind::of(other)),
         }
     }
     fn num(&self) -> Result<f64> {
         match self {
             Self::Int(i) => Ok(*i as f64),
             Self::Float(f) => Ok(*f),
-            other => bail!("expected a number, got {other:?}"),
+            other => bail!("expected a number, got {}", Kind::of(other)),
         }
     }
     fn strings(&self) -> Option<Vec<&str>> {
@@ -96,6 +121,7 @@ pub enum Expr {
     List(Vec<Self>),
     Map(Vec<(String, Self)>),
     Index(Box<Self>, Box<Self>),
+    Optional(Box<Self>, Box<Self>),
     Slice(Box<Self>, Option<Box<Self>>, Option<Box<Self>>),
     Call(String, Vec<Self>),
     Not(Box<Self>),
@@ -298,7 +324,6 @@ impl Parser {
 
     fn op_at(&self) -> Option<(Op, u8)> {
         Some(match self.peek() {
-            Tok::Sym("??") => (Op::Coalesce, 1),
             Tok::Sym("||") => (Op::Or, 2),
             Tok::Ident(w) if w == "or" => (Op::Or, 2),
             Tok::Sym("&&") => (Op::And, 3),
@@ -343,7 +368,19 @@ impl Parser {
         if self.eat("-") {
             return Ok(Expr::Neg(Box::new(self.unary()?)));
         }
-        self.postfix()
+        let value = self.postfix()?;
+        if self.eat("??") {
+            let other = self.unary()?;
+            return Ok(Expr::Bin(Op::Coalesce, Box::new(value), Box::new(other)));
+        }
+        Ok(value)
+    }
+
+    fn field(&mut self) -> Result<Box<Expr>> {
+        let Tok::Ident(name) = self.next() else {
+            bail!("expected a field name");
+        };
+        Ok(Box::new(Expr::Lit(Value::string(&name))))
     }
 
     fn postfix(&mut self) -> Result<Expr> {
@@ -375,11 +412,10 @@ impl Parser {
                     self.expect("]")?;
                     expr = Expr::Index(Box::new(expr), Box::new(first));
                 }
-            } else if self.eat(".") || self.eat("?.") {
-                let Tok::Ident(name) = self.next() else {
-                    bail!("expected a field name");
-                };
-                expr = Expr::Index(Box::new(expr), Box::new(Expr::Lit(Value::string(&name))));
+            } else if self.eat(".") {
+                expr = Expr::Index(Box::new(expr), self.field()?);
+            } else if self.eat("?.") {
+                expr = Expr::Optional(Box::new(expr), self.field()?);
             } else {
                 return Ok(expr);
             }
@@ -498,9 +534,11 @@ fn joined_regex(patterns: &[&str]) -> Result<Arc<Regex>> {
     let re = Arc::new(
         regex::RegexBuilder::new(&joined)
             .size_limit(1 << 28)
-            .build()?,
+            .build()
+            .map_err(|_| anyhow!("a regex of the filter cannot be compiled"))?,
     );
     cache.insert(key, Arc::clone(&re));
+    drop(cache);
     Ok(re)
 }
 
@@ -552,6 +590,26 @@ fn byte_slice(s: &str, start: i64, end: i64) -> Value {
     Value::string(s.get(a..b.max(a)).unwrap_or(""))
 }
 
+fn item(target: &Value, key: &Value) -> Result<Value> {
+    Ok(match (target, key) {
+        (Value::Map(map), Value::Str(k)) => map.get(&**k).cloned().unwrap_or(Value::Nil),
+        (Value::Captures(map), Value::Str(k)) => map
+            .as_ref()
+            .and_then(|map| map.get(&**k))
+            .map_or_else(|| Value::string(""), |text| Value::Str(Arc::clone(text))),
+        (Value::List(items), _) => {
+            let len = items.len() as i64;
+            let i = key.int()?;
+            let i = if i < 0 { len + i } else { i };
+            items
+                .get(i as usize)
+                .cloned()
+                .ok_or_else(|| anyhow!("the list has no item {i}"))?
+        }
+        _ => bail!("cannot index {}", Kind::of(target)),
+    })
+}
+
 impl Env<'_, '_> {
     fn eval(&mut self, expr: &Expr) -> Result<Value> {
         Ok(match expr {
@@ -582,23 +640,14 @@ impl Env<'_, '_> {
             )),
             Expr::Index(target, key) => {
                 let target = self.eval(target)?;
-                let key = self.eval(key)?;
-                match (&target, &key) {
-                    (Value::Map(map), Value::Str(k)) => {
-                        map.get(&**k).cloned().unwrap_or(Value::Nil)
-                    }
-                    (Value::List(items), _) => {
-                        let len = items.len() as i64;
-                        let i = key.int()?;
-                        let i = if i < 0 { len + i } else { i };
-                        items.get(i as usize).cloned().unwrap_or(Value::Nil)
-                    }
-                    (Value::Str(s), _) => {
-                        let i = key.int()?;
-                        byte_slice(s, i, i + 1)
-                    }
-                    (Value::Nil, _) => Value::Nil,
-                    _ => bail!("cannot index {target:?}"),
+                item(&target, &self.eval(key)?)?
+            }
+            Expr::Optional(target, key) => {
+                let target = self.eval(target)?;
+                if target.is_nil() {
+                    Value::Nil
+                } else {
+                    item(&target, &self.eval(key)?)?
                 }
             }
             Expr::Slice(target, start, end) => {
@@ -619,14 +668,14 @@ impl Env<'_, '_> {
                         let b = clamp(end.map_or(Ok(len), |v| v.int())?);
                         Value::List(Arc::from(items.get(a..b).unwrap_or_default()))
                     }
-                    _ => bail!("cannot slice {target:?}"),
+                    _ => bail!("cannot slice {}", Kind::of(&target)),
                 }
             }
             Expr::Not(e) => Value::Bool(!self.eval(e)?.truthy()?),
             Expr::Neg(e) => match self.eval(e)? {
-                Value::Int(i) => Value::Int(-i),
+                Value::Int(i) => whole(i.checked_neg())?,
                 Value::Float(f) => Value::Float(-f),
-                other => bail!("cannot negate {other:?}"),
+                other => bail!("cannot negate {}", Kind::of(&other)),
             },
             Expr::Cond(c, t, f) => {
                 if self.eval(c)?.truthy()? {
@@ -662,7 +711,7 @@ impl Env<'_, '_> {
             }
             Op::Coalesce => {
                 let left = self.eval(l)?;
-                return if matches!(left, Value::Nil) {
+                return if left.is_nil() {
                     self.eval(r)
                 } else {
                     Ok(left)
@@ -692,19 +741,19 @@ impl Env<'_, '_> {
             }
             Op::Add => match (&a, &b) {
                 (Value::Str(x), Value::Str(y)) => Value::string(&format!("{x}{y}")),
-                (Value::Int(x), Value::Int(y)) => Value::Int(x + y),
+                (Value::Int(x), Value::Int(y)) => whole(x.checked_add(*y))?,
                 _ => Value::Float(a.num()? + b.num()?),
             },
             Op::Sub => match (&a, &b) {
-                (Value::Int(x), Value::Int(y)) => Value::Int(x - y),
+                (Value::Int(x), Value::Int(y)) => whole(x.checked_sub(*y))?,
                 _ => Value::Float(a.num()? - b.num()?),
             },
             Op::Mul => match (&a, &b) {
-                (Value::Int(x), Value::Int(y)) => Value::Int(x * y),
+                (Value::Int(x), Value::Int(y)) => whole(x.checked_mul(*y))?,
                 _ => Value::Float(a.num()? * b.num()?),
             },
             Op::Div => Value::Float(a.num()? / b.num()?),
-            Op::Rem => Value::Int(a.int()? % b.int()?),
+            Op::Rem => whole(a.int()?.checked_rem(b.int()?))?,
             Op::Contains => Value::Bool(a.str()?.contains(b.str()?)),
             Op::StartsWith => Value::Bool(a.str()?.starts_with(b.str()?)),
             Op::EndsWith => Value::Bool(a.str()?.ends_with(b.str()?)),
@@ -712,6 +761,10 @@ impl Env<'_, '_> {
             Op::In => match &b {
                 Value::List(items) => Value::Bool(items.iter().any(|item| equal(item, &a))),
                 Value::Map(map) => Value::Bool(map.contains_key(a.str()?)),
+                Value::Captures(map) => {
+                    let name = a.str()?;
+                    Value::Bool(map.as_ref().is_some_and(|map| map.contains_key(name)))
+                }
                 _ => bail!("in expects a list or a map"),
             },
             Op::Or | Op::And | Op::Coalesce => unreachable!(),
@@ -772,17 +825,22 @@ impl Env<'_, '_> {
             "replace" => {
                 let (s, from, to) = (arg(0)?.str()?, arg(1)?.str()?, arg(2)?.str()?);
                 match values.get(3) {
-                    Some(n) => Value::string(&s.replacen(from, to, n.int()?.max(0) as usize)),
-                    None => Value::string(&s.replace(from, to)),
+                    Some(times) if times.int()? >= 0 => {
+                        Value::string(&s.replacen(from, to, times.int()? as usize))
+                    }
+                    _ => Value::string(&s.replace(from, to)),
                 }
             }
-            "split" => Value::List(
-                arg(0)?
-                    .str()?
-                    .split(arg(1)?.str()?)
-                    .map(Value::string)
-                    .collect(),
-            ),
+            "split" => {
+                let (text, separator) = (arg(0)?.str()?, arg(1)?.str()?);
+                Value::List(if separator.is_empty() {
+                    text.char_indices()
+                        .map(|(at, char)| Value::string(&text[at..at + char.len_utf8()]))
+                        .collect()
+                } else {
+                    text.split(separator).map(Value::string).collect()
+                })
+            }
             "join" => {
                 let items = arg(0)?
                     .strings()
@@ -790,7 +848,13 @@ impl Env<'_, '_> {
                 let sep = values.get(1).map_or(Ok(""), |v| v.str())?;
                 Value::string(&items.join(sep))
             }
-            "repeat" => Value::string(&arg(0)?.str()?.repeat(arg(1)?.int()?.max(0) as usize)),
+            "repeat" => {
+                let (text, times) = (arg(0)?.str()?, arg(1)?.int()?.max(0) as usize);
+                if text.len().saturating_mul(times) > LONGEST_REPEAT {
+                    bail!("repeat gives more than {LONGEST_REPEAT} bytes");
+                }
+                Value::string(&text.repeat(times))
+            }
             other => bail!("unknown function {other}"),
         })
     }
@@ -844,7 +908,7 @@ impl Env<'_, '_> {
                 Value::Bool(any_string(arg(0)?, |s| candidates.contains(&s)))
             }
             "setConfidence" => {
-                let level = arg(0)?.str()?.to_owned();
+                let level = confidence(arg(0)?.str()?)?.to_owned();
                 *self.scope.confidence.borrow_mut() = Some(level.clone());
                 Value::string(&level)
             }
@@ -852,7 +916,12 @@ impl Env<'_, '_> {
                 Value::Str(s) => s.len() as i64,
                 Value::List(l) => l.len() as i64,
                 Value::Map(m) => m.len() as i64,
-                _ => 0,
+                Value::Captures(m) => m.as_ref().map_or(0, |m| m.len() as i64),
+                other => bail!("len takes a text, a list or a map, not {}", Kind::of(other)),
+            }),
+            "int" => Value::Int(match arg(0)? {
+                Value::Str(s) => s.parse().map_err(|_| anyhow!("int takes a whole number"))?,
+                number => number.int()?,
             }),
             "max" | "min" => {
                 let (a, b) = (arg(0)?, arg(1)?);
@@ -871,7 +940,10 @@ impl Env<'_, '_> {
                 Value::Int(i) => Value::string(&i.to_string()),
                 Value::Float(f) => Value::string(&f.to_string()),
                 Value::Bool(b) => Value::string(&b.to_string()),
-                _ => Value::string(""),
+                other => bail!(
+                    "string takes a text, a number, true or false, not {}",
+                    Kind::of(other)
+                ),
             },
             other => Self::call_string(other, &values)?,
         })
@@ -880,7 +952,7 @@ impl Env<'_, '_> {
 
 fn equal(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::Nil, Value::Nil) => true,
+        _ if a.is_nil() || b.is_nil() => a.is_nil() && b.is_nil(),
         (Value::Bool(x), Value::Bool(y)) => x == y,
         (Value::Str(x), Value::Str(y)) => x == y,
         (Value::Int(x), Value::Int(y)) => x == y,
@@ -908,7 +980,7 @@ mod tests {
 
     use super::{Scope, Value, evaluate, parse};
 
-    fn run(source: &str, secret: &str) -> (bool, Option<String>) {
+    fn result(source: &str, secret: &str) -> (anyhow::Result<bool>, Option<String>) {
         let finding = Value::Map(Arc::new(BTreeMap::from([(
             "secret".to_owned(),
             Value::string(secret),
@@ -922,8 +994,13 @@ mod tests {
             attributes: &attributes,
             confidence: RefCell::new(None),
         };
-        let verdict = evaluate(&parse(source).unwrap(), &scope).unwrap();
+        let verdict = evaluate(&parse(source).unwrap(), &scope);
         (verdict, scope.confidence.take())
+    }
+
+    fn run(source: &str, secret: &str) -> (bool, Option<String>) {
+        let (verdict, level) = result(source, secret);
+        (verdict.unwrap(), level)
     }
 
     #[test]
@@ -960,6 +1037,96 @@ mod tests {
         );
         assert!(!verdict);
         assert_eq!(level.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn a_calculation_without_a_result_is_an_error() {
+        for source in [
+            "1 % 0 == 0",
+            "len(finding.secret) % len(\"\") == 0",
+            "9223372036854775807 + 1 > 0",
+            "-9223372036854775807 - 9 < 0",
+            "9223372036854775807 * 2 > 0",
+            "len(repeat(finding.secret, 9223372036854775807)) > 0",
+            "len(repeat(\"0123456789\", 200000)) > 0",
+            "setConfidence(finding.secret) == \"\"",
+        ] {
+            assert!(result(source, "abc").0.is_err(), "{source}");
+        }
+        assert!(run("len(repeat(\"0123456789\", 1000)) == 10000", "").0);
+        assert!(run("-7 % 3 == -1", "").0);
+    }
+
+    #[test]
+    fn a_value_that_does_not_exist_is_an_error() {
+        for source in [
+            r#"split(finding.secret, "-")[3] != "test""#,
+            r#"split(finding.secret, "-")[-4] != "test""#,
+            r#"finding.unknown.name != "test""#,
+            "len(finding.unknown) == 0",
+            "!finding.unknown",
+            "int(finding.secret) == 0",
+        ] {
+            assert!(result(source, "a-b-c").0.is_err(), "{source}");
+        }
+        assert!(run(r#"split(finding.secret, "-")[-3] == "a""#, "a-b-c").0);
+        assert!(run("int(finding.secret) - 1 == 41", "42").0);
+    }
+
+    #[test]
+    fn a_failure_never_repeats_the_secret() {
+        for source in [
+            "finding.secret + 1 > 0",
+            "int(finding.secret) > 0",
+            "!finding.secret",
+            "finding.secret matches (finding.secret + \"(\")",
+            "setConfidence(finding.secret) == \"low\"",
+            "fromBase64(finding.secret) == \"\"",
+        ] {
+            let error = result(source, "hunter-2").0.unwrap_err();
+            assert!(
+                !format!("{error:?}").contains("hunter"),
+                "{source}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_capture_is_an_empty_text() {
+        let captures = |known: Option<Value>| {
+            let finding = known.map(|known| ("captures".to_owned(), known));
+            Value::Map(Arc::new(finding.into_iter().collect()))
+        };
+        let attributes = Value::Map(Arc::default());
+        let holds = |source: &str, finding: &Value| {
+            let scope = Scope {
+                finding,
+                attributes: &attributes,
+                confidence: RefCell::new(None),
+            };
+            evaluate(&parse(source).unwrap(), &scope).unwrap()
+        };
+        let none = captures(Some(Value::Captures(None)));
+        let host = BTreeMap::from([("host".to_owned(), Arc::from("a.example"))]);
+        let some = captures(Some(Value::Captures(Some(Arc::new(host)))));
+        for (source, without, with) in [
+            (r#"finding.captures["host"] == "a.example""#, false, true),
+            (r#"finding.captures.user == """#, true, true),
+            ("finding.captures?.user == nil", true, false),
+            (r#""none" == finding.captures?.user ?? "none""#, true, false),
+            (r#""host" in finding.captures"#, false, true),
+            ("len(finding.captures) == 1", false, true),
+        ] {
+            assert_eq!(holds(source, &none), without, "{source} without captures");
+            assert_eq!(holds(source, &some), with, "{source} with a host");
+        }
+    }
+
+    #[test]
+    fn splits_and_replaces_like_go() {
+        assert!(run(r#"join(split(finding.secret, ""), "|") == "a|é|b""#, "aéb").0);
+        assert!(run(r#"replace(finding.secret, "a", "b", -1) == "bbb""#, "aaa").0);
+        assert!(run(r#"replace(finding.secret, "a", "b", 2) == "bba""#, "aaa").0);
     }
 
     #[test]

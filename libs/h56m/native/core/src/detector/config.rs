@@ -57,6 +57,8 @@ pub struct RuleConfig {
     #[serde(default)]
     pub filter: String,
     #[serde(default)]
+    pub prefilter: String,
+    #[serde(default)]
     pub skip_report: bool,
     #[serde(default)]
     pub specificity: i64,

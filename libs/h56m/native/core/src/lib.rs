@@ -1,6 +1,8 @@
 mod detector;
 mod expr;
 mod finding;
+#[cfg(test)]
+mod random;
 mod scan_git;
 mod text;
 

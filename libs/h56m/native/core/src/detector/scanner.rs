@@ -95,7 +95,8 @@ struct Rule {
     regex: Option<Pattern>,
     path: Option<Pattern>,
     keywords: Vec<String>,
-    filter: Option<Expr>,
+    filter: Option<Arc<Expr>>,
+    prefilter: Option<usize>,
     skip_report: bool,
     specificity: i64,
     value_group: usize,
@@ -137,8 +138,9 @@ pub struct Scanner {
     keyword_rules: Vec<Vec<usize>>,
     anchor_rules: Vec<Vec<usize>>,
     no_keyword: Vec<usize>,
-    prefilter: Option<Expr>,
-    filter: Option<Expr>,
+    prefilter: Option<Arc<Expr>>,
+    prefilters: Vec<Arc<Expr>>,
+    filter: Option<Arc<Expr>>,
     max_decode_depth: usize,
 }
 
@@ -149,18 +151,57 @@ struct Input<'a> {
     segments: &'a [Rc<Segment>],
     lines: &'a [usize],
     attributes: &'a Value,
+    skipped: &'a [bool],
 }
 
-fn expression(source: &str, what: &str) -> Result<Option<Expr>> {
-    if source.trim().is_empty() {
-        return Ok(None);
+impl Input<'_> {
+    fn skips(&self, rule: &Rule) -> bool {
+        rule.prefilter.is_some_and(|index| self.skipped[index])
     }
-    expr::parse(source)
-        .map(Some)
-        .with_context(|| format!("invalid {what}"))
 }
 
-fn compile_rule(rule: &super::config::RuleConfig, index: &HashMap<&str, usize>) -> Result<Rule> {
+struct Programs {
+    check: fn(&Expr) -> Result<()>,
+    known: Vec<Arc<Expr>>,
+    index: HashMap<String, usize>,
+}
+
+impl Programs {
+    fn new(check: fn(&Expr) -> Result<()>) -> Self {
+        Self {
+            check,
+            known: Vec::new(),
+            index: HashMap::new(),
+        }
+    }
+
+    fn add(&mut self, source: &str, what: &str) -> Result<Option<usize>> {
+        if source.trim().is_empty() {
+            return Ok(None);
+        }
+        if let Some(known) = self.index.get(source) {
+            return Ok(Some(*known));
+        }
+        let program = expr::parse(source)
+            .and_then(|program| (self.check)(&program).map(|()| program))
+            .with_context(|| format!("invalid {what}"))?;
+        self.known.push(Arc::new(program));
+        self.index.insert(source.to_owned(), self.known.len() - 1);
+        Ok(Some(self.known.len() - 1))
+    }
+
+    fn program(&mut self, source: &str, what: &str) -> Result<Option<Arc<Expr>>> {
+        let index = self.add(source, what)?;
+        Ok(index.map(|index| Arc::clone(&self.known[index])))
+    }
+}
+
+fn compile_rule(
+    rule: &super::config::RuleConfig,
+    index: &HashMap<&str, usize>,
+    filters: &mut Programs,
+    prefilters: &mut Programs,
+) -> Result<Rule> {
     let node = (!rule.regex.is_empty())
         .then(|| span::parse(&text::go_regex(&rule.regex)))
         .flatten();
@@ -183,7 +224,8 @@ fn compile_rule(rule: &super::config::RuleConfig, index: &HashMap<&str, usize>) 
         regex: Pattern::new(&rule.regex),
         path: Pattern::new(&rule.path),
         keywords: rule.keywords.clone(),
-        filter: expression(&rule.filter, &format!("filter of {}", rule.id))?,
+        filter: filters.program(&rule.filter, &format!("filter of {}", rule.id))?,
+        prefilter: prefilters.add(&rule.prefilter, &format!("prefilter of {}", rule.id))?,
         skip_report: rule.skip_report,
         specificity: rule.specificity,
         value_group: rule.value_group,
@@ -220,9 +262,11 @@ impl Scanner {
             .enumerate()
             .map(|(i, rule)| (rule.id.as_str(), i))
             .collect();
+        let mut filters = Programs::new(expr::check_filter);
+        let mut prefilters = Programs::new(expr::check_prefilter);
         let rules = configs
             .iter()
-            .map(|rule| compile_rule(rule, &index))
+            .map(|rule| compile_rule(rule, &index, &mut filters, &mut prefilters))
             .collect::<Result<Vec<_>>>()?;
         let mut words = Vec::new();
         let mut ids = HashMap::new();
@@ -262,8 +306,9 @@ impl Scanner {
             keyword_rules,
             anchor_rules,
             no_keyword,
-            prefilter: expression(&config.prefilter, "prefilter")?,
-            filter: expression(&config.filter, "global filter")?,
+            prefilter: prefilters.program(&config.prefilter, "prefilter")?,
+            prefilters: prefilters.known,
+            filter: filters.program(&config.filter, "global filter")?,
             max_decode_depth: config.max_decode_depth,
         })
     }
@@ -273,16 +318,25 @@ impl Scanner {
             "path".to_owned(),
             Value::string(path),
         )])));
-        if let Some(prefilter) = &self.prefilter {
-            let empty = Value::Map(Arc::new(BTreeMap::new()));
-            let scope = Scope {
-                finding: &empty,
-                attributes: &attributes,
-                confidence: RefCell::new(None),
-            };
-            if expr::evaluate(prefilter, &scope)? {
-                return Ok(Vec::new());
-            }
+        let nothing = Value::Map(Arc::new(BTreeMap::new()));
+        let scope = Scope {
+            finding: &nothing,
+            attributes: &attributes,
+            confidence: RefCell::new(None),
+        };
+        if let Some(prefilter) = &self.prefilter
+            && expr::evaluate(prefilter, &scope)?
+        {
+            return Ok(Vec::new());
+        }
+        let skipped = self
+            .prefilters
+            .iter()
+            .map(|prefilter| expr::evaluate(prefilter, &scope))
+            .collect::<Result<Vec<_>>>()?;
+        let skips = |rule: &Rule| rule.prefilter.is_some_and(|index| skipped[index]);
+        if self.rules.iter().all(skips) {
+            return Ok(Vec::new());
         }
         let lines = line_offsets(raw);
         let mut hits: Vec<Hit> = Vec::new();
@@ -296,6 +350,7 @@ impl Scanner {
                 segments: &segments,
                 lines: &lines,
                 attributes: &attributes,
+                skipped: &skipped,
             };
             self.pass(&input, depth, &mut hits)?;
             if depth == self.max_decode_depth {
@@ -401,7 +456,7 @@ impl Scanner {
             confidence: RefCell::new(None),
         };
         let mut skip = false;
-        for program in [self.filter.as_ref(), rule.filter.as_ref()]
+        for program in [self.filter.as_deref(), rule.filter.as_deref()]
             .into_iter()
             .flatten()
         {
@@ -432,6 +487,10 @@ impl Scanner {
         );
         map.insert("rule_id".to_owned(), Value::string(&rule.id));
         map.insert("description".to_owned(), Value::string(&rule.description));
+        map.insert("confidence".to_owned(), Value::string(&rule.confidence));
+        map.insert("context".to_owned(), Value::string(""));
+        map.insert("entropy".to_owned(), Value::string("0"));
+        map.insert("captures".to_owned(), Value::Captures(Some(Arc::default())));
         for key in [
             "match_start_idx",
             "match_end_idx",
@@ -469,7 +528,7 @@ impl Scanner {
         spans: &[Span],
     ) -> Result<Vec<Hit>> {
         let rule = &self.rules[i];
-        if rule.skip_report && !component {
+        if input.skips(rule) || (rule.skip_report && !component) {
             return Ok(Vec::new());
         }
         if let Some(path) = &rule.path
@@ -617,6 +676,9 @@ impl Scanner {
             let Some(regex) = &component.regex else {
                 continue;
             };
+            if input.skips(component) {
+                continue;
+            }
             if let Some(path) = &component.path
                 && !path.get()?.is_match(input.path)
             {
@@ -688,15 +750,15 @@ fn captures_of(rule: &Rule, caps: &Captures<'_>) -> Value {
         .as_ref()
         .and_then(|pattern| pattern.get().ok())
         .map_or_default(|regex| regex.capture_names().collect::<Vec<_>>());
-    let found = names
+    let found: BTreeMap<String, Arc<str>> = names
         .iter()
         .enumerate()
         .filter_map(|(i, name)| {
             let value = caps.get(i).filter(|m| !m.as_str().is_empty())?;
-            Some(((*name)?.to_owned(), Value::string(value.as_str())))
+            Some(((*name)?.to_owned(), Arc::from(value.as_str())))
         })
         .collect();
-    Value::Map(Arc::new(found))
+    Value::Captures((!found.is_empty()).then(|| Arc::new(found)))
 }
 
 fn within(len: usize, primary: &Hit, component: &Hit, window: Window) -> bool {

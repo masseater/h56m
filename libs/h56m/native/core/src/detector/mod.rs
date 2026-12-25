@@ -340,6 +340,47 @@ mod tests {
     }
 
     #[test]
+    fn a_prefilter_skips_only_the_rules_that_have_it() {
+        let skipped = "matchesAny(attributes[\"path\"], [`\\.lock$`])";
+        let config = json!({ "rules": [
+            { "id": "short", "regex": "\\b(ab_[0-9]{8})", "keywords": ["ab_"] },
+            { "id": "long", "regex": "\\b(ab_[0-9]{12})\\b", "keywords": ["ab_"], "specificity": 10, "prefilter": skipped },
+            { "id": "pair", "regex": "\\b(cd_[0-9]{8})\\b", "keywords": ["cd_"], "components": [{ "id": "long" }] }
+        ] });
+        let detector = detector(&config);
+        let ids = |path: &str| -> Vec<String> {
+            found(&detector, path, "ab_123456789012\ncd_12345678\n")
+                .into_iter()
+                .map(|finding| finding.rule)
+                .collect()
+        };
+        assert_eq!(ids("a.ts"), ["pair"]);
+        assert_eq!(ids("a.lock"), ["short"]);
+    }
+
+    #[test]
+    fn a_filter_that_cannot_work_is_refused_with_its_reason() {
+        let filter = |rule: &str, global: &str| {
+            let config = json!({
+                "filter": global,
+                "rules": [{ "id": "only", "regex": "\\b(only_[0-9]{8})\\b", "filter": rule }]
+            });
+            Detector::new(&config, [])
+                .err()
+                .map(|error| format!("{error:#}"))
+        };
+        assert_eq!(filter("len(finding.secret) > 99", "false"), None);
+        assert_eq!(
+            filter("size(finding.secret) > 99", "").as_deref(),
+            Some("invalid filter of only: unknown function size")
+        );
+        assert_eq!(
+            filter("", "matchesAny(finding.secret, [`a`]").as_deref(),
+            Some("invalid global filter: expected ,, got End")
+        );
+    }
+
+    #[test]
     fn a_rule_filter_drops_its_own_findings() {
         let config = json!({
             "rules": [{
