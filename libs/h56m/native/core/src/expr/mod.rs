@@ -15,57 +15,57 @@ pub enum Value {
     Int(i64),
     Float(f64),
     Str(Arc<str>),
-    List(Arc<Vec<Value>>),
-    Map(Arc<BTreeMap<String, Value>>),
+    List(Arc<[Self]>),
+    Map(Arc<BTreeMap<String, Self>>),
 }
 
 impl Value {
     fn truthy(&self) -> Result<bool> {
         match self {
-            Value::Bool(b) => Ok(*b),
-            Value::Nil => Ok(false),
+            Self::Bool(b) => Ok(*b),
+            Self::Nil => Ok(false),
             other => bail!("expected a bool, got {other:?}"),
         }
     }
     fn str(&self) -> Result<&str> {
         match self {
-            Value::Str(s) => Ok(s),
+            Self::Str(s) => Ok(s),
             other => bail!("expected a string, got {other:?}"),
         }
     }
     fn int(&self) -> Result<i64> {
         match self {
-            Value::Int(i) => Ok(*i),
-            Value::Float(f) => Ok(*f as i64),
+            Self::Int(i) => Ok(*i),
+            Self::Float(f) => Ok(*f as i64),
             other => bail!("expected an int, got {other:?}"),
         }
     }
     fn num(&self) -> Result<f64> {
         match self {
-            Value::Int(i) => Ok(*i as f64),
-            Value::Float(f) => Ok(*f),
+            Self::Int(i) => Ok(*i as f64),
+            Self::Float(f) => Ok(*f),
             other => bail!("expected a number, got {other:?}"),
         }
     }
     fn strings(&self) -> Option<Vec<&str>> {
         match self {
-            Value::Str(s) => Some(vec![s]),
-            Value::List(items) => items
+            Self::Str(s) => Some(vec![s]),
+            Self::List(items) => items
                 .iter()
                 .map(|item| match item {
-                    Value::Str(s) => Some(&**s),
+                    Self::Str(s) => Some(&**s),
                     _ => None,
                 })
                 .collect(),
             _ => None,
         }
     }
-    pub fn string(s: &str) -> Value {
-        Value::Str(Arc::from(s))
+    pub fn string(s: &str) -> Self {
+        Self::Str(Arc::from(s))
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op {
     Or,
     And,
@@ -93,17 +93,17 @@ pub enum Expr {
     Lit(Value),
     Var(String),
     Hash,
-    List(Vec<Expr>),
-    Map(Vec<(String, Expr)>),
-    Index(Box<Expr>, Box<Expr>),
-    Slice(Box<Expr>, Option<Box<Expr>>, Option<Box<Expr>>),
-    Call(String, Vec<Expr>),
-    Not(Box<Expr>),
-    Neg(Box<Expr>),
-    Bin(Op, Box<Expr>, Box<Expr>),
-    Cond(Box<Expr>, Box<Expr>, Box<Expr>),
-    Let(String, Box<Expr>, Box<Expr>),
-    Lambda(Box<Expr>),
+    List(Vec<Self>),
+    Map(Vec<(String, Self)>),
+    Index(Box<Self>, Box<Self>),
+    Slice(Box<Self>, Option<Box<Self>>, Option<Box<Self>>),
+    Call(String, Vec<Self>),
+    Not(Box<Self>),
+    Neg(Box<Self>),
+    Bin(Op, Box<Self>, Box<Self>),
+    Cond(Box<Self>, Box<Self>, Box<Self>),
+    Let(String, Box<Self>, Box<Self>),
+    Lambda(Box<Self>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -571,9 +571,9 @@ impl Env<'_, '_> {
                     .map(|(_, v)| v.clone())
                     .ok_or_else(|| anyhow!("unknown name {name}"))?,
             },
-            Expr::List(items) => Value::List(Arc::new(
-                items.iter().map(|e| self.eval(e)).collect::<Result<_>>()?,
-            )),
+            Expr::List(items) => {
+                Value::List(items.iter().map(|e| self.eval(e)).collect::<Result<_>>()?)
+            }
             Expr::Map(entries) => Value::Map(Arc::new(
                 entries
                     .iter()
@@ -617,11 +617,7 @@ impl Env<'_, '_> {
                             |i: i64| (if i < 0 { len + i } else { i }).clamp(0, len) as usize;
                         let a = clamp(start.map_or(Ok(0), |v| v.int())?);
                         let b = clamp(end.map_or(Ok(len), |v| v.int())?);
-                        Value::List(Arc::new(if a < b {
-                            items[a..b].to_vec()
-                        } else {
-                            Vec::new()
-                        }))
+                        Value::List(Arc::from(items.get(a..b).unwrap_or_default()))
                     }
                     _ => bail!("cannot slice {target:?}"),
                 }
@@ -759,7 +755,7 @@ impl Env<'_, '_> {
         self.hash = saved;
         Ok(match name {
             "any" | "all" => Value::Bool(verdict),
-            _ => Value::List(Arc::new(out)),
+            _ => Value::List(out.into()),
         })
     }
 
@@ -780,13 +776,13 @@ impl Env<'_, '_> {
                     None => Value::string(&s.replace(from, to)),
                 }
             }
-            "split" => Value::List(Arc::new(
+            "split" => Value::List(
                 arg(0)?
                     .str()?
                     .split(arg(1)?.str()?)
                     .map(Value::string)
                     .collect(),
-            )),
+            ),
             "join" => {
                 let items = arg(0)?
                     .strings()
@@ -871,7 +867,7 @@ impl Env<'_, '_> {
                 arg(0)?.str()?,
             )?)),
             "string" => match arg(0)? {
-                Value::Str(s) => Value::Str(s.clone()),
+                Value::Str(s) => Value::Str(Arc::clone(s)),
                 Value::Int(i) => Value::string(&i.to_string()),
                 Value::Float(f) => Value::string(&f.to_string()),
                 Value::Bool(b) => Value::string(&b.to_string()),

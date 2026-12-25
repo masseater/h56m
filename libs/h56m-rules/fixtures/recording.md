@@ -2,7 +2,7 @@
 
 `betterleaks-rule-tests.json.gz` holds every test of every rule in Betterleaks at commit `bc75d2b1c15aa90276023ec7fd4c61ef5853af76` (v2.0.3), the commit that `src/upstream/betterleaks.toml` was copied from. It is gzipped so that secret scanners do not read the test secrets. `LICENSE` is the Betterleaks license (MIT).
 
-`src/betterleaks-rules.test.ts` runs them the way Betterleaks' `rules/rules_test.go` does: `TestRules` scans each input with the rule and its components alone, and `TestDefaultConfigPrecedence` scans each positive input with every rule on. Both run without decoding, as Betterleaks runs them, and every test must match.
+`src/betterleaks-rules.boundary.test.ts` runs them the way Betterleaks' `rules/rules_test.go` does: `TestRules` scans each input with the rule and its components alone, and `TestDefaultConfigPrecedence` scans each positive input with every rule on. Both run without decoding, as Betterleaks runs them, and every test must match.
 
 Record it again when a new copy of `src/upstream/betterleaks.toml` comes in. Put the program below at `cmd/dumptests/main.go` in a Betterleaks checkout of that commit, then run `go run ./cmd/dumptests | gzip -9 -n > betterleaks-rule-tests.json.gz`.
 

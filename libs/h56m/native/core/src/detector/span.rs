@@ -8,10 +8,10 @@ pub enum Node {
     Lit(Vec<char>, bool),
     Class(Vec<(u32, u32)>),
     Empty,
-    Capture(Box<Node>),
-    Repeat(u32, Option<u32>, Box<Node>),
-    Concat(Vec<Node>),
-    Alt(Vec<Node>),
+    Capture(Box<Self>),
+    Repeat(u32, Option<u32>, Box<Self>),
+    Concat(Vec<Self>),
+    Alt(Vec<Self>),
 }
 
 fn fold_letter(ranges: &[(u32, u32)]) -> Option<char> {
@@ -100,7 +100,7 @@ pub struct Plan {
     pub required: u8,
 }
 
-fn add(a: i64, b: i64) -> i64 {
+const fn add(a: i64, b: i64) -> i64 {
     if a < 0 || b < 0 || a > LIMIT - b {
         -1
     } else {
@@ -108,7 +108,7 @@ fn add(a: i64, b: i64) -> i64 {
     }
 }
 
-fn multiply(a: i64, b: i64) -> i64 {
+const fn multiply(a: i64, b: i64) -> i64 {
     if a == 0 || b == 0 {
         0
     } else if a < 0 || b < 0 || a > LIMIT / b {
@@ -564,7 +564,7 @@ pub struct Windows {
     last_newline: usize,
 }
 
-fn rune_start(b: u8) -> bool {
+const fn rune_start(b: u8) -> bool {
     b & 0xC0 != 0x80
 }
 
@@ -642,13 +642,13 @@ mod tests {
 
     #[test]
     fn gives_up_when_a_match_need_not_contain_the_keyword() {
-        let node = parse(r"[a-z]+=[0-9]{4}").unwrap();
+        let node = parse("[a-z]+=[0-9]{4}").unwrap();
         assert!(compile(&node, &words(&["key"])).is_none());
     }
 
     #[test]
     fn records_mandatory_punctuation_outside_the_keywords() {
-        let node = parse(r"user([a-z]+)@host").unwrap();
+        let node = parse("user([a-z]+)@host").unwrap();
         assert_eq!(compile(&node, &words(&["user"])).unwrap().required, b'@');
     }
 
@@ -669,7 +669,7 @@ mod tests {
 
     #[test]
     fn merges_overlapping_windows() {
-        let node = parse(r"key([a-z]{4})").unwrap();
+        let node = parse("key([a-z]{4})").unwrap();
         let plan = compile(&node, &words(&["key"])).unwrap();
         let text = b"key abcd key efgh";
         let mut windows = Windows::default();

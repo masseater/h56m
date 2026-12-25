@@ -11,12 +11,12 @@ pub struct Range {
 }
 
 impl Range {
-    fn overlaps(self, o: Range) -> bool {
+    const fn overlaps(self, o: Self) -> bool {
         o.start <= self.end && o.end >= self.start
     }
 
-    fn merge(self, o: Range) -> Range {
-        Range {
+    fn merge(self, o: Self) -> Self {
+        Self {
             start: self.start.min(o.start),
             end: self.end.max(o.end),
         }
@@ -25,7 +25,7 @@ impl Range {
 
 #[derive(Debug)]
 pub struct Segment {
-    predecessors: Vec<Rc<Segment>>,
+    predecessors: Vec<Rc<Self>>,
     encoded: Range,
     decoded: Range,
     pub encodings: u8,
@@ -37,7 +37,7 @@ const UNICODE: u8 = 2;
 const HEX: u8 = 4;
 const BASE64: u8 = 8;
 
-fn precedence(kind: u8) -> u8 {
+const fn precedence(kind: u8) -> u8 {
     match kind {
         PERCENT => 4,
         UNICODE => 3,
@@ -46,19 +46,19 @@ fn precedence(kind: u8) -> u8 {
     }
 }
 
-fn is_hex(c: u8) -> bool {
+const fn is_hex(c: u8) -> bool {
     c.is_ascii_hexdigit()
 }
 
-fn is_b64(c: u8) -> bool {
+const fn is_b64(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'_' | b'/' | b'+' | b'-')
 }
 
-fn is_space(c: u8) -> bool {
+const fn is_space(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0c | 0x0b)
 }
 
-fn printable(b: u8) -> bool {
+const fn printable(b: u8) -> bool {
     b > 0x08 && b < 0x7f
 }
 
@@ -233,7 +233,7 @@ fn by_precedence(all: &[(u8, Range)]) -> Vec<(u8, Range)> {
     filtered
 }
 
-fn b64_value(c: u8) -> u8 {
+const fn b64_value(c: u8) -> u8 {
     match c {
         b'A'..=b'Z' => c - b'A',
         b'a'..=b'z' => c - b'a' + 26,
@@ -244,7 +244,7 @@ fn b64_value(c: u8) -> u8 {
     }
 }
 
-fn possible_base64_prefix(v: &[u8]) -> bool {
+const fn possible_base64_prefix(v: &[u8]) -> bool {
     if v.len() < 4 {
         return true;
     }
@@ -260,7 +260,7 @@ fn possible_base64_prefix(v: &[u8]) -> bool {
     printable(a << 2 | b >> 4) && printable(b << 4 | c >> 2) && printable(c << 6 | d)
 }
 
-fn engines() -> [GeneralPurpose; 4] {
+const fn engines() -> [GeneralPurpose; 4] {
     let padded = GeneralPurposeConfig::new()
         .with_decode_allow_trailing_bits(true)
         .with_decode_padding_mode(DecodePaddingMode::RequireCanonical);
@@ -581,7 +581,7 @@ mod tests {
         let (twice, second) = decode(&once, &first);
         assert_eq!(second[0].depth, 2);
         let start = twice.find(SECRET).unwrap();
-        let near: Vec<_> = second.clone();
+        let near: Vec<_> = second;
         let original = to_original(
             &near,
             Range {

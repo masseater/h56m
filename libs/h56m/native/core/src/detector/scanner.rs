@@ -119,11 +119,11 @@ pub struct Hit {
     pub confidence: String,
     pub encoded: bool,
     decoded: bool,
-    components: Vec<Hit>,
+    components: Vec<Self>,
 }
 
 impl Hit {
-    fn same_primary(&self, other: &Hit) -> bool {
+    fn same_primary(&self, other: &Self) -> bool {
         self.rule == other.rule
             && self.start == other.start
             && self.end == other.end
@@ -164,24 +164,20 @@ fn compile_rule(rule: &super::config::RuleConfig, index: &HashMap<&str, usize>) 
     let node = (!rule.regex.is_empty())
         .then(|| span::parse(&text::go_regex(&rule.regex)))
         .flatten();
-    let mut plan = node
+    let (plan, anchors) = node
         .as_ref()
-        .and_then(|node| span::compile(node, &rule.keywords));
-    let mut anchors = Vec::new();
-    if plan.is_none()
-        && let Some((found, prefixes)) = node
-            .as_ref()
-            .and_then(|node| span::compile_prefix_windows(node, &rule.keywords))
-    {
-        plan = Some(found);
-        anchors = prefixes;
-    }
+        .and_then(|node| {
+            span::compile(node, &rule.keywords)
+                .map(|plan| (plan, Vec::new()))
+                .or_else(|| span::compile_prefix_windows(node, &rule.keywords))
+        })
+        .unzip();
     Ok(Rule {
         guard: node
             .as_ref()
             .and_then(|node| span::infer_guard(node, &rule.keywords)),
         span: plan,
-        anchors,
+        anchors: anchors.unwrap_or_default(),
         id: rule.id.clone(),
         description: rule.description.clone(),
         regex: Pattern::new(&rule.regex),

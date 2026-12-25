@@ -3,6 +3,7 @@ import { library } from "@r_masseater/msch/library";
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
+  msch: { oracles: true },
   run: {
     tasks: {
       verify: { command: [], dependsOn: ["build"] },

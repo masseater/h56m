@@ -106,40 +106,33 @@ fn myers_matches(old: &[usize], new: &[usize]) -> Option<Vec<usize>> {
         for diagonal in (0..=edits).map(|step| offset + 2 * step - edits) {
             let down = diagonal == offset - edits
                 || (diagonal != offset + edits && frontier[diagonal - 1] < frontier[diagonal + 1]);
-            let mut x = if down {
+            let entered = if down {
                 frontier[diagonal + 1]
             } else {
                 frontier[diagonal - 1] + 1
             };
-            let mut y = x + offset - diagonal;
-            while x < n && y < m && old[x] == new[y] {
-                x += 1;
-                y += 1;
-            }
+            let shared = old
+                .iter()
+                .skip(entered)
+                .zip(new.iter().skip(entered + offset - diagonal))
+                .take_while(|(before, after)| before == after)
+                .count();
+            let x = entered + shared;
+            let y = x + offset - diagonal;
             frontier[diagonal] = x;
             if x >= n && y >= m {
-                return Some(backtrack(&trace, (n, m), offset, old, new));
+                return Some(backtrack(&trace, (n, m), offset));
             }
         }
     }
     None
 }
 
-fn backtrack(
-    trace: &[Vec<usize>],
-    (mut x, mut y): (usize, usize),
-    offset: usize,
-    old: &[usize],
-    new: &[usize],
-) -> Vec<usize> {
+fn backtrack(trace: &[Vec<usize>], (mut x, mut y): (usize, usize), offset: usize) -> Vec<usize> {
     let mut matched = Vec::new();
     for (edits, frontier) in trace.iter().enumerate().rev() {
         if edits == 0 {
-            while x > 0 && y > 0 {
-                x -= 1;
-                y -= 1;
-                matched.push(y);
-            }
+            matched.extend((0..y).rev());
             break;
         }
         let at = |diagonal: usize| frontier[diagonal + edits - offset];
@@ -147,15 +140,11 @@ fn backtrack(
         let down = diagonal == offset - edits
             || (diagonal != offset + edits && at(diagonal - 1) < at(diagonal + 1));
         let previous = if down { diagonal + 1 } else { diagonal - 1 };
-        let start_x = at(previous);
-        let start_y = start_x + offset - previous;
-        while x > start_x && y > start_y && old[x - 1] == new[y - 1] {
-            x -= 1;
-            y -= 1;
-            matched.push(y);
-        }
-        x = start_x;
-        y = start_y;
+        x = at(previous);
+        let left_y = x + offset - previous;
+        let entered_y = if down { left_y + 1 } else { left_y };
+        matched.extend((entered_y..y).rev());
+        y = left_y;
     }
     matched
 }

@@ -147,7 +147,7 @@ pub fn go_regex(pattern: &str) -> String {
     out
 }
 
-fn perl_class(c: char, in_class: bool) -> Option<&'static str> {
+const fn perl_class(c: char, in_class: bool) -> Option<&'static str> {
     Some(match (c, in_class) {
         ('d', false) => "[[:digit:]]",
         ('d', true) => "[:digit:]",
