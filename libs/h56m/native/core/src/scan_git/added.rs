@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::Range;
 
 const MAX_DIFF_LINES: usize = 1_000_000;
 const MAX_EDITS: usize = 4_096;
@@ -37,7 +38,7 @@ fn common_line_suffix(old: &[u8], new: &[u8]) -> usize {
         .map_or(0, |index| shared - index - 1)
 }
 
-fn newlines(text: &[u8]) -> usize {
+pub fn newlines(text: &[u8]) -> usize {
     text.split(|&byte| byte == b'\n').count() - 1
 }
 
@@ -149,19 +150,18 @@ fn backtrack(trace: &[Vec<usize>], (mut x, mut y): (usize, usize), offset: usize
     matched
 }
 
-pub fn additions(old: &[u8], new: &[u8], mut emit: impl FnMut(&[u8], usize)) {
+pub fn additions(old: &[u8], new: &[u8]) -> Vec<Range<usize>> {
     let prefix = common_line_prefix(old, new);
-    let base = newlines(&new[..prefix]);
-    let (old, new) = (&old[prefix..], &new[prefix..]);
-    let suffix = common_line_suffix(old, new);
-    let (old, new) = (&old[..old.len() - suffix], &new[..new.len() - suffix]);
-    let mut add = |raw: &[u8], line: usize| emit(raw, base + line);
+    let suffix = common_line_suffix(&old[prefix..], &new[prefix..]);
+    let old = &old[prefix..old.len() - suffix];
+    let end = new.len() - suffix;
+    let new = &new[prefix..end];
     if new.is_empty() {
-        return;
+        return Vec::new();
     }
+    let whole = || std::iter::once(prefix..end).collect();
     if old.is_empty() || newlines(old) + newlines(new) + 2 > MAX_DIFF_LINES {
-        add(new, 1);
-        return;
+        return whole();
     }
     let (old_lines, new_lines) = (lines(old), lines(new));
     let mut ids: HashMap<&[u8], usize> = HashMap::new();
@@ -194,52 +194,67 @@ pub fn additions(old: &[u8], new: &[u8], mut emit: impl FnMut(&[u8], usize)) {
         .filter(|&index| searchable(&new_classes, index))
         .collect();
     if positions.is_empty() {
-        add(new, 1);
-        return;
+        return whole();
     }
     let current: Vec<usize> = positions.iter().map(|&index| new_ids[index]).collect();
     let Some(matched) = myers_matches(&kept, &current) else {
-        add(new, 1);
-        return;
+        return whole();
     };
     let mut added = vec![true; new_lines.len()];
     for index in matched {
         added[positions[index]] = false;
     }
-    let mut offset = 0;
-    let mut block: Option<(usize, usize)> = None;
-    for (index, line) in new_lines.iter().enumerate() {
-        match (added[index], block) {
-            (true, None) => block = Some((offset, index + 1)),
-            (false, Some((begin, first))) => {
-                add(&new[begin..offset], first);
-                block = None;
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    let mut offset = prefix;
+    for (line, added) in new_lines.iter().zip(added) {
+        let next = offset + line.len();
+        if added {
+            match ranges.last_mut() {
+                Some(last) if last.end == offset => last.end = next,
+                _ => ranges.push(offset..next),
             }
-            _ => {}
         }
-        offset += line.len();
+        offset = next;
     }
-    if let Some((begin, first)) = block {
-        add(&new[begin..], first);
+    ranges
+}
+
+pub fn intersection(left: &[Range<usize>], right: &[Range<usize>]) -> Vec<Range<usize>> {
+    let (mut at_left, mut at_right) = (0, 0);
+    let mut both = Vec::new();
+    while let (Some(a), Some(b)) = (left.get(at_left), right.get(at_right)) {
+        let range = a.start.max(b.start)..a.end.min(b.end);
+        if !range.is_empty() {
+            both.push(range);
+        }
+        if a.end <= b.end {
+            at_left += 1;
+        } else {
+            at_right += 1;
+        }
     }
+    both
 }
 
 #[cfg(test)]
 mod tests {
     use std::fmt::Write;
 
-    use super::additions;
+    use super::{additions, intersection};
+    use crate::random::Pcg;
 
     fn split(text: &str) -> Vec<&str> {
         text.split_inclusive('\n').collect()
     }
 
     fn collected(old: &str, new: &str) -> Vec<(String, usize)> {
-        let mut found = Vec::new();
-        additions(old.as_bytes(), new.as_bytes(), |raw, line| {
-            found.push((String::from_utf8(raw.to_vec()).unwrap(), line));
-        });
-        found
+        additions(old.as_bytes(), new.as_bytes())
+            .into_iter()
+            .map(|range| {
+                let line = new[..range.start].matches('\n').count() + 1;
+                (new[range].to_owned(), line)
+            })
+            .collect()
     }
 
     fn check_line_additions(old: &str, new: &str) {
@@ -277,18 +292,6 @@ mod tests {
             let _ = writeln!(text, "{prefix}-{index}");
             text
         })
-    }
-
-    struct Pcg(u64);
-
-    impl Pcg {
-        fn below(&mut self, bound: usize) -> usize {
-            self.0 = self
-                .0
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            usize::try_from(self.0 >> 33).unwrap() % bound
-        }
     }
 
     #[test]
@@ -355,5 +358,33 @@ mod tests {
             }
         }
         assert_eq!(collected(&old, &new), [(key.to_owned(), 81)]);
+    }
+
+    #[test]
+    fn an_intersection_holds_what_every_side_holds() {
+        let mut rng = Pcg(0x0000_0011_0000_0025);
+        for _ in 0..2_000 {
+            let mut side = || {
+                let mut at = 0;
+                let mut ranges = Vec::new();
+                for _ in 0..rng.below(6) {
+                    let start = at + rng.below(5);
+                    at = start + 1 + rng.below(6);
+                    ranges.push(start..at);
+                    at += 1;
+                }
+                ranges
+            };
+            let (left, right) = (side(), side());
+            let both = intersection(&left, &right);
+            assert!(both.iter().all(|range| !range.is_empty()));
+            assert!(both.is_sorted_by_key(|range| range.start));
+            for byte in 0..80 {
+                let holds = |ranges: &[std::ops::Range<usize>]| {
+                    ranges.iter().filter(|range| range.contains(&byte)).count()
+                };
+                assert_eq!(holds(&both), holds(&left) * holds(&right));
+            }
+        }
     }
 }

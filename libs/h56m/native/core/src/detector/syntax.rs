@@ -1,7 +1,7 @@
 use anyhow::{Result, anyhow};
 use regex_syntax::ast::{
     AssertionKind, Ast, ClassAsciiKind, ClassSet, ClassSetItem, Flag, Flags, FlagsItemKind,
-    GroupKind, RepetitionKind, RepetitionRange, parse::Parser,
+    GroupKind, RepetitionKind, RepetitionRange, Visitor, parse::Parser, visit,
 };
 use regex_syntax::hir::{
     Capture, Class, ClassBytes, ClassBytesRange, ClassUnicode, ClassUnicodeRange, Hir, HirKind,
@@ -22,11 +22,48 @@ struct Mode {
 
 struct Unsupported;
 
+struct NeedsTables;
+
+impl Visitor for NeedsTables {
+    type Output = ();
+    type Err = Self;
+
+    fn finish(self) -> Result<(), Self> {
+        Ok(())
+    }
+
+    fn visit_pre(&mut self, ast: &Ast) -> Result<(), Self> {
+        let bytes = |flags: &Flags| flags.flag_state(Flag::Unicode) == Some(false);
+        let needs = match ast {
+            Ast::ClassUnicode(_) => true,
+            Ast::Flags(set) => bytes(&set.flags),
+            Ast::Group(group) => {
+                group.flags().is_some_and(bytes) && !matches!(*group.ast, Ast::Assertion(_))
+            }
+            _ => false,
+        };
+        if needs { Err(Self) } else { Ok(()) }
+    }
+
+    fn visit_class_set_item_pre(&mut self, item: &ClassSetItem) -> Result<(), Self> {
+        if matches!(item, ClassSetItem::Unicode(_)) {
+            Err(Self)
+        } else {
+            Ok(())
+        }
+    }
+}
+
 pub fn check(pattern: &str) -> Result<()> {
-    Parser::new()
+    let ast = Parser::new()
         .parse(pattern)
-        .map(|_| ())
-        .map_err(|error| anyhow!("{error}"))
+        .map_err(|error| anyhow!("{error}"))?;
+    visit(&ast, NeedsTables).or_else(|NeedsTables| {
+        Translator::new()
+            .translate(pattern, &ast)
+            .map(|_| ())
+            .map_err(|error| anyhow!("{error}"))
+    })
 }
 
 pub fn parse(pattern: &str) -> Result<Hir> {
@@ -379,5 +416,12 @@ mod tests {
     fn a_check_reports_the_syntax_error() {
         assert!(check("[a-z]+").is_ok());
         assert!(check("[a-z").unwrap_err().to_string().contains("unclosed"));
+        for refused in [r"\pY", r"[a\pY]", "(?-u:[^a])", r"(?-u)\xff"] {
+            assert!(check(refused).is_err(), "{refused}");
+            assert!(Parser::new().parse(refused).is_err(), "{refused}");
+        }
+        for fine in [r"\pL", r"(?-u:\b)a", "(?-u:a)"] {
+            assert!(check(fine).is_ok(), "{fine}");
+        }
     }
 }

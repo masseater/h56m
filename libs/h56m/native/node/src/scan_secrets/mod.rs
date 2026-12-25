@@ -10,7 +10,7 @@ use vpa_lintframe::telemetry;
 const SERVICE: &str = "h56m";
 
 fn failed(error: impl std::fmt::Display) -> napi::Error {
-    napi::Error::from_reason(error.to_string())
+    napi::Error::from_reason(format!("{error:#}"))
 }
 
 fn to_value<T: serde::Serialize>(value: &T) -> Result<Value> {

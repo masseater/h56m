@@ -1,9 +1,10 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context as _, Result, anyhow};
 use memchr::{memchr, memchr2, memmem, memrchr, memrchr2};
+use rayon::prelude::*;
 use regex_automata::util::pool::Pool;
 use regex_syntax::hir::Hir;
 
@@ -119,7 +120,8 @@ struct Rule {
     config: RuleConfig,
     regex: Lazy<Pattern>,
     path: Lazy<Matcher>,
-    filter: Lazy<Option<Expr>>,
+    filter: Option<usize>,
+    prefilter: Option<usize>,
     components: Vec<(usize, Window, bool)>,
 }
 
@@ -198,9 +200,10 @@ pub struct Scanner {
     keywords: Keywords,
     keyword_rules: Vec<Vec<(usize, usize)>>,
     always: Vec<usize>,
-    prefilter: Option<Expr>,
-    filter: Option<Expr>,
-    constants: Mutex<Constants>,
+    prefilter: Option<usize>,
+    filter: Option<usize>,
+    prefilters: Vec<Expr>,
+    filters: Vec<Expr>,
     max_decode_depth: usize,
     works: Works,
 }
@@ -209,6 +212,13 @@ struct File<'a> {
     path: &'a str,
     raw: &'a str,
     attributes: Value,
+    skipped: Vec<bool>,
+}
+
+impl File<'_> {
+    fn skips(&self, rule: &Rule) -> bool {
+        rule.prefilter.is_some_and(|index| self.skipped[index])
+    }
 }
 
 struct Input<'a> {
@@ -231,13 +241,47 @@ impl Input<'_> {
     }
 }
 
-fn expression(source: &str, what: &str, constants: &mut Constants) -> Result<Option<Expr>> {
-    if source.trim().is_empty() {
-        return Ok(None);
+struct Programs<'a> {
+    check: fn(&Expr) -> Result<()>,
+    sources: Vec<(&'a str, String)>,
+    index: HashMap<&'a str, usize>,
+}
+
+impl<'a> Programs<'a> {
+    fn new(check: fn(&Expr) -> Result<()>) -> Self {
+        Self {
+            check,
+            sources: Vec::new(),
+            index: HashMap::new(),
+        }
     }
-    expr::parse(source, constants)
-        .map(Some)
-        .with_context(|| format!("invalid {what}"))
+
+    fn add(&mut self, source: &'a str, what: &str) -> Option<usize> {
+        if source.trim().is_empty() {
+            return None;
+        }
+        Some(*self.index.entry(source).or_insert_with(|| {
+            self.sources.push((source, what.to_owned()));
+            self.sources.len() - 1
+        }))
+    }
+
+    fn compiled(self, constants: &mut Constants) -> Result<Vec<Expr>> {
+        let parsed: Vec<Result<Expr>> = self
+            .sources
+            .par_iter()
+            .map(|(source, what)| {
+                let program = expr::parse(source);
+                program
+                    .and_then(|program| (self.check)(&program).map(|()| program))
+                    .with_context(|| format!("invalid {what}"))
+            })
+            .collect();
+        parsed
+            .into_iter()
+            .map(|program| Ok(constants.fold(program?)))
+            .collect()
+    }
 }
 
 struct Found<'a> {
@@ -275,16 +319,18 @@ impl Facts for Found<'_> {
                 .clone(),
             "match_start_idx" => Value::Int(start as i64),
             "match_end_idx" => Value::Int(end as i64),
-            "captures" => Value::Map(Arc::new(
-                self.matcher
+            "captures" => {
+                let found: BTreeMap<String, Arc<str>> = self
+                    .matcher
                     .names()
                     .enumerate()
                     .filter_map(|(i, name)| {
                         let (start, end) = self.groups.get(i).filter(|(a, b)| a < b)?;
-                        Some((name?.to_owned(), Value::string(&current[start..end])))
+                        Some((name?.to_owned(), Arc::from(&current[start..end])))
                     })
-                    .collect(),
-            )),
+                    .collect();
+                Value::Captures((!found.is_empty()).then(|| Arc::new(found)))
+            }
             "entropy" => Value::string(&text::entropy(self.secret).to_string()),
             "match_line_start_idx" => Value::Int(
                 memrchr2(b'\r', b'\n', &current.as_bytes()[..start]).map_or(0, |n| n as i64 + 1),
@@ -305,26 +351,19 @@ struct FoundPath<'a> {
 
 impl Facts for FoundPath<'_> {
     fn names(&self) -> &[&'static str] {
-        &[
-            "secret",
-            "line",
-            "fragment_raw",
-            "match",
-            "rule_id",
-            "description",
-            "match_start_idx",
-            "match_end_idx",
-            "match_line_start_idx",
-            "match_line_end_idx",
-        ]
+        &FIELDS
     }
 
     fn get(&self, name: &str) -> Value {
+        let config = &self.rule.config;
         match name {
-            "secret" | "line" | "fragment_raw" => Value::string(""),
+            "secret" | "line" | "fragment_raw" | "context" => Value::string(""),
             "match" => Value::string(&format!("file detected: {}", self.path)),
-            "rule_id" => Value::string(&self.rule.config.id),
-            "description" => Value::string(&self.rule.config.description),
+            "rule_id" => Value::string(&config.id),
+            "description" => Value::string(&config.description),
+            "confidence" => Value::string(&config.confidence),
+            "entropy" => Value::string("0"),
+            "captures" => Value::Captures(Some(Arc::default())),
             "match_start_idx" | "match_end_idx" | "match_line_start_idx" | "match_line_end_idx" => {
                 Value::Int(0)
             }
@@ -468,9 +507,25 @@ impl Scanner {
                 keyword_rules[id].push((i, order));
             }
         }
+        let mut filters = Programs::new(expr::check_filter);
+        let mut prefilters = Programs::new(expr::check_prefilter);
+        let own: Vec<(Option<usize>, Option<usize>)> = configs
+            .iter()
+            .map(|rule| {
+                let filter = filters.add(&rule.filter, &format!("filter of {}", rule.id));
+                let what = format!("prefilter of {}", rule.id);
+                (filter, prefilters.add(&rule.prefilter, &what))
+            })
+            .collect();
+        let prefilter = prefilters.add(&config.prefilter, "prefilter");
+        let filter = filters.add(&config.filter, "global filter");
+        let mut constants = Constants::default();
+        let filters = filters.compiled(&mut constants)?;
+        let prefilters = prefilters.compiled(&mut constants)?;
         let rules: Vec<Rule> = configs
             .into_iter()
-            .map(|config| Rule {
+            .zip(own)
+            .map(|(config, (filter, prefilter))| Rule {
                 components: config
                     .components
                     .iter()
@@ -479,19 +534,20 @@ impl Scanner {
                 config,
                 regex: Lazy::new(),
                 path: Lazy::new(),
-                filter: Lazy::new(),
+                filter,
+                prefilter,
             })
             .collect();
         let count = rules.len();
-        let mut constants = Constants::default();
         Ok(Self {
             keywords: Keywords::new(words)?,
             rules,
             keyword_rules,
             always,
-            prefilter: expression(&config.prefilter, "prefilter", &mut constants)?,
-            filter: expression(&config.filter, "global filter", &mut constants)?,
-            constants: Mutex::new(constants),
+            prefilter,
+            filter,
+            prefilters,
+            filters,
             max_decode_depth: config.max_decode_depth,
             works: Pool::new(Box::new(move || Work {
                 pass: 0,
@@ -517,23 +573,30 @@ impl Scanner {
     }
 
     pub fn scan(&self, path: &str, raw: &str) -> Result<Vec<Hit>> {
+        let attributes = Value::Map(Arc::new(BTreeMap::from([(
+            "path".to_owned(),
+            Value::string(path),
+        )])));
+        let scope = Scope {
+            finding: &NoFacts,
+            attributes: &attributes,
+            confidence: RefCell::new(None),
+        };
+        let skipped = self
+            .prefilters
+            .iter()
+            .map(|prefilter| expr::evaluate(prefilter, &scope))
+            .collect::<Result<Vec<_>>>()?;
         let file = File {
             path,
             raw,
-            attributes: Value::Map(Arc::new(BTreeMap::from([(
-                "path".to_owned(),
-                Value::string(path),
-            )]))),
+            attributes,
+            skipped,
         };
-        if let Some(prefilter) = &self.prefilter {
-            let scope = Scope {
-                finding: &NoFacts,
-                attributes: &file.attributes,
-                confidence: RefCell::new(None),
-            };
-            if expr::evaluate(prefilter, &scope)? {
-                return Ok(Vec::new());
-            }
+        if self.prefilter.is_some_and(|index| file.skipped[index])
+            || self.rules.iter().all(|rule| file.skips(rule))
+        {
+            return Ok(Vec::new());
         }
         let mut hits: Vec<Hit> = Vec::new();
         let mut current = String::new();
@@ -573,7 +636,7 @@ impl Scanner {
         hits
     }
 
-    fn mark(&self, text: &str, work: &mut Work) -> Result<()> {
+    fn mark(&self, file: &File<'_>, text: &str, work: &mut Work) -> Result<()> {
         work.pass += 1;
         work.marked.clear();
         work.lowered.clear();
@@ -592,9 +655,12 @@ impl Scanner {
         let mut failure = None;
         self.keywords.each(&work.lowered, |id, at| {
             for (i, order) in &self.keyword_rules[id] {
+                let rule = &self.rules[*i];
+                if file.skips(rule) {
+                    continue;
+                }
                 let live = &mut live[*i];
                 enter(live, *i);
-                let rule = &self.rules[*i];
                 if rule.has_regex() {
                     match rule.pattern() {
                         Ok(pattern) => live.offer(
@@ -610,7 +676,9 @@ impl Scanner {
             }
         });
         for i in &self.always {
-            enter(&mut live[*i], *i);
+            if !file.skips(&self.rules[*i]) {
+                enter(&mut live[*i], *i);
+            }
         }
         marked.sort_unstable();
         failure.map_or(Ok(()), Err)
@@ -624,7 +692,7 @@ impl Scanner {
         work: &mut Work,
         hits: &mut Vec<Hit>,
     ) -> Result<()> {
-        self.mark(current, work)?;
+        self.mark(file, current, work)?;
         let input = Input {
             file,
             current,
@@ -685,23 +753,15 @@ impl Scanner {
         rule: &Rule,
         finding: &dyn Facts,
         attributes: &Value,
-    ) -> Result<(bool, Option<String>)> {
+    ) -> (bool, Option<String>) {
         let scope = Scope {
             finding,
             attributes,
             confidence: RefCell::new(None),
         };
-        let own = rule.filter.get(|| {
-            let mut constants = self
-                .constants
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let what = format!("filter of {}", rule.config.id);
-            expression(&rule.config.filter, &what, &mut constants)
-        })?;
         let mut skip = false;
-        for program in [self.filter.as_ref(), own.as_ref()].into_iter().flatten() {
-            match expr::evaluate(program, &scope) {
+        for index in [self.filter, rule.filter].into_iter().flatten() {
+            match expr::evaluate(&self.filters[index], &scope) {
                 Ok(true) => {
                     skip = true;
                     break;
@@ -713,7 +773,7 @@ impl Scanner {
             }
         }
         let level = scope.confidence.borrow_mut().take();
-        Ok((skip, level))
+        (skip, level)
     }
 
     fn path_only(&self, i: usize, input: &Input<'_>) -> Result<Option<Hit>> {
@@ -726,7 +786,7 @@ impl Scanner {
             path: input.file.path,
             rule,
         };
-        let (skip, level) = self.filtered(rule, &facts, &input.file.attributes)?;
+        let (skip, level) = self.filtered(rule, &facts, &input.file.attributes);
         Ok((!skip).then(|| Hit {
             rule: i,
             secret: String::new(),
@@ -750,7 +810,13 @@ impl Scanner {
     ) -> Result<Vec<Hit>> {
         let rule = &self.rules[i];
         let mut out = Vec::new();
-        if !rule.has_regex() || !rule.covers_path(input.file.path)? {
+        if input.file.skips(rule) {
+            return Ok(out);
+        }
+        if !rule.has_regex() {
+            return Ok(self.path_only(i, input)?.into_iter().collect());
+        }
+        if !rule.covers_path(input.file.path)? {
             return Ok(out);
         }
         let detection = Detection {
@@ -857,7 +923,7 @@ impl Scanner {
             secret,
             line,
         };
-        let (skip, level) = self.filtered(rule, &facts, &input.file.attributes)?;
+        let (skip, level) = self.filtered(rule, &facts, &input.file.attributes);
         if skip {
             return Ok(None);
         }
@@ -873,7 +939,10 @@ impl Scanner {
         };
         for (i, _, _) in &rule.components {
             let component = &self.rules[*i];
-            if !component.has_regex() || !component.covers_path(input.file.path)? {
+            if !component.has_regex()
+                || input.file.skips(component)
+                || !component.covers_path(input.file.path)?
+            {
                 continue;
             }
             let pattern = component.pattern()?;
