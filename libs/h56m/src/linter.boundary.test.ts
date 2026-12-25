@@ -1,6 +1,6 @@
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
-import { assertTrue, deepStrictEqual } from "@effect/vitest/utils";
+import { assertInclude, assertTrue, deepStrictEqual } from "@effect/vitest/utils";
 import { run } from "@r_masseater/node-repo/process";
 import type { mergeOutcomes, installAll } from "@r_masseater/vpa";
 import { checkTool } from "@r_masseater/vpa/run";
@@ -185,6 +185,37 @@ const refusesUnknownRules = Effect.gen(function* refusesUnknownRules() {
   assertTrue(Str.includes("local/none")(error.message));
 });
 
+/** @hime5 h56m.test.linter.unreadable */
+const UNREADABLE = {
+  'local/broken: within "5 lines" is not a distance, write digits and L for lines': {
+    ...github,
+    components: [{ rule: github, within: "5 lines" }],
+  },
+  "local/broken: valueGroup 3 is not a capture group of the regex, write a number up to 0": {
+    ...github,
+    valueGroup: 3,
+  },
+};
+
+/** @hime5 h56m.test.linter.refuses-rules-it-cannot-read */
+const refusesUnreadableRules = Effect.gen(function* refusesUnreadableRules() {
+  const root = yield* repository(FILES);
+  yield* Effect.forEach(
+    Rec.toEntries(UNREADABLE),
+    ([said, broken]) =>
+      checked(root, {
+        plugins: { local: definePlugin({ rules: { broken } }) },
+        rules: { "local/broken": "error" },
+      }).pipe(
+        Effect.flip,
+        Effect.map(({ message }) => {
+          assertInclude(message, said);
+        }),
+      ),
+    { concurrency: 1, discard: true },
+  );
+});
+
 /** @hime5 h56m.test.linter.fails-without-rules */
 const failsWithoutRules = Effect.gen(function* failsWithoutRules() {
   const root = yield* repository({ ...FILES, "vite.config.ts": "export default { h56m: {} };\n" });
@@ -243,6 +274,12 @@ layer(nodeServicesLayer)("h56m linter", (it) => {
   it.effect(
     "refuses a rule id no plugin has",
     () => refusesUnknownRules.pipe(Effect.scoped),
+    TIMEOUT,
+  );
+
+  it.effect(
+    "refuses a rule it cannot read, with the id of the rule",
+    () => refusesUnreadableRules.pipe(Effect.scoped),
     TIMEOUT,
   );
 

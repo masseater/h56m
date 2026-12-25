@@ -714,6 +714,71 @@ mod tests {
         assert!(Detector::new(&dangling, []).is_err());
     }
 
+    fn refusal(rule: &Value) -> Option<String> {
+        let key = json!({ "id": "key", "regex": "\\bkey_[a-z0-9]{8}\\b", "skipReport": true });
+        Detector::new(&json!({ "rules": [rule, key] }), [])
+            .err()
+            .map(|error| format!("{error:#}"))
+    }
+
+    #[test]
+    fn a_distance_it_cannot_read_is_refused() {
+        let pair = |within: &str| json!({ "id": "pair", "regex": "\\bid_[a-z0-9]{8}\\b", "components": [{ "id": "key", "within": within }] });
+        for within in ["", "1L", "20L", "7L,200C", "-2L", "+10C", "-2L,+5L"] {
+            assert_eq!(refusal(&pair(within)), None, "{within}");
+        }
+        for within in [
+            "5 lines",
+            "abc",
+            "5 L",
+            "\u{ff15}L",
+            "5",
+            "0",
+            "5l",
+            "L",
+            "-L",
+            "++5L",
+            "5L,",
+            "-2L, +5L",
+            " 5L",
+            "99999999999999999999L",
+        ] {
+            assert_eq!(
+                refusal(&pair(within)),
+                Some(format!(
+                    "pair: within {within:?} is not a distance, write digits and L for lines or C \
+                     for bytes such as 5L or 200C, with - first for before the match or + for \
+                     after it such as -2L,+10L"
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn a_value_group_that_the_regex_does_not_have_is_refused() {
+        for (regex, group, refused) in [
+            ("(acme)_live", 0, None),
+            ("(acme)_live", 1, None),
+            ("(acme)_live", 3, Some(1)),
+            ("(acme)_(?:live)_(?P<value>[a-z]{4})", 2, None),
+            ("(acme)_(?:live)_(?P<value>[a-z]{4})", 3, Some(2)),
+            ("acme_live", 1, Some(0)),
+        ] {
+            assert_eq!(
+                refusal(&json!({ "id": "acme", "regex": regex, "valueGroup": group })),
+                refused.map(|groups| format!(
+                    "acme: valueGroup {group} is not a capture group of the regex, write a number \
+                     up to {groups}"
+                )),
+                "{regex}"
+            );
+        }
+        assert_eq!(
+            refusal(&json!({ "id": "acme", "path": "(acme)", "valueGroup": 1 })).as_deref(),
+            Some("acme: valueGroup 1 is not a capture group of the regex, write a number up to 0")
+        );
+    }
+
     #[test]
     fn a_filter_reads_named_captures_and_entropy() {
         let config = json!({ "rules": [{

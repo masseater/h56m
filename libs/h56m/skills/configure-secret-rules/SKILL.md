@@ -70,6 +70,30 @@ export default defineConfig({
 - `prefilter` on a rule skips a file for that rule before its regex runs, such as `attributes["path"] endsWith ".lock"`. It sees only the path. When it fails on a file, the rule runs there.
 - `confidence` is `"low"`, `"medium"` (the default) or `"high"`. `specificity` lets a rule with a higher value hide a more generic rule that matches the same secret. `skipReport: true` keeps a rule only as a component of other rules.
 
+### Report a value only when another one is near it
+
+```ts
+import { definePlugin, defineRule } from "@r_masseater/h56m";
+
+const acmeAccount = defineRule({
+  meta: { description: "Acme account id" },
+  regex: String.raw`\bacme_account_[0-9]{8}\b`,
+});
+
+const acmeSecret = defineRule({
+  meta: { description: "Acme secret near its account id" },
+  regex: String.raw`\b(acme_secret_[A-Za-z0-9]{24})\b`,
+  keywords: ["acme_secret_"],
+  components: [{ rule: acmeAccount, within: "5L" }],
+});
+
+export const local = definePlugin({ rules: { "acme-secret": acmeSecret } });
+```
+
+- `components` lists the rules that must also match. A rule that is only a component needs no id in a plugin and is not reported on its own.
+- `within` is how far the component may be. `5L` is lines, counted from the line of the match, so `1L` is that line alone and `5L` goes 4 lines up and down. `200C` is bytes from the start and the end of the match. Put `-` first for before the match or `+` for after it, and a comma between the two: `-2L,+10L`. With both units only the lines count. Without `within` the component may be anywhere in the file.
+- `optional: true` reports the match without that component as well.
+
 ### Exclude paths and lines with a filter
 
 ```ts

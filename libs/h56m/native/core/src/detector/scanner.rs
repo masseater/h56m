@@ -57,44 +57,38 @@ enum Window {
     Cols(usize, usize),
 }
 
-fn window_of(value: &str) -> Window {
-    let value = value.trim();
-    if value.is_empty() || value == "0" {
-        return Window::Any;
-    }
-    let (mut lines, mut cols, mut has_lines) = ((0, 0), (0, 0), false);
-    for token in value.split(',') {
-        let token = token.trim();
-        let (marker, rest) = match token.as_bytes().first() {
-            Some(b'+') => ('+', &token[1..]),
-            Some(b'-') => ('-', &token[1..]),
-            _ => (' ', token),
-        };
-        let (digits, unit) = match rest.chars().last() {
-            Some(c) if c.is_ascii_alphabetic() => (&rest[..rest.len() - 1], c.to_ascii_uppercase()),
-            _ => (rest, 'C'),
-        };
-        let mut amount: usize = digits.parse().unwrap_or(0);
-        let target = if unit == 'L' {
-            has_lines = true;
-            amount = amount.saturating_sub(1);
-            &mut lines
-        } else {
-            &mut cols
-        };
-        match marker {
-            '-' => target.0 = target.0.max(amount),
-            '+' => target.1 = target.1.max(amount),
-            _ => {
+impl Window {
+    fn parse(value: &str) -> Option<Self> {
+        if value.is_empty() {
+            return Some(Self::Any);
+        }
+        let (mut lines, mut cols) = (None, (0, 0));
+        for token in value.split(',') {
+            let (before, after, distance) = match token.split_at_checked(1)? {
+                ("-", rest) => (true, false, rest),
+                ("+", rest) => (false, true, rest),
+                _ => (true, true, token),
+            };
+            let digits = distance.trim_end_matches(['L', 'C']);
+            if !digits.bytes().all(|digit| digit.is_ascii_digit()) {
+                return None;
+            }
+            let amount: usize = digits.parse().ok()?;
+            let (target, amount) = match &distance[digits.len()..] {
+                "L" => (lines.get_or_insert((0, 0)), amount.saturating_sub(1)),
+                "C" => (&mut cols, amount),
+                _ => return None,
+            };
+            if before {
                 target.0 = target.0.max(amount);
+            }
+            if after {
                 target.1 = target.1.max(amount);
             }
         }
-    }
-    if has_lines {
-        Window::Lines(lines.0, lines.1)
-    } else {
-        Window::Cols(cols.0, cols.1)
+        Some(lines.map_or(Self::Cols(cols.0, cols.1), |(before, after)| {
+            Self::Lines(before, after)
+        }))
     }
 }
 
@@ -105,6 +99,27 @@ struct Rule {
     filter: Option<usize>,
     prefilter: Option<usize>,
     components: Vec<(usize, Window, bool)>,
+}
+
+fn components_of(
+    rule: &RuleConfig,
+    index: &HashMap<String, usize>,
+) -> Result<Vec<(usize, Window, bool)>> {
+    rule.components
+        .iter()
+        .map(|component| {
+            let within = &component.within;
+            let window = Window::parse(within).with_context(|| {
+                format!(
+                    "{}: within {within:?} is not a distance, write digits and L for lines or C \
+                     for bytes such as 5L or 200C, with - first for before the match or + for \
+                     after it such as -2L,+10L",
+                    rule.id
+                )
+            })?;
+            Ok((index[&component.id], window, component.optional))
+        })
+        .collect()
 }
 
 impl Rule {
@@ -510,22 +525,20 @@ impl Scanner {
         let mut constants = Constants::default();
         let filters = filters.compiled(&mut constants)?;
         let prefilters = prefilters.compiled(&mut constants)?;
-        let rules: Vec<Rule> = configs
+        let rules = configs
             .into_iter()
             .zip(own)
-            .map(|(config, (filter, prefilter))| Rule {
-                components: config
-                    .components
-                    .iter()
-                    .map(|c| (index[&c.id], window_of(&c.within), c.optional))
-                    .collect(),
-                config,
-                regex: Lazy::new(),
-                path: Lazy::new(),
-                filter,
-                prefilter,
+            .map(|(config, (filter, prefilter))| {
+                Ok(Rule {
+                    components: components_of(&config, &index)?,
+                    config,
+                    regex: Lazy::new(),
+                    path: Lazy::new(),
+                    filter,
+                    prefilter,
+                })
             })
-            .collect();
+            .collect::<Result<Vec<Rule>>>()?;
         let count = rules.len();
         Ok(Self {
             keywords: Keywords::new(words)?,
