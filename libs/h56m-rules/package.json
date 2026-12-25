@@ -1,6 +1,6 @@
 {
   "name": "@r_masseater/h56m-rules",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "The official rules of the h56m secret scanner: the rules of Betterleaks as a plugin, and recommended(), which turns them on from the h56m key of vite.config.ts.",
   "keywords": [
     "betterleaks",
