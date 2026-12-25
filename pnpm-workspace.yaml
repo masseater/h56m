@@ -25,16 +25,16 @@ catalog:
   publint: 0.3.25
   smol-toml: 1.9.1
   string-width: 9.0.0
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
 catalogs:
   stack:
-    "@effect/tsgo": 0.79.0
+    "@effect/tsgo": 0.80.0
     effect: 4.2.2
     fallow: 3.59.1
     fallow-type-aware: 3.59.1
     tsrs: 7.1.0
     typescript: 7.1.2
-    vite-plus: 1.11.1
+    vite-plus: 1.12.0
 overrides:
   vite@*: "catalog:" # exit: unused
   glob@>=13.0.5 <=14.0.5: ^14.0.6 # exit: unused
