@@ -3,8 +3,7 @@ import { Array as Arr, Effect, Record as Rec, Schema, Struct, pipe } from "effec
 
 import { engineRulesOf } from "#/engine.ts";
 import type { Chosen, EngineConfig } from "#/engine.ts";
-import { failedWith } from "#/errors.ts";
-import type { H56mError } from "#/errors.ts";
+import { H56mError, failedWith } from "#/errors.ts";
 import { FindingSchema } from "#/finding.ts";
 import type { Finding } from "#/finding.ts";
 import { native } from "#/native.ts";
@@ -120,7 +119,13 @@ export const makeDetector = ({
   rules,
   ...rest
 }: DetectorConfig): Effect.Effect<TextDetector, H56mError> =>
-  detectorOf({ ...rest, rules: engineRulesOf(rules) }).pipe(Effect.map(Struct.pick(["scanText"])));
+  Arr.match(rules, {
+    onEmpty: () => Effect.fail(H56mError.make({ message: "h56m: 有効なルールが 0 個" })),
+    onNonEmpty: (chosen) =>
+      detectorOf({ ...rest, rules: engineRulesOf(chosen) }).pipe(
+        Effect.map(Struct.pick(["scanText"])),
+      ),
+  });
 
 export const chosenIn = (name: string, plugin: Plugin): readonly Chosen[] =>
   pipe(

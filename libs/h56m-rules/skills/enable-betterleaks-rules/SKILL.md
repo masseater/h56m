@@ -5,7 +5,7 @@ description: Use when a repository that scans for secrets with @r_masseater/h56m
 
 # enable-betterleaks-rules
 
-`@r_masseater/h56m-rules` ships the rules of Betterleaks as the plugin `betterleaks`, with one rule per Betterleaks rule such as `betterleaks/github-pat`. `@r_masseater/h56m` has no rules of its own, so a scan with nothing from this package reports nothing and `h56m` fails with `有効なルールが 0 個`.
+`@r_masseater/h56m-rules` ships the rules of Betterleaks as the plugin `betterleaks`, with one rule per Betterleaks rule such as `betterleaks/github-pat`. `@r_masseater/h56m` has no rules of its own, so `h56m` and `makeDetector` without a rule fail with `有効なルールが 0 個`.
 
 ## Setup
 
@@ -48,7 +48,7 @@ import { chosenIn, makeDetector } from "@r_masseater/h56m/detector";
 const detector = makeDetector({ rules: chosenIn("betterleaks", betterleaks()) });
 ```
 
-`chosenIn("betterleaks", betterleaks())` lists every rule of the plugin under its id. To keep only some of them, filter that list by id.
+`chosenIn("betterleaks", betterleaks())` lists every rule of the plugin under its id, such as `betterleaks/github-pat`. To keep only some of them, filter that list by id.
 
 ## Common Mistakes
 

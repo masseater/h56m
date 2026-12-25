@@ -31,7 +31,7 @@ const findings = await Effect.runPromise(program);
 //    endColumn: 51, confidence: "high", secret: "ghp_…", digest: "87eade64…", encoded: false }]
 ```
 
-The setup works when this prints one `betterleaks/github-pat` finding. An empty array here means the detector has no rules: check the `rules` you gave first. `path` is what path filters and path rules see.
+The setup works when this prints one `betterleaks/github-pat` finding. `path` is what path filters and path rules see.
 
 ## Core Patterns
 
@@ -69,7 +69,7 @@ A secret in the message of a commit is reported at a place such as `コミット
 
 ### Handle failures
 
-`makeDetector` fails with `H56mError` when a rule is invalid (a bad regex, a duplicate rule id). It is an Effect failure, not a thrown exception: inside Effect, handle it with `Effect.catchTag("H56mError", …)`; `Effect.runPromise` rejects with the error, whose `message` names the cause, such as `h56m could not lint: Error: local/bad: invalid regex "("`.
+`makeDetector` fails with `H56mError` when it gets no rule or an invalid one (a bad regex, a duplicate rule id). It is an Effect failure, not a thrown exception: inside Effect, handle it with `Effect.catchTag("H56mError", …)`; `Effect.runPromise` rejects with the error, whose `message` names the cause, such as `h56m could not lint: Error: local/bad: invalid regex "("`.
 
 Treat a failure as a failed check. Code that turns an `H56mError` into "no findings" lets every secret through.
 
@@ -90,22 +90,6 @@ console.error(`${finding.path}:${finding.line} ${finding.rule} sha256:${finding.
 ```
 
 `secret` is the raw value. Printed to a terminal or a CI log, the scan leaks what it was meant to stop. `digest` is the lowercase SHA-256 hex of the secret, enough to identify it and the value `ignoredSecrets` takes.
-
-### HIGH: Building the detector without rules
-
-Wrong:
-
-```ts
-const detector = makeDetector({ rules: [] });
-```
-
-Right:
-
-```ts
-const detector = makeDetector({ rules: chosenIn("betterleaks", betterleaks()) });
-```
-
-With no rules the detector builds, and every scan returns `[]`. Nothing tells you the check is empty.
 
 ### HIGH: Running `h56m commits` in a shallow clone
 

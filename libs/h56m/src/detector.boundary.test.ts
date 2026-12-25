@@ -1,12 +1,12 @@
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
-import { Array as Arr, Effect, Record as Rec } from "effect";
+import { Array as Arr, Effect, Record as Rec, pipe } from "effect";
 import { expect } from "vite-plus/test";
 
 import { H56mError } from "#/errors.ts";
 import type { Finding } from "#/finding.ts";
 
-import { makeDetector } from "./detector-entry.ts";
+import { chosenIn, makeDetector } from "./detector-entry.ts";
 import type { Chosen } from "./engine.ts";
 import { TOKEN } from "./repository.test.fixture.ts";
 
@@ -129,6 +129,34 @@ const rejectsInvalidRules = Effect.gen(function* rejectsInvalidRules() {
   expect(error).toBeInstanceOf(H56mError);
 });
 
+const picked = (id: string): readonly Chosen[] =>
+  pipe(
+    chosenIn("local", { rules: { "github-pat": GITHUB_RULE.rule } }),
+    Arr.filter((chosen) => chosen.id === id),
+  );
+
+/** @hime5 h56m.test.detector.fails-without-rules */
+const failsWithoutRules = Effect.gen(function* failsWithoutRules() {
+  const refusals = yield* Effect.forEach(
+    [[], picked("github-pat")],
+    (rules) => Effect.flip(makeDetector({ rules })),
+    { concurrency: 1 },
+  );
+
+  expect(refusals).toMatchObject([
+    { _tag: "H56mError", message: "h56m: 有効なルールが 0 個" },
+    { _tag: "H56mError", message: "h56m: 有効なルールが 0 個" },
+  ]);
+});
+
+/** @hime5 h56m.test.detector.scans-with-a-picked-rule */
+const scansWithAPickedRule = Effect.gen(function* scansWithAPickedRule() {
+  const detector = yield* makeDetector({ rules: picked("local/github-pat") });
+  const found = yield* detector.scanText({ path: "a.ts", text: ASSIGNED });
+
+  expect(rulesOf(found)).toStrictEqual(["local/github-pat"]);
+});
+
 /** @hime5 h56m.test.detector.scans-text-alone */
 const scansTextAlone = Effect.gen(function* scansTextAlone() {
   const detector = yield* makeDetector({ rules: PRESET });
@@ -152,4 +180,12 @@ layer(nodeServicesLayer)("scanning text", (it) => {
   it.effect("filters by path", () => filtersByPath, TIMEOUT);
 
   it.effect("rejects an invalid rule", () => rejectsInvalidRules, TIMEOUT);
+
+  it.effect(
+    "fails without a rule, also when an id lacks its plugin",
+    () => failsWithoutRules,
+    TIMEOUT,
+  );
+
+  it.effect("scans with a rule picked by its id", () => scansWithAPickedRule, TIMEOUT);
 });

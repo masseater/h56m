@@ -141,6 +141,12 @@ const messageOf = <Requirements>(
 /** @hime5 h56m-rules.test.skill-tasks.every-rule */
 const EVERY_RULE = chosenIn("betterleaks", betterleaks());
 
+/** @hime5 h56m-rules.test.skill-tasks.no-rule */
+const NO_RULE = pipe(
+  EVERY_RULE,
+  Arr.filter(({ id }) => id === "github-pat"),
+);
+
 const placeOf = ({ rule, line, column }: Finding): string =>
   `${String(line)}:${String(column)} ${rule}`;
 
@@ -164,6 +170,12 @@ const checkedWith =
         }),
       ),
     );
+
+const passingFailures: Checker = (text) =>
+  checkedWith(
+    NO_RULE,
+    placeOf,
+  )(text).pipe(Effect.catchTag("H56mError", () => Effect.succeed(text)));
 
 const gradeClean = (checker: Checker): Effect.Effect<string, GradeError> =>
   checker(CLEAN).pipe(
@@ -296,10 +308,21 @@ layer(nodeServicesLayer)("skill task: scan-for-secrets", (it) => {
 
 layer(nodeServicesLayer)("skill task: scan-for-secrets, rejected solutions", (it) => {
   it.effect(
-    "rejects a detector without rules",
+    "rejects a rule picked by an id without its plugin",
     () =>
-      Effect.gen(function* withoutRules() {
-        const message = yield* messageOf(gradeChecker(checkedWith([], placeOf)));
+      Effect.gen(function* withoutPlugin() {
+        const message = yield* messageOf(gradeChecker(checkedWith(NO_RULE, placeOf)));
+
+        expect(message).toBe("expected the clean text, got a failure: h56m: 有効なルールが 0 個");
+      }),
+    TIMEOUT,
+  );
+
+  it.effect(
+    "rejects a failed scan taken for a clean text",
+    () =>
+      Effect.gen(function* withoutFailure() {
+        const message = yield* messageOf(gradeChecker(passingFailures));
 
         expect(message).toBe("the text with a token was not refused");
       }),
