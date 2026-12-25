@@ -1,23 +1,30 @@
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
 import { assertTrue, deepStrictEqual } from "@effect/vitest/utils";
-import type { mergeOutcomes, installAll, defineTool } from "@r_masseater/vpa";
+import { run } from "@r_masseater/node-repo/process";
+import type { mergeOutcomes, installAll } from "@r_masseater/vpa";
 import { checkTool } from "@r_masseater/vpa/run";
-import { Array as Arr, Effect, FileSystem, Option, Path, String as Str, pipe } from "effect";
+import {
+  Array as Arr,
+  Effect,
+  FileSystem,
+  Option,
+  Path,
+  Record as Rec,
+  String as Str,
+  pipe,
+} from "effect";
 
 import { definePlugin, defineRule, h56m, nativePlugin } from "./index.ts";
 import { linter } from "./linter.ts";
-import { LEAK, gitIn, repository } from "./repository.test.fixture.ts";
+import { IDENTITY, LEAK } from "./repository.test.fixture.ts";
+import type { Files, FixtureServices } from "./repository.test.fixture.ts";
 
 type H56mSettings = (typeof linter)["settings"]["Type"];
 
 type Outcome = ReturnType<typeof mergeOutcomes>;
 
 type ToolError = Effect.Error<typeof installAll>;
-
-type ToolServices = Effect.Services<
-  ReturnType<NonNullable<Parameters<typeof defineTool>[0]["check"]>>
->;
 
 /** @hime5 h56m.test.linter.native-plugin */
 const NATIVE = new URL("../test-plugin/Cargo.toml", import.meta.url).href;
@@ -56,11 +63,42 @@ const SETTINGS: H56mSettings = {
   rules: { "local/github-pat": "error" },
 };
 
+const gitIn = (
+  root: string,
+  args: readonly string[],
+): Effect.Effect<string, never, FixtureServices> =>
+  run("git", [...IDENTITY, ...args], { cwd: root }).pipe(Effect.orDie);
+
+const writeFiles = (root: string, files: Files): Effect.Effect<void, never, FixtureServices> =>
+  Effect.gen(function* write() {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* Effect.forEach(
+      Rec.toEntries(files),
+      ([file, text]) => {
+        const target = path.join(root, file);
+        return fs
+          .makeDirectory(path.dirname(target), { recursive: true })
+          .pipe(Effect.andThen(fs.writeFileString(target, text)));
+      },
+      { concurrency: 1, discard: true },
+    );
+  }).pipe(Effect.orDie);
+
+const repository = (files: Files): Effect.Effect<string, never, FixtureServices> =>
+  Effect.gen(function* create() {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "h56m-test-" }).pipe(Effect.orDie);
+    yield* writeFiles(root, files);
+    yield* gitIn(root, ["init", "-q", "-b", "main"]);
+    return root;
+  });
+
 const checked = (
   root: string,
   settings: H56mSettings,
   given: readonly string[] = [],
-): Effect.Effect<Outcome, ToolError, ToolServices> =>
+): Effect.Effect<Outcome, ToolError, FixtureServices> =>
   linter.check({ key: "h56m", root, configFiles: [], settings, arguments: given });
 
 const filesOf = (outcome: Outcome): readonly string[] =>

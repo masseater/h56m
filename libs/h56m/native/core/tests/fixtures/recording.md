@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/betterleaks/betterleaks/v2/internal/exprruntime"
 	"github.com/betterleaks/betterleaks/v2/internal/tokenizer"
@@ -62,7 +63,8 @@ func main() {
 	runtime := exprruntime.NewLocal(nil)
 	runtime.SetTokenCounterProvider(func() *tokenizer.Counter { return counter })
 	decoder := json.NewDecoder(os.Stdin)
-	encoder := json.NewEncoder(os.Stdout)
+	var line strings.Builder
+	encoder := json.NewEncoder(&line)
 	encoder.SetEscapeHTML(false)
 	for {
 		var r record
@@ -80,9 +82,11 @@ func main() {
 				r.Answer = "error"
 			}
 		}
+		line.Reset()
 		if err := encoder.Encode(r); err != nil {
 			panic(err)
 		}
+		fmt.Print(strings.ReplaceAll(line.String(), "\u200b", `\u200b`))
 	}
 }
 ```

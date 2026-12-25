@@ -1,7 +1,8 @@
 use anyhow::{Error, Result, anyhow, ensure};
 
 use super::lex::{Token, tokens};
-use super::tree::{Expr, Op};
+use super::op::Op;
+use super::tree::Expr;
 use super::value::Value;
 
 type Read = fn(String) -> Expr;

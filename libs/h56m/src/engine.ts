@@ -71,6 +71,7 @@ const RULE_KEYS = [
 /** @hime5 h56m.engine.component-defaults */
 const COMPONENT_DEFAULTS = { within: "", optional: false } as const;
 
+/** @hime5 h56m.engine.ids-of */
 type IdsOf = (rule: H56mRule) => readonly string[];
 
 const componentsOf =

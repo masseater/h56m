@@ -14,7 +14,7 @@ use super::keywords::Keywords;
 use super::plan::{Back, Extent, Origin, Plan};
 use crate::expr::{self, Constants, Expr, Facts, Scope, Value};
 use crate::pattern::{self, Groups, Matcher};
-use crate::text::{self, go};
+use crate::text;
 
 const ALLOW: [&str; 2] = ["betterleaks:allow", "gitleaks:allow"];
 const FOLDED: [&str; 2] = ["\u{17f}", "\u{212a}"];
@@ -313,7 +313,7 @@ impl Facts for Found<'_> {
                     .collect();
                 Value::Captures((!found.is_empty()).then(|| Arc::new(found)))
             }
-            "entropy" => Value::text(go::decimal(text::letter_entropy(self.secret))),
+            "entropy" => Value::text(text::decimal(text::letter_entropy(self.secret))),
             "match_line_start_idx" => Value::Int(
                 memrchr2(b'\r', b'\n', &current.as_bytes()[..start]).map_or(0, |n| n as i64 + 1),
             ),

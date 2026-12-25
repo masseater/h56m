@@ -1,14 +1,17 @@
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
 import { deepStrictEqual } from "@effect/vitest/utils";
+import { run } from "@r_masseater/node-repo/process";
 import { selects } from "@r_masseater/quinvaro/glob";
 import type { mergeOutcomes, installAll } from "@r_masseater/vpa";
 import {
   Array as Arr,
   Context,
   Effect,
+  FileSystem,
   Layer,
   Option,
+  Path,
   Record as Rec,
   Schema,
   String as Str,
@@ -16,10 +19,11 @@ import {
 } from "effect";
 
 import { commitsCheck, stagedCheck } from "./commits.ts";
-import { definePlugin, defineRule, nativePlugin } from "./index.ts";
 import { linter } from "./linter.ts";
-import { TOKEN, commitFiles, gitIn, repository } from "./repository.test.fixture.ts";
-import type { FixtureServices } from "./repository.test.fixture.ts";
+import { IDENTITY, TOKEN } from "./repository.test.fixture.ts";
+import type { Files, FixtureServices } from "./repository.test.fixture.ts";
+
+const { definePlugin, defineRule, nativePlugin } = linter;
 
 type H56mSettings = (typeof linter)["settings"]["Type"];
 
@@ -279,6 +283,36 @@ const linesOf = ({ findings }: Outcome): readonly string[] => {
   return Arr.sort(lines, Str.Order);
 };
 
+const gitIn = (
+  root: string,
+  args: readonly string[],
+): Effect.Effect<string, never, FixtureServices> =>
+  run("git", [...IDENTITY, ...args], { cwd: root }).pipe(Effect.orDie);
+
+const writeFiles = (root: string, files: Files): Effect.Effect<void, never, FixtureServices> =>
+  Effect.gen(function* write() {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* Effect.forEach(
+      Rec.toEntries(files),
+      ([file, text]) => {
+        const target = path.join(root, file);
+        return fs
+          .makeDirectory(path.dirname(target), { recursive: true })
+          .pipe(Effect.andThen(fs.writeFileString(target, text)));
+      },
+      { concurrency: 1, discard: true },
+    );
+  }).pipe(Effect.orDie);
+
+const commitFiles = (root: string, files: Files): Effect.Effect<string, never, FixtureServices> =>
+  Effect.gen(function* commit() {
+    yield* writeFiles(root, files);
+    yield* gitIn(root, ["add", "-A"]);
+    yield* gitIn(root, ["commit", "-q", "--allow-empty", "-m", "a commit"]);
+    return yield* gitIn(root, ["rev-parse", "HEAD"]);
+  });
+
 class Fixture extends Context.Service<Fixture, { readonly root: string; readonly range: string }>()(
   "@r_masseater/h56m/settings.boundary.test/Fixture",
 ) {}
@@ -287,7 +321,10 @@ class Fixture extends Context.Service<Fixture, { readonly root: string; readonly
 const fixtureLayer = Layer.effect(
   Fixture,
   Effect.gen(function* fixture() {
-    const root = yield* repository({ ".gitignore": "node_modules\n" });
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "h56m-test-" }).pipe(Effect.orDie);
+    yield* gitIn(root, ["init", "-q", "-b", "main"]);
+    yield* writeFiles(root, { ".gitignore": "node_modules\n" });
     const base = yield* commitFiles(root, {});
     const files = pipe(
       PATHS,

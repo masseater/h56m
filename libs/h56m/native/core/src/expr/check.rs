@@ -1,8 +1,9 @@
 use anyhow::{Context, Result, bail, ensure};
 
 use super::kind::{Kind, Want};
+use super::op::Op;
 use super::parse::{ATTRIBUTES, FINDING};
-use super::tree::{Expr, Op};
+use super::tree::Expr;
 use super::value::{Value, confidence};
 use crate::pattern;
 

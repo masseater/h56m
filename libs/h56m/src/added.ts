@@ -13,6 +13,7 @@ type Finding = ReturnType<typeof mergeOutcomes>["findings"][number];
 
 type ToolError = Effect.Error<typeof installAll>;
 
+/** @hime5 h56m.added.commit */
 type Commit = Arr.NonEmptyReadonlyArray<ChangedText>;
 
 /** @hime5 h56m.added.added */

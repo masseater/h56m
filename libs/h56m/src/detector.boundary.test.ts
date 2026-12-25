@@ -1,6 +1,7 @@
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
-import { Array as Arr, Effect } from "effect";
+import { run } from "@r_masseater/node-repo/process";
+import { Array as Arr, Effect, FileSystem, Path, Record as Rec } from "effect";
 import { expect } from "vite-plus/test";
 
 import { H56mError } from "#/errors.ts";
@@ -8,7 +9,8 @@ import type { Finding } from "#/finding.ts";
 
 import { makeDetector } from "./detector-entry.ts";
 import type { Chosen } from "./engine.ts";
-import { TOKEN, commitFiles, gitIn, repository, writeFiles } from "./repository.test.fixture.ts";
+import { IDENTITY, TOKEN } from "./repository.test.fixture.ts";
+import type { Files, FixtureServices } from "./repository.test.fixture.ts";
 
 /** @hime5 h56m.test.detector.watashi */
 const WATASHI = "wt_abcdefghij0123456789";
@@ -128,6 +130,45 @@ const rejectsInvalidRules = Effect.gen(function* rejectsInvalidRules() {
 
   expect(error).toBeInstanceOf(H56mError);
 });
+
+const gitIn = (
+  root: string,
+  args: readonly string[],
+): Effect.Effect<string, never, FixtureServices> =>
+  run("git", [...IDENTITY, ...args], { cwd: root }).pipe(Effect.orDie);
+
+const writeFiles = (root: string, files: Files): Effect.Effect<void, never, FixtureServices> =>
+  Effect.gen(function* write() {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* Effect.forEach(
+      Rec.toEntries(files),
+      ([file, text]) => {
+        const target = path.join(root, file);
+        return fs
+          .makeDirectory(path.dirname(target), { recursive: true })
+          .pipe(Effect.andThen(fs.writeFileString(target, text)));
+      },
+      { concurrency: 1, discard: true },
+    );
+  }).pipe(Effect.orDie);
+
+const repository = (files: Files): Effect.Effect<string, never, FixtureServices> =>
+  Effect.gen(function* create() {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "h56m-test-" }).pipe(Effect.orDie);
+    yield* writeFiles(root, files);
+    yield* gitIn(root, ["init", "-q", "-b", "main"]);
+    return root;
+  });
+
+const commitFiles = (root: string, files: Files): Effect.Effect<string, never, FixtureServices> =>
+  Effect.gen(function* commit() {
+    yield* writeFiles(root, files);
+    yield* gitIn(root, ["add", "-A"]);
+    yield* gitIn(root, ["commit", "-q", "--allow-empty", "-m", "a commit"]);
+    return yield* gitIn(root, ["rev-parse", "HEAD"]);
+  });
 
 /** @hime5 h56m.test.detector.scans-staged-changes */
 const scansStagedChanges = Effect.gen(function* scansStagedChanges() {

@@ -1,21 +1,14 @@
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
 import { assertTrue, deepStrictEqual } from "@effect/vitest/utils";
+import { run } from "@r_masseater/node-repo/process";
 import type { mergeOutcomes, installAll } from "@r_masseater/vpa";
-import { Array as Arr, Effect, String as Str, pipe } from "effect";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { Array as Arr, Effect, FileSystem, Path, Record as Rec, String as Str, pipe } from "effect";
 
 import { commitsCheck, stagedCheck } from "./commits.ts";
 import { definePlugin, defineRule, nativePlugin } from "./index.ts";
 import { linter } from "./linter.ts";
-import {
-  LEAK,
-  commitFiles,
-  emptyDirectory,
-  gitIn,
-  repository,
-  writeFiles,
-} from "./repository.test.fixture.ts";
+import { IDENTITY, LEAK } from "./repository.test.fixture.ts";
 import type { Files, FixtureServices } from "./repository.test.fixture.ts";
 
 type H56mSettings = (typeof linter)["settings"]["Type"];
@@ -29,6 +22,9 @@ const TIMEOUT = 600_000;
 
 /** @hime5 h56m.test.commits.one */
 const ONE = 1;
+
+/** @hime5 h56m.test.commits.two */
+const TWO = 2;
 
 /** @hime5 h56m.test.commits.native-plugin */
 const NATIVE = new URL("../test-plugin/Cargo.toml", import.meta.url).href;
@@ -161,6 +157,51 @@ const CASES: readonly Case[] = [
     expected: ["src/a.ts:1 local/github", "src/marker.ts:2 marker/no-marker"],
   },
 ];
+
+const gitIn = (
+  root: string,
+  args: readonly string[],
+): Effect.Effect<string, never, FixtureServices> =>
+  run("git", [...IDENTITY, ...args], { cwd: root }).pipe(Effect.orDie);
+
+const writeFiles = (root: string, files: Files): Effect.Effect<void, never, FixtureServices> =>
+  Effect.gen(function* write() {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* Effect.forEach(
+      Rec.toEntries(files),
+      ([file, text]) => {
+        const target = path.join(root, file);
+        return fs
+          .makeDirectory(path.dirname(target), { recursive: true })
+          .pipe(Effect.andThen(fs.writeFileString(target, text)));
+      },
+      { concurrency: 1, discard: true },
+    );
+  }).pipe(Effect.orDie);
+
+const emptyDirectory: Effect.Effect<string, never, FixtureServices> = Effect.gen(
+  function* directory() {
+    const fs = yield* FileSystem.FileSystem;
+    return yield* fs.makeTempDirectoryScoped({ prefix: "h56m-test-" });
+  },
+).pipe(Effect.orDie);
+
+const repository = (files: Files): Effect.Effect<string, never, FixtureServices> =>
+  Effect.gen(function* create() {
+    const root = yield* emptyDirectory;
+    yield* writeFiles(root, files);
+    yield* gitIn(root, ["init", "-q", "-b", "main"]);
+    return root;
+  });
+
+const commitFiles = (root: string, files: Files): Effect.Effect<string, never, FixtureServices> =>
+  Effect.gen(function* commit() {
+    yield* writeFiles(root, files);
+    yield* gitIn(root, ["add", "-A"]);
+    yield* gitIn(root, ["commit", "-q", "--allow-empty", "-m", "a commit"]);
+    return yield* gitIn(root, ["rev-parse", "HEAD"]);
+  });
 
 const contextOf = (
   root: string,
@@ -321,31 +362,88 @@ const CONFIG = `export default {
 };
 `;
 
+const refusalOf = (
+  root: string,
+  args: readonly string[],
+  env: Readonly<Record<string, string>>,
+): Effect.Effect<string, string, FixtureServices> =>
+  run("node", [BIN, ...args], { cwd: root, env }).pipe(
+    Effect.flip,
+    Effect.map(({ message }) => message),
+  );
+
 /** @hime5 h56m.test.commits.fetches-lacking-files */
 const fetchesLackingFiles = Effect.gen(function* fetchesLackingFiles() {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const origin = yield* threeCommits;
   yield* gitIn(origin, ["config", "uploadpack.allowFilter", "true"]);
   yield* gitIn(origin, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
   const root = yield* emptyDirectory;
   yield* gitIn(root, ["clone", "-qn", "--filter=blob:none", `file://${origin}`, "."]);
   yield* writeFiles(root, { "vite.config.ts": CONFIG });
-  const printed = yield* spawner.string(
-    ChildProcess.make("node", [BIN, "commits", "HEAD~1..HEAD"], {
-      cwd: root,
-      env: { GIT_ALLOW_PROTOCOL: "file" },
-      extendEnv: true,
-      stdin: "ignore",
-    }),
-    { includeStderr: true },
-  );
-
+  const printed = yield* refusalOf(root, ["commits", "HEAD~1..HEAD"], {
+    GIT_ALLOW_PROTOCOL: "file",
+  });
   const named = pipe(
     ["one.ts", "two.ts", "three.ts", "1 コミット"],
     Arr.filter((part) => Str.includes(part)(printed)),
   );
 
   deepStrictEqual(named, ["three.ts", "1 コミット"]);
+});
+
+/** @hime5 h56m.test.commits.repeats-what-git-says */
+const repeatsWhatGitSays = Effect.gen(function* repeatsWhatGitSays() {
+  const root = yield* threeCommits;
+  yield* writeFiles(root, { "vite.config.ts": CONFIG });
+  const env = { GIT_TEST_ASSUME_DIFFERENT_OWNER: "1" };
+  const files = yield* refusalOf(root, [], env);
+  const commits = yield* refusalOf(root, ["commits", "HEAD~1..HEAD"], env);
+
+  assertTrue(Str.includes("dubious ownership")(files), files);
+  assertTrue(Str.includes("three.ts")(commits), commits);
+});
+
+/** @hime5 h56m.test.commits.lost */
+interface Lost {
+  readonly name: string;
+  readonly revision: string;
+}
+
+/** @hime5 h56m.test.commits.lost-objects */
+const LOST: readonly Lost[] = [
+  { name: "a commit", revision: "HEAD~1" },
+  { name: "a tree", revision: "HEAD^{tree}" },
+  { name: "a file", revision: "HEAD:three.ts" },
+];
+
+const failsWithout = ({ revision }: Lost): Effect.Effect<void, Outcome, FixtureServices> =>
+  Effect.gen(function* fails() {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* threeCommits;
+    const id = yield* gitIn(root, ["rev-parse", revision]);
+    const [directory, name] = [Str.takeLeft(TWO)(id), Str.slice(TWO)(id)];
+    yield* fs.remove(path.join(root, ".git/objects", directory, name)).pipe(Effect.orDie);
+    const failure = yield* commitsCheck(contextOf(root, SETTINGS, ["HEAD~2..HEAD"])).pipe(
+      Effect.flip,
+    );
+
+    assertTrue(Str.includes(id)(failure.message), failure.message);
+  });
+
+/** @hime5 h56m.test.commits.fails-on-a-broken-branch */
+const failsOnABrokenBranch = Effect.gen(function* failsOnABrokenBranch() {
+  const root = yield* threeCommits;
+  yield* writeFiles(root, { ".git/refs/heads/main": "broken\n" });
+  const range = yield* commitsCheck(contextOf(root, SETTINGS, ["HEAD~1..HEAD"])).pipe(Effect.flip);
+  const all = yield* commitsCheck(contextOf(root, SETTINGS)).pipe(Effect.flip);
+  const staged = yield* stagedCheck(contextOf(root, SETTINGS)).pipe(Effect.flip);
+  const silent = pipe(
+    [range, all, staged],
+    Arr.filter(({ message }) => !Str.includes("could not be decoded")(message)),
+  );
+
+  deepStrictEqual(silent, []);
 });
 
 /** @hime5 h56m.test.commits.marker-settings */
@@ -410,6 +508,24 @@ layer(nodeServicesLayer)("h56m commits and h56m staged", (it) => {
   it.effect(
     "fetch the files that a partial clone lacks",
     () => fetchesLackingFiles.pipe(Effect.scoped),
+    TIMEOUT,
+  );
+
+  it.effect(
+    "repeat what Git says when it does not read the repository",
+    () => repeatsWhatGitSays.pipe(Effect.scoped),
+    TIMEOUT,
+  );
+
+  it.effect.each(LOST)(
+    "fail when the range lacks $name",
+    (given) => failsWithout(given).pipe(Effect.scoped),
+    TIMEOUT,
+  );
+
+  it.effect(
+    "fail when the branch cannot be read",
+    () => failsOnABrokenBranch.pipe(Effect.scoped),
     TIMEOUT,
   );
 

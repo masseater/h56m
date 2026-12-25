@@ -2,7 +2,9 @@ mod check;
 mod constants;
 mod kind;
 mod lex;
+mod op;
 mod parse;
+mod shared;
 mod tree;
 mod value;
 
@@ -12,7 +14,7 @@ use std::cmp::Ordering;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 
 use crate::pattern::Matcher;
-use crate::text::{self, go};
+use crate::text;
 
 pub use check::{check_filter, check_prefilter};
 pub use constants::Constants;
@@ -21,7 +23,7 @@ pub use tree::Expr;
 pub use value::Value;
 
 use constants::{patterns, terms};
-use tree::Op;
+use op::Op;
 use value::{calculated, confidence};
 
 const LARGEST: usize = 1_000_000;
@@ -58,20 +60,22 @@ fn any_text(value: &Value, test: impl Fn(&[u8]) -> bool) -> Result<Value> {
 }
 
 fn matches_any(value: &Value, matcher: &Matcher) -> Result<Value> {
-    any_text(value, |text| matcher.is_match(go::decoded(text).as_bytes()))
+    any_text(value, |bytes| {
+        matcher.is_match(text::decoded(bytes).as_bytes())
+    })
 }
 
 fn contains_any(value: &Value, terms: &aho_corasick::AhoCorasick) -> Result<Value> {
-    any_text(value, |text| terms.is_match(&go::lower(text)))
+    any_text(value, |bytes| terms.is_match(&text::lower(bytes)))
 }
 
 fn find_match(value: &Value, matcher: &Matcher) -> Result<Value> {
-    let text = value.bytes()?;
-    let decoded = go::decoded(text);
-    let place = |at| go::source_offset(text, at);
+    let bytes = value.bytes()?;
+    let decoded = text::decoded(bytes);
+    let place = |at| text::source_offset(bytes, at);
     Ok(matcher.find(&decoded).map_or_else(
         || Value::text(""),
-        |(start, end)| Value::text(&text[place(start)..place(end)]),
+        |(start, end)| Value::text(&bytes[place(start)..place(end)]),
     ))
 }
 
@@ -105,7 +109,7 @@ fn single(value: &Value) -> Result<Value> {
     Ok(match value {
         Value::Text(_) => value.clone(),
         Value::Bool(flag) => Value::text(flag.to_string()),
-        Value::Float(number) => Value::text(go::decimal(*number)),
+        Value::Float(number) => Value::text(text::decimal(*number)),
         _ => Value::text(value.whole()?.to_string()),
     })
 }
@@ -271,21 +275,21 @@ impl<'e> Machine<'e, '_> {
             return self.closure(name, list, body);
         }
         let values = self.each(args)?;
-        let text = |at: usize| values.get(at).context("a value is missing")?.bytes();
+        let bytes = |at: usize| values.get(at).context("a value is missing")?.bytes();
         let first = values.first().context("a value is missing")?;
         Ok(match (name, values.get(1)) {
-            ("entropy", _) => Value::Float(text::entropy(text(0)?)),
-            ("tokenRatio", _) => Value::Float(text::token_ratio(text(0)?)),
-            ("failsTokenEfficiency", _) => Value::Bool(text::fails_token_efficiency(text(0)?)),
+            ("entropy", _) => Value::Float(text::entropy(bytes(0)?)),
+            ("tokenRatio", _) => Value::Float(text::token_ratio(bytes(0)?)),
+            ("failsTokenEfficiency", _) => Value::Bool(text::fails_token_efficiency(bytes(0)?)),
             ("setConfidence", _) => {
-                let level = confidence(text(0)?)?;
+                let level = confidence(bytes(0)?)?;
                 self.scope.confidence.replace(Some(level.to_owned()));
                 Value::text(level)
             }
-            ("lower", _) => Value::text(go::lower(text(0)?)),
-            ("upper", _) => Value::text(go::upper(text(0)?)),
-            ("trim", _) => Value::text(go::trim(text(0)?)),
-            ("fromBase64", _) => Value::text(go::from_base64(text(0)?)?),
+            ("lower", _) => Value::text(text::lower(bytes(0)?)),
+            ("upper", _) => Value::text(text::upper(bytes(0)?)),
+            ("trim", _) => Value::text(text::trim(bytes(0)?)),
+            ("fromBase64", _) => Value::text(text::from_base64(bytes(0)?)?),
             ("len", _) => Value::Int(first.len()? as i64),
             ("int", _) => Value::Int(whole(first)?),
             ("string", _) => single(first)?,
@@ -293,10 +297,10 @@ impl<'e> Machine<'e, '_> {
             ("min", _) => extreme(&values, Ordering::Less)?,
             ("replace", _) => {
                 let times = values.get(3).map_or(Ok(-1), Value::whole)?;
-                Value::text(go::replace(text(0)?, text(1)?, text(2)?, times))
+                Value::text(text::replace(bytes(0)?, bytes(1)?, bytes(2)?, times))
             }
             ("split", _) => Value::List(
-                go::split(text(0)?, text(1)?)
+                text::split(bytes(0)?, bytes(1)?)
                     .into_iter()
                     .map(Value::text)
                     .collect(),
@@ -311,9 +315,9 @@ impl<'e> Machine<'e, '_> {
                     (0..=LARGEST as i64).contains(&times),
                     "repeat takes 0 to {LARGEST} times"
                 );
-                let text = text(0)?;
-                self.grow(text.len().saturating_mul(times as usize))?;
-                Value::text(text.repeat(times as usize))
+                let once = bytes(0)?;
+                self.grow(once.len().saturating_mul(times as usize))?;
+                Value::text(once.repeat(times as usize))
             }
             ("matchesAny", Some(list)) => {
                 let sources = written(list)?;

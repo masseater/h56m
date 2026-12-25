@@ -1,42 +1,12 @@
-use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
-
 use aho_corasick::AhoCorasick;
 use anyhow::{Result, anyhow, ensure};
 
-use super::tree::{Expr, Op};
+use super::op::Op;
+use super::shared::{Interned, intern};
+use super::tree::Expr;
 use super::value::{Value, calculated};
 use crate::pattern::Matcher;
-use crate::text::go;
-
-#[derive(Debug)]
-pub struct Shared<T> {
-    sources: Vec<String>,
-    built: OnceLock<Result<T, String>>,
-}
-
-impl<T> Shared<T> {
-    pub fn get(&self, build: impl FnOnce(&[String]) -> Result<T>) -> Result<&T> {
-        self.built
-            .get_or_init(|| build(&self.sources).map_err(|error| error.to_string()))
-            .as_ref()
-            .map_err(|error| anyhow!("{error}"))
-    }
-}
-
-type Interned<T> = HashMap<Vec<String>, Arc<Shared<T>>>;
-
-fn intern<T>(known: &mut Interned<T>, sources: Vec<String>) -> Arc<Shared<T>> {
-    if let Some(shared) = known.get(&sources) {
-        return Arc::clone(shared);
-    }
-    let shared = Arc::new(Shared {
-        sources: sources.clone(),
-        built: OnceLock::new(),
-    });
-    known.insert(sources, Arc::clone(&shared));
-    shared
-}
+use crate::text;
 
 pub fn patterns<S: AsRef<str>>(sources: &[S]) -> Result<Matcher> {
     Matcher::any_of(sources).map_err(|_| anyhow!("a regex of the filter cannot be compiled"))
@@ -45,7 +15,7 @@ pub fn patterns<S: AsRef<str>>(sources: &[S]) -> Result<Matcher> {
 pub fn terms<S: AsRef<str>>(sources: &[S]) -> Result<AhoCorasick> {
     let lowered: Vec<String> = sources
         .iter()
-        .map(|term| go::lower(term.as_ref().as_bytes()))
+        .map(|term| text::lower(term.as_ref().as_bytes()))
         .collect();
     ensure!(
         lowered.iter().all(|term| !term.is_empty()),

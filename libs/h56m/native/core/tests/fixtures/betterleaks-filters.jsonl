@@ -287,7 +287,7 @@
 {"filter":"[] != []","secret":"a-b-c","captures":null,"answer":"false"}
 {"filter":"\"\" < `a``b`","secret":"a,b,,c","captures":null,"answer":"true"}
 {"filter":"\"😀\" > `a``b`","secret":"a-b-c","captures":{"host":"é","user":"root"},"answer":"true"}
-{"filter":"`a``b` in []","secret":"x​","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"`a``b` in []","secret":"x\u200b","captures":{"host":"é","user":"root"},"answer":"false"}
 {"filter":"\"é\" <= `a``b`","secret":"aB3$kL9!qW","captures":{"host":"","user":"root"},"answer":"false"}
 {"filter":"`a``b` == nil","secret":"abc","captures":{},"answer":"false"}
 {"filter":"([] != [][:])","secret":"ABC","captures":{},"answer":"false"}
@@ -366,7 +366,7 @@
 {"filter":"(tokenRatio(\"ﬁ\",) != nil)","secret":"K","captures":{},"answer":"true"}
 {"filter":"\"ß\" matches /* c */ \"\\\\d\"","secret":"abc","captures":{"host":"","user":"root"},"answer":"false"}
 {"filter":"(len((\" \" + \"😀\"),) in [])","secret":"aB3$kL9!qW","captures":{"host":"","user":"root"},"answer":"false"}
-{"filter":"\"a,b,,c\"[2:] < lower(`c`,)","secret":"x​","captures":{"host":"","user":"root"},"answer":"true"}
+{"filter":"\"a,b,,c\"[2:] < lower(`c`,)","secret":"x\u200b","captures":{"host":"","user":"root"},"answer":"true"}
 {"filter":"(finding[\"line\"] > `a``b`)","secret":"aaa","captures":{},"answer":"true"}
 {"filter":"trim(`b$`,) == trim(`\\d+`)","secret":"日本語","captures":{"host":"","user":"root"},"answer":"false"}
 {"filter":"(filter([], {true}) == [])","secret":"ΑΣ","captures":{"host":"é","user":"root"},"answer":"true"}
@@ -413,7 +413,7 @@
 {"filter":"intersects([], [(upper(\"K\"))],)","secret":"aB3$kL9!qW","captures":null,"answer":"false"}
 {"filter":"(fromBase64(\"\\a\\b\\f\\v\") != nil)","secret":"  x  ","captures":{},"answer":"error"}
 {"filter":"finding.rule_id endsWith `a``b`","secret":"aaa","captures":null,"answer":"false"}
-{"filter":"repeat(upper(`\\pL`), -1) == nil","secret":"x​","captures":null,"answer":"error"}
+{"filter":"repeat(upper(`\\pL`), -1) == nil","secret":"x\u200b","captures":null,"answer":"error"}
 {"filter":"finding. captures?.user  ==nil ","secret":"test","captures":{},"answer":"false"}
 {"filter":"((false) and any([], {false},))","secret":" x ","captures":null,"answer":"false"}
 {"filter":"(finding.line /* c */ >= `\\d+`)","secret":"","captures":{"host":"é","user":"root"},"answer":"true"}
@@ -437,14 +437,14 @@
 {"filter":"(len(\"ΑΣ\") <= len([true, false]))","secret":" x ","captures":{"host":"","user":"root"},"answer":"true"}
 {"filter":"matchesAny(fromBase64(\"42\",), [])","secret":"aGVsbG8=","captures":{"host":"é","user":"root"},"answer":"error"}
 {"filter":"string(3.14,) in [finding.secret]","secret":"abc","captures":null,"answer":"false"}
-{"filter":"let x = 1.5; ((true) && [] != [])","secret":"x​","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"let x = 1.5; ((true) && [] != [])","secret":"x\u200b","captures":{"host":"a.example","user":"root"},"answer":"false"}
 {"filter":"(finding. match_end_idx  >= 2.52)","secret":"x","captures":{},"answer":"true"}
 {"filter":"finding.match_end_idx > /* c */ -1","secret":"ſ","captures":{},"answer":"true"}
 {"filter":"all(split(`a|b`, '\\'',), {(true)})","secret":"test","captures":{"host":"a.example","user":"root"},"answer":"true"}
 {"filter":"map([], {#},)[9223372036854775807]","secret":"a,b,,c","captures":{},"answer":"error"}
 {"filter":"any([-7], {true /* c */ ==\tfalse})","secret":"hello world","captures":{"host":"a.example","user":"root"},"answer":"false"}
 {"filter":"len([string(true)]) <= /* c */ 1.5","secret":"a\nb","captures":{},"answer":"true"}
-{"filter":"finding.line /* c */ endsWith `\\s`","secret":"x​","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"finding.line /* c */ endsWith `\\s`","secret":"x\u200b","captures":{"host":"","user":"root"},"answer":"false"}
 {"filter":"not any([\"abc\", 'TEST',], {true},)","secret":"  x  ","captures":null,"answer":"false"}
 {"filter":"(false) || [\"a\", \"a\"] != [\"a\", \"a\"]","secret":"","captures":{"host":"","user":"root"},"answer":"false"}
 {"filter":"let x = entropy(\"😀\",); not not true","secret":"é","captures":{"host":"a.example","user":"root"},"answer":"true"}
@@ -462,7 +462,7 @@
 {"filter":"(upper(`\\d+`) /* c */ <= upper(\"σ\"))","secret":"ΑΣ","captures":{"host":"","user":"root"},"answer":"true"}
 {"filter":"3 /* c */ == finding.match_start_idx","secret":"ſ","captures":null,"answer":"false"}
 {"filter":"finding. match_line_start_idx <= 110","secret":"correct horse battery staple","captures":{},"answer":"true"}
-{"filter":"[ finding. captures?. user]  != nil ","secret":"x​","captures":{"host":"é","user":"root"},"answer":"true"}
+{"filter":"[ finding. captures?. user]  != nil ","secret":"x\u200b","captures":{"host":"é","user":"root"},"answer":"true"}
 {"filter":"(tokenRatio(attributes.path,) == nil)","secret":"abc","captures":{"host":"","user":"root"},"answer":"false"}
 {"filter":"failsTokenEfficiency(finding.secret,)","secret":"0123456789abcdef","captures":{"host":"a.example","user":"root"},"answer":"true"}
 {"filter":"((len(\"ŉ\",) < len(finding.captures)))","secret":"İstanbul","captures":{},"answer":"false"}
@@ -497,7 +497,7 @@
 {"filter":"tokenRatio(\"0x10\") /* c */ <= (4 + 0.5)","secret":"K","captures":{},"answer":"true"}
 {"filter":"((map([], {\"aéb\"}) != (true ? [] : [])))","secret":"日本語","captures":null,"answer":"false"}
 {"filter":"intersects(\"abc\" + `a``b`, ([\"a\", \"a\"]))","secret":"é","captures":null,"answer":"false"}
-{"filter":"any([finding.match_start_idx], {false},)","secret":"x​","captures":{},"answer":"false"}
+{"filter":"any([finding.match_start_idx], {false},)","secret":"x\u200b","captures":{},"answer":"false"}
 {"filter":"true  &&  finding . captures. host in []","secret":"日本語","captures":{"host":"","user":"root"},"answer":"false"}
 {"filter":"( ( `a{2}`  endsWith  attributes. path))","secret":" x ","captures":{"host":"é","user":"root"},"answer":"false"}
 {"filter":"finding.match_line_end_idx\n<=\tlen(\"ΑΣ\",)","secret":"a","captures":{},"answer":"false"}
@@ -512,7 +512,7 @@
 {"filter":"let x = false; \"I\" >= repeat(\"1_000\", -1)","secret":"ΑΣ","captures":{},"answer":"error"}
 {"filter":"(lower(\"😀\") /* c */ != (finding[\"line\"]))","secret":"K","captures":{"host":"a.example","user":"root"},"answer":"true"}
 {"filter":"! failsTokenEfficiency(join([\"a\", \"a\"],))","secret":"0123456789abcdef","captures":null,"answer":"true"}
-{"filter":"any([attributes.path], {`\\pL` <= `a``b`})","secret":"x​","captures":null,"answer":"true"}
+{"filter":"any([attributes.path], {`\\pL` <= `a``b`})","secret":"x\u200b","captures":null,"answer":"true"}
 {"filter":"let y   =finding . captures?. user;   true","secret":"x","captures":null,"answer":"true"}
 {"filter":"intersects(findMatch(`^a`, `[a-c]+`,), [])","secret":"aB3$kL9!qW","captures":null,"answer":"false"}
 {"filter":"upper(\"test\") < lower(finding[\"entropy\"],)","secret":"correct horse battery staple","captures":null,"answer":"false"}

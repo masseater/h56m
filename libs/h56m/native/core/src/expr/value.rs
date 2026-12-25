@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use anyhow::{Result, bail, ensure};
 
-use super::tree::Op;
-use crate::text::go;
+use super::op::Op;
+use crate::text;
 
 type Named = BTreeMap<String, Arc<[u8]>>;
 
@@ -74,7 +74,7 @@ impl Value {
 
     pub fn len(&self) -> Result<usize> {
         Ok(match self {
-            Self::Text(text) => go::length(text),
+            Self::Text(bytes) => text::length(bytes),
             Self::List(items) => items.len(),
             Self::Captures(named) => named.as_ref().map_or(0, |named| named.len()),
             _ => bail!("expected a text or a list"),
@@ -91,7 +91,7 @@ impl Value {
 
     pub fn item(&self, key: &Self) -> Result<Self> {
         if let Self::Captures(_) = self {
-            return self.capture(&go::decoded(key.bytes()?));
+            return self.capture(&text::decoded(key.bytes()?));
         }
         let (items, index) = (self.items()?, key.whole()?);
         let index = if index < 0 {
@@ -129,7 +129,7 @@ impl Value {
 
     pub fn finds(&self, wanted: &Self) -> Result<bool> {
         if let Self::Captures(named) = self {
-            let name = go::decoded(wanted.bytes()?);
+            let name = text::decoded(wanted.bytes()?);
             return Ok(named
                 .as_ref()
                 .is_some_and(|named| named.contains_key(&*name)));

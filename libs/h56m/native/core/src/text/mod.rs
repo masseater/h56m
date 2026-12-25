@@ -1,11 +1,14 @@
 mod entropy;
-pub mod go;
+mod go;
 mod table;
 mod tokens;
 
 use std::borrow::Cow;
 
 pub use entropy::{entropy, letter_entropy};
+pub use go::{
+    decimal, decoded, from_base64, length, lower, replace, source_offset, split, trim, upper,
+};
 use table::Table;
 
 static WORDS: Table = Table(include_bytes!(concat!(env!("OUT_DIR"), "/words.bin")));
@@ -26,7 +29,7 @@ fn analyzed(secret: &[u8]) -> Cow<'_, [u8]> {
 }
 
 fn ratio_of(analyzed: &[u8]) -> Option<f64> {
-    let tokens = tokens::count(&go::decoded(analyzed));
+    let tokens = tokens::count(&decoded(analyzed));
     (tokens > 0).then(|| analyzed.len() as f64 / tokens as f64)
 }
 
@@ -35,7 +38,7 @@ pub fn token_ratio(secret: &[u8]) -> f64 {
 }
 
 fn contains_word(text: &[u8], shortest: usize) -> bool {
-    let text = go::lower(text);
+    let text = lower(text);
     let text = text.as_bytes();
     (0..text.len()).any(|start| {
         (start + shortest..=text.len().min(start + LONGEST_WORD))
