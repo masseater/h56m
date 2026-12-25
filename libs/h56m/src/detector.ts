@@ -1,12 +1,12 @@
 import { callAddon } from "@r_masseater/vpa-lintframe/addon";
-import { Array as Arr, Effect, Record as Rec, Schema, pipe } from "effect";
+import { Array as Arr, Effect, Record as Rec, Schema, Struct, pipe } from "effect";
 
 import { engineRulesOf } from "#/engine.ts";
 import type { Chosen, EngineConfig } from "#/engine.ts";
 import { failedWith } from "#/errors.ts";
 import type { H56mError } from "#/errors.ts";
 import { FindingSchema } from "#/finding.ts";
-import type { Finding, GitSource } from "#/finding.ts";
+import type { Finding } from "#/finding.ts";
 import { native } from "#/native.ts";
 import type { NativeChanges, NativeDetector } from "#/native.ts";
 import type { Plugin } from "#/settings.ts";
@@ -27,7 +27,7 @@ interface TextScan {
 }
 
 /** @hime5 h56m.detector.files-scan */
-export interface FilesScan {
+interface FilesScan {
   readonly root: string;
   readonly paths: readonly string[];
 }
@@ -38,18 +38,15 @@ interface ChangesScan {
   readonly paths: readonly string[];
 }
 
-/** @hime5 h56m.detector.git-scan */
-export interface GitScan {
-  readonly root: string;
-  readonly source: GitSource;
+/** @hime5 h56m.detector.text-detector */
+interface TextDetector {
+  readonly scanText: (scan: TextScan) => Effect.Effect<readonly Finding[], H56mError>;
 }
 
 /** @hime5 h56m.detector.detector */
-export interface Detector {
-  readonly scanText: (scan: TextScan) => Effect.Effect<readonly Finding[], H56mError>;
+export interface Detector extends TextDetector {
   readonly scanFiles: (scan: FilesScan) => Effect.Effect<readonly Finding[], H56mError>;
   readonly scanChanges: (scan: ChangesScan) => Effect.Effect<readonly Finding[], H56mError>;
-  readonly scanGit: (scan: GitScan) => Effect.Effect<readonly Finding[], H56mError>;
 }
 
 /** @hime5 h56m.detector.native-scan */
@@ -96,13 +93,6 @@ const scannerOf = (detector: NativeDetector): Detector => ({
       ),
       Effect.withSpan("h56m.scan_changes"),
     ),
-  scanGit: (scan) =>
-    withParent(scan).pipe(
-      Effect.flatMap((input) =>
-        run({ name: "h56m.git", files: WHOLE_REPOSITORY, call: () => detector.scanGit(input) }),
-      ),
-      Effect.withSpan("h56m.scan_git", { attributes: { "h56m.source": scan.source.type } }),
-    ),
 });
 
 export const detectorOf = Effect.fn(function* detectorOf(config: EngineConfig) {
@@ -126,8 +116,11 @@ interface DetectorConfig {
   readonly maxDecodeDepth?: number;
 }
 
-export const makeDetector = ({ rules, ...rest }: DetectorConfig): ReturnType<typeof detectorOf> =>
-  detectorOf({ ...rest, rules: engineRulesOf(rules) });
+export const makeDetector = ({
+  rules,
+  ...rest
+}: DetectorConfig): Effect.Effect<TextDetector, H56mError> =>
+  detectorOf({ ...rest, rules: engineRulesOf(rules) }).pipe(Effect.map(Struct.pick(["scanText"])));
 
 export const chosenIn = (name: string, plugin: Plugin): readonly Chosen[] =>
   pipe(

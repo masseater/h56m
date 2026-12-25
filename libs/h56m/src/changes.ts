@@ -1,12 +1,18 @@
 import { callAddon } from "@r_masseater/vpa-lintframe/addon";
 import { Array as Arr, Effect, Schema } from "effect";
 
-import type { GitScan } from "#/detector.ts";
 import { failedWith } from "#/errors.ts";
 import type { H56mError } from "#/errors.ts";
+import type { GitSource } from "#/finding.ts";
 import { native } from "#/native.ts";
 import type { NativeChanges } from "#/native.ts";
 import { withParent } from "#/traced.ts";
+
+/** @hime5 h56m.changes.git-scan */
+interface GitScan {
+  readonly root: string;
+  readonly source: GitSource;
+}
 
 /** @hime5 h56m.changes.whole-repository */
 const WHOLE_REPOSITORY = 0;

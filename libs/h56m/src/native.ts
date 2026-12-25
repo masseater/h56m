@@ -57,7 +57,6 @@ export interface NativeDetector {
   readonly scan: (input: TextInput) => unknown;
   readonly scanFiles: (input: FilesInput) => unknown;
   readonly scanChanges: (from: NativeChanges, input: PathsInput) => unknown;
-  readonly scanGit: (input: GitInput) => unknown;
 }
 
 /** @hime5 h56m.native.native */

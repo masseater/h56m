@@ -5,8 +5,9 @@ import { isNativeRule } from "@r_masseater/vpa-lintframe/addon";
 import type { checkNative } from "@r_masseater/vpa-lintframe/addon";
 import { Array as Arr, Boolean as Bool, Effect, Option, String as Str, pipe } from "effect";
 
-import { makeDetector } from "#/detector.ts";
+import { detectorOf } from "#/detector.ts";
 import type { Detector } from "#/detector.ts";
+import { engineRulesOf } from "#/engine.ts";
 import type { H56mError } from "#/errors.ts";
 import type { Finding as Secret } from "#/finding.ts";
 import type { H56mRule } from "#/rule.ts";
@@ -91,8 +92,8 @@ const lintGroup =
     const secrets = Arr.match(pipe(rules, Arr.filter(isDataRule)), {
       onEmpty: () => Effect.succeed<readonly Finding[]>([]),
       onNonEmpty: (chosen) =>
-        makeDetector({
-          rules: chosen,
+        detectorOf({
+          rules: engineRulesOf(chosen),
           filter: settings.filter ?? "",
           ignoredSecrets: settings.ignoredSecrets ?? [],
         }).pipe(

@@ -180,25 +180,6 @@ impl SecretDetector {
                 .map_err(failed)?,
         )
     }
-
-    #[napi]
-    pub fn scan_git(&self, input: GitInput) -> Result<Value> {
-        let GitInput {
-            root,
-            source,
-            traceparent,
-        } = input;
-        let span = info_span!("h56m.git", "h56m.root" = root.as_str());
-        telemetry::adopt(&span, traceparent.as_deref());
-        let _entered = span.enter();
-        let source: GitSource = serde_json::from_value(source).map_err(failed)?;
-        to_value(
-            &self
-                .detector
-                .scan_git(Path::new(&root), &source)
-                .map_err(failed)?,
-        )
-    }
 }
 
 pub struct Flush;

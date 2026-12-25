@@ -1,6 +1,6 @@
 import { checksFailed } from "@r_masseater/vpa";
 import type { installAll } from "@r_masseater/vpa";
-import { Array as Arr, Effect, Option, String as Str, pipe } from "effect";
+import { Array as Arr, Effect, Option, String as Str } from "effect";
 
 import type { GitSource } from "#/finding.ts";
 
@@ -27,7 +27,10 @@ const historyOf = (range: string): GitSource => {
     onNone: () => ({ type: "history", head: range }),
     onSome: (last) => ({
       type: "history",
-      bases: pipe([base], Arr.filter(Str.isNonEmpty)),
+      ...Option.match(Option.liftPredicate(base, Str.isNonEmpty), {
+        onNone: () => ({}),
+        onSome: (first) => ({ base: first }),
+      }),
       head: Option.getOrElse(Option.liftPredicate(last, Str.isNonEmpty), () => HEAD),
     }),
   });

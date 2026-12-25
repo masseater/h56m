@@ -22,7 +22,7 @@ type Chosen = ReturnType<typeof chosenIn>[number];
 type Detector = Effect.Success<ReturnType<typeof makeDetector>>;
 
 type Finding = Effect.Success<
-  ReturnType<Effect.Success<ReturnType<typeof makeDetector>>["scanGit"]>
+  ReturnType<Effect.Success<ReturnType<typeof makeDetector>>["scanText"]>
 >[number];
 
 type H56mError = Effect.Error<ReturnType<typeof makeDetector>>;
