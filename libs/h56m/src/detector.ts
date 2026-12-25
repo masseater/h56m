@@ -26,7 +26,7 @@ interface TextScan {
 }
 
 /** @hime5 h56m.detector.files-scan */
-interface FilesScan {
+export interface FilesScan {
   readonly root: string;
   readonly paths: readonly string[];
 }

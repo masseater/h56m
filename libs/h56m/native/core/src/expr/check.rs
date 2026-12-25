@@ -3,8 +3,7 @@ use std::fmt;
 use anyhow::{Context, Result, bail};
 
 use super::{Expr, Op, Value};
-use crate::detector::syntax;
-use crate::text;
+use crate::{pattern, text};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -140,7 +139,7 @@ fn check_patterns(expr: &Expr) -> Result<()> {
         other => literal(other).into_iter().collect::<Vec<_>>(),
     };
     for pattern in patterns {
-        syntax::check(&text::go_regex(pattern))
+        pattern::check(&text::go_regex(pattern))
             .with_context(|| format!("invalid regex {pattern:?}"))?;
     }
     Ok(())

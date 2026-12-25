@@ -11,10 +11,9 @@ use regex_syntax::hir::Hir;
 use super::codec::{self, Segment};
 use super::config::{Config, RuleConfig};
 use super::keywords::Keywords;
-use super::matcher::{Groups, Matcher};
 use super::plan::{Back, Extent, Origin, Plan};
-use super::syntax;
 use crate::expr::{self, Constants, Expr, Facts, Scope, Value};
+use crate::pattern::{self, Groups, Matcher};
 use crate::text;
 
 const ALLOW: [&str; 2] = ["betterleaks:allow", "gitleaks:allow"];
@@ -133,7 +132,7 @@ impl Rule {
     fn pattern(&self) -> Result<&Pattern> {
         self.regex
             .get(|| {
-                let hir = syntax::parse(&text::go_regex(&self.config.regex))?;
+                let hir = pattern::parse(&text::go_regex(&self.config.regex))?;
                 Ok(Pattern {
                     plan: Plan::new(&hir, &self.config.keywords)?,
                     hir,

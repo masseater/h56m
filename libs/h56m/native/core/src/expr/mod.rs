@@ -8,7 +8,7 @@ use aho_corasick::AhoCorasick;
 use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 
-use crate::detector::Matcher;
+use crate::pattern::Matcher;
 use crate::text;
 
 use check::Kind;

@@ -2,10 +2,8 @@ mod codec;
 mod config;
 mod keywords;
 mod literals;
-mod matcher;
 mod plan;
 mod scanner;
-pub mod syntax;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -20,7 +18,6 @@ use serde_json::Value;
 use tracing::{Span, info_span};
 
 use crate::finding::{Confidence, Finding, digest_of};
-pub use matcher::Matcher;
 use scanner::{Hit, Scanner};
 
 const ALLOW_MARKER: &[u8] = b"h56m:allow";

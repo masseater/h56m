@@ -627,11 +627,11 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::{Back, Extent, Origin, Plan};
-    use crate::detector::syntax;
+    use crate::pattern::parse;
 
     fn plan(pattern: &str, keywords: &[&str]) -> Plan {
         let keywords: Vec<String> = keywords.iter().map(|word| (*word).to_owned()).collect();
-        Plan::new(&syntax::parse(pattern).unwrap(), &keywords).unwrap()
+        Plan::new(&parse(pattern).unwrap(), &keywords).unwrap()
     }
 
     fn origins(pattern: &str, keywords: &[&str]) -> Vec<Origin> {

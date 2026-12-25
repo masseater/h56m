@@ -5,6 +5,7 @@ import { checkNative, encodeInput, isNativeRule } from "@r_masseater/vpa-lintfra
 import { Array as Arr, Effect, FileSystem, Option, Path, pipe } from "effect";
 
 import { detectorOf } from "#/detector.ts";
+import type { FilesScan } from "#/detector.ts";
 import { engineRulesOf } from "#/engine.ts";
 import type { Finding as Secret } from "#/finding.ts";
 import type { H56mRule } from "#/rule.ts";
@@ -78,8 +79,7 @@ const readIn =
     });
 
 const scanData = (
-  root: string,
-  paths: readonly string[],
+  files: FilesScan,
   rules: readonly DataRule[],
   settings: Own,
 ): Effect.Effect<readonly Finding[], ToolError> =>
@@ -98,7 +98,7 @@ const scanData = (
         filter: settings.filter ?? "",
         ignoredSecrets: settings.ignoredSecrets ?? [],
       }).pipe(
-        Effect.flatMap((detector) => detector.scanFiles({ root, paths })),
+        Effect.flatMap((detector) => detector.scanFiles(files)),
         Effect.mapBoth({ onFailure: toolFailed("h56m"), onSuccess: Arr.map(findingOf) }),
       );
     },
@@ -125,9 +125,12 @@ const lintGroup =
   ({ files, rules }: LintGroup): Effect.Effect<readonly Finding[], ToolError, ToolServices> => {
     const data = pipe(rules, Arr.filter(isDataRule));
     const native = pipe(rules, Arr.filter(isNativeActive));
-    return Effect.all([scanData(root, files, data, settings), scanNative(root, files, native)], {
-      concurrency: 1,
-    }).pipe(Effect.map(Arr.flatten));
+    return Effect.all(
+      [scanData({ root, paths: files }, data, settings), scanNative(root, files, native)],
+      {
+        concurrency: 1,
+      },
+    ).pipe(Effect.map(Arr.flatten));
   };
 
 /** @internal */
