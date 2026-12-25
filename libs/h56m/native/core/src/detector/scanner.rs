@@ -16,7 +16,6 @@ use crate::expr::{self, Constants, Expr, Facts, Scope, Value};
 use crate::pattern::{self, Groups, Matcher};
 use crate::text;
 
-const ALLOW: [&str; 2] = ["betterleaks:allow", "gitleaks:allow"];
 const FOLDED: [&str; 2] = ["\u{17f}", "\u{212a}"];
 const FOLDED_REACH: usize = 12;
 struct Lazy<T> {
@@ -387,7 +386,7 @@ impl Facts for NoFacts {
     }
 }
 
-fn line_start(text: &[u8], at: usize) -> usize {
+pub(super) fn line_start(text: &[u8], at: usize) -> usize {
     memrchr(b'\n', &text[..at]).map_or(0, |n| n + 1)
 }
 
@@ -876,12 +875,6 @@ impl Scanner {
         };
         let (original, encoded) = codec::to_original(input.levels, matched);
         let (start, end) = (original.start.min(raw.len()), original.end.min(raw.len()));
-        let first = line_start(raw.as_bytes(), start);
-        let last = line_end(raw.as_bytes(), end);
-        let allowed = |mark: &str| memmem::find(&raw.as_bytes()[first..last], mark.as_bytes());
-        if ALLOW.iter().any(|mark| allowed(mark).is_some()) {
-            return Ok(None);
-        }
         let matcher = rule.pattern()?.matcher()?;
         let groups = matcher.groups(current.as_bytes(), ws, we);
         let secret = secret_of(rule, &groups, current, full);
@@ -906,7 +899,10 @@ impl Scanner {
                 &current[line_start(current.as_bytes(), matched.start)
                     ..line_end(current.as_bytes(), matched.end)]
             }
-            None => &raw[first..raw.len().min(last + 1)],
+            None => {
+                &raw[line_start(raw.as_bytes(), start)
+                    ..raw.len().min(line_end(raw.as_bytes(), end) + 1)]
+            }
         };
         let facts = Found {
             input,

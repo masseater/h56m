@@ -1,6 +1,6 @@
 ---
 name: configure-secret-rules
-description: Use when deciding what the @r_masseater/h56m secret scanner reports, in the h56m key of vite.config.ts. Covers turning on the Betterleaks rules with recommended() of @r_masseater/h56m-rules, turning off one of them, adding a rule for an in-house token format as a plugin, excluding test fixtures or other paths, silencing one known false positive by its digest or an inline comment, and reading the failure that an unknown rule id causes. For writing code that runs a scan, use scan-for-secrets.
+description: Use when deciding what the @r_masseater/h56m secret scanner reports, in the h56m key of vite.config.ts. Covers turning on the Betterleaks rules with recommended() of @r_masseater/h56m-rules, turning off one of them, adding a rule for an in-house token format as a plugin, excluding test fixtures or other paths, silencing one known value by its digest, and reading the failure that an unknown rule id causes. For writing code that runs a scan, use scan-for-secrets.
 ---
 
 # configure-secret-rules
@@ -32,7 +32,6 @@ export default defineConfig({
 - Drop findings in some paths or on some lines: `filter`.
 - Skip files altogether: `ignores`.
 - Drop one known value wherever it appears: `ignoredSecrets: ["<digest>"]`.
-- Drop one occurrence where the file can carry a comment: `h56m:allow` (or `betterleaks:allow`) on the line of the finding.
 
 Prefer the narrowest setting that removes the false positive. Turning off a rule to hide fixtures also hides real leaks of that kind everywhere else.
 
@@ -127,7 +126,7 @@ export default defineConfig({
 
 The digest is the lowercase SHA-256 hex of the secret value, or of the content of the file when a rule with `path` alone reports it, so the config holds no secret and the value is ignored in every file and commit. Write its 64 digits without `sha256:`; anything else is refused. Never put the secret itself in the config.
 
-When the file can carry a comment, `h56m:allow` or `betterleaks:allow` anywhere on the lines of the finding drops that one occurrence. A linter of the repository may forbid such comments; use `ignoredSecrets` or `filter` there.
+A comment such as `gitleaks:allow` next to the value has no effect.
 
 ## Common Mistakes
 
@@ -218,5 +217,5 @@ To run such scans from code, read <skill:@r_masseater/h56m#scan-for-secrets>. To
 - [the settings of the key](../../src/settings.ts)
 - [how data rules reach the engine](../../src/engine.ts)
 - [loading and checking the rules](../../native/core/src/detector/config.rs)
-- [ignored digests and inline allow comments](../../native/core/src/detector/mod.rs)
+- [ignored digests](../../native/core/src/detector/mod.rs)
 - [the filter expressions](../../native/core/src/expr/mod.rs) and [what they accept](../../native/core/src/expr/check.rs)

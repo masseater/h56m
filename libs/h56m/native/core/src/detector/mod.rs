@@ -20,7 +20,6 @@ use tracing::{Span, info_span};
 use crate::finding::{Confidence, Finding, digest_of};
 use scanner::{Hit, Scanner};
 
-const ALLOW_MARKER: &[u8] = b"h56m:allow";
 const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
 const DIGEST: usize = 64;
 
@@ -51,33 +50,12 @@ pub struct Part<'a> {
     pub file: &'a [u8],
 }
 
-fn line_bounds(text: &[u8], start: usize, end: usize) -> (usize, usize) {
-    let start = start.min(text.len());
-    let end = end.min(text.len()).max(start);
-    let first = text[..start]
-        .iter()
-        .rposition(|byte| *byte == b'\n')
-        .map_or(0, |index| index + 1);
-    let last = text[end..]
-        .iter()
-        .position(|byte| *byte == b'\n')
-        .map_or(text.len(), |index| end + index);
-    (first, last)
-}
-
 fn utf16_column(text: &[u8], offset: usize) -> usize {
     let offset = offset.min(text.len());
-    let (start, _) = line_bounds(text, offset, offset);
+    let start = scanner::line_start(text, offset);
     String::from_utf8_lossy(&text[start..offset])
         .encode_utf16()
         .count()
-}
-
-fn allowed_inline(text: &[u8], finding: &Finding) -> bool {
-    let (first, last) = line_bounds(text, finding.start_offset, finding.end_offset);
-    text[first..last]
-        .windows(ALLOW_MARKER.len())
-        .any(|window| window == ALLOW_MARKER)
 }
 
 struct Decoded<'a> {
@@ -202,7 +180,6 @@ impl Detector {
             .into_iter()
             .map(|hit| self.finding(part, &decoded, hit))
             .filter(|finding| !self.ignored.contains(&finding.digest))
-            .filter(|finding| !allowed_inline(text, finding))
             .collect();
         findings.sort_by_key(|finding| (finding.start_offset, finding.end_offset));
         Ok(findings)
@@ -352,14 +329,15 @@ mod tests {
     }
 
     #[test]
-    fn an_inline_allow_covers_only_its_own_line() {
+    fn a_marker_on_the_line_of_a_secret_drops_nothing() {
         let detector = detector(&defaults());
-        let text = format!("a = \"{TOKEN}\" // h56m:allow\nb = \"{TOKEN}\"\n");
-        let found = found(&detector, "a.ts", &text);
-        assert_eq!(
-            found.iter().map(|finding| finding.line).collect::<Vec<_>>(),
-            [2]
-        );
+        for text in [
+            format!("GH_TOKEN={TOKEN} # gitleaks:allow\n"),
+            format!("h56m:allow を消したら {TOKEN} が見つかった\n"),
+            format!("{{ \"token\": \"{TOKEN}\", \"note\": \"betterleaks:allow\" }}\n"),
+        ] {
+            assert_eq!(rules(&detector, &text), ["github-pat"], "{text}");
+        }
     }
 
     #[test]
@@ -639,12 +617,6 @@ mod tests {
         assert_eq!(digests(&detector(&config), "development"), [known]);
         assert_eq!(digests(&ignoring, "development"), NONE);
         assert_eq!(digests(&ignoring, "production"), [digest_of(b"production")]);
-    }
-
-    #[test]
-    fn honours_the_betterleaks_allow_comment() {
-        let text = format!("t = \"{TOKEN}\" # betterleaks:allow\n");
-        assert_eq!(rules(&detector(&defaults()), &text), NONE);
     }
 
     #[test]
