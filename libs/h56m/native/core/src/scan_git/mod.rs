@@ -16,7 +16,7 @@ use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 use serde::{Deserialize, Serialize};
 use tracing::info_span;
 
-use crate::detector::Detector;
+use crate::detector::{Detector, Part};
 use crate::finding::Finding;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -537,7 +537,11 @@ impl Detector {
     fn scan_change(&self, change: &Change, added: &Added) -> Result<Vec<Finding>> {
         let mut findings = Vec::new();
         for (range, above) in added.below_lines() {
-            let found = self.scan(&change.version.path, &added.text[range.clone()])?;
+            let found = self.scan_part(Part {
+                path: &change.version.path,
+                text: &added.text[range.clone()],
+                file: &added.text,
+            })?;
             findings.extend(found.into_iter().map(|finding| Finding {
                 line: finding.line + above,
                 end_line: finding.end_line + above,
@@ -580,12 +584,14 @@ impl Detector {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::process::Command;
 
     use serde_json::json;
 
     use super::GitSource;
     use crate::detector::Detector;
+    use crate::finding::digest_of;
 
     const TOKEN: &str = concat!("ghp", "_4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T");
     const PRESET: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/preset.toml");
@@ -719,6 +725,37 @@ mod tests {
             )
             .unwrap();
         assert_eq!(paths(&found), ["a.ts"]);
+    }
+
+    #[test]
+    fn a_file_found_by_its_name_has_the_digest_of_each_version() {
+        let keys = json!({ "rules": [{ "id": "key-file", "path": "\\.key$" }] });
+        let (directory, base) = repository();
+        let root = directory.path();
+        let first = "one\ntwo\nthree\n";
+        let second = "1\ntwo\n3\n";
+        commit(root, "a.key", first);
+        commit(root, "a.key", second);
+        let source = GitSource::History {
+            bases: vec![base],
+            head: "HEAD".to_owned(),
+        };
+        let found = Detector::new(&keys, [])
+            .unwrap()
+            .scan_git(root, &source)
+            .unwrap();
+        let digests: BTreeSet<&str> = found
+            .iter()
+            .map(|finding| finding.digest.as_str())
+            .collect();
+        assert_eq!(found.len(), 2);
+        assert_eq!(
+            digests,
+            BTreeSet::from([
+                digest_of(first.as_bytes()).as_str(),
+                digest_of(second.as_bytes()).as_str()
+            ])
+        );
     }
 
     #[test]

@@ -38,8 +38,13 @@ const KNOWN_DIGEST = "7029d9104f77b220d8703720d5c0d5b0ef81d4d4fcb7439127dd824d6e
 /** @hime5 h56m.test.commits.marker */
 const MARKER = Arr.join(["h56m-test", "secret-x"], "-");
 
+/** @hime5 h56m.test.commits.development-digest */
+const DEVELOPMENT_DIGEST = "d96f27d161869833b949a8c4c01fb600598175ab18eaa3c482210e29d782572c";
+
 /** @hime5 h56m.test.commits.files */
 const FILES: Files = {
+  "certs/development.p12": "development key\n",
+  "certs/production.pfx": "production key\n",
   "src/a.ts": LEAK,
   "fixtures/b.ts": LEAK,
   "src/known.ts": `export const known = "${KNOWN}";\n`,
@@ -74,9 +79,21 @@ const pair = defineRule({
   components: [{ rule: github, within: "1L" }],
 });
 
+/** @hime5 h56m.test.commits.key-file */
+const keyFile = defineRule({
+  meta: { description: "A key file" },
+  path: String.raw`\.(?:p12|pfx)$`,
+});
+
 /** @hime5 h56m.test.commits.local */
 const local = definePlugin({
-  rules: { "any-token": anyToken, github, "outside-fixtures": outsideFixtures, pair },
+  rules: {
+    "any-token": anyToken,
+    github,
+    "key-file": keyFile,
+    "outside-fixtures": outsideFixtures,
+    pair,
+  },
 });
 
 /** @hime5 h56m.test.commits.again */
@@ -146,6 +163,15 @@ const CASES: readonly Case[] = [
       ignores: ["fixtures/**", "src/known.ts"],
     },
     expected: ["src/a.ts:1 again/github", "src/a.ts:1 local/github"],
+  },
+  {
+    name: "a key file found by its name next to an ignored one",
+    settings: {
+      plugins: { local },
+      rules: { "local/key-file": "error" },
+      ignoredSecrets: [DEVELOPMENT_DIGEST],
+    },
+    expected: ["certs/production.pfx:1 local/key-file"],
   },
   {
     name: "a rule written in Rust",

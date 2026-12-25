@@ -101,7 +101,7 @@ export default defineConfig({
 });
 ```
 
-The digest is the lowercase SHA-256 hex of the secret value, so the config holds no secret and the value is ignored in every file and commit. Write its 64 digits without `sha256:`; anything else is refused. Never put the secret itself in the config.
+The digest is the lowercase SHA-256 hex of the secret value, or of the content of the file when a rule with `path` alone reports it, so the config holds no secret and the value is ignored in every file and commit. Write its 64 digits without `sha256:`; anything else is refused. Never put the secret itself in the config.
 
 When the file can carry a comment, `h56m:allow` or `betterleaks:allow` anywhere on the lines of the finding drops that one occurrence. A linter of the repository may forbid such comments; use `ignoredSecrets` or `filter` there.
 

@@ -44,6 +44,13 @@ pub struct Detector {
     ignored: HashSet<String>,
 }
 
+#[derive(Clone, Copy)]
+pub struct Part<'a> {
+    pub path: &'a str,
+    pub text: &'a [u8],
+    pub file: &'a [u8],
+}
+
 fn line_bounds(text: &[u8], start: usize, end: usize) -> (usize, usize) {
     let start = start.min(text.len());
     let end = end.min(text.len()).max(start);
@@ -151,9 +158,15 @@ impl Detector {
         })
     }
 
-    fn finding(&self, text: &[u8], decoded: &Decoded<'_>, path: &str, hit: Hit) -> Finding {
+    fn finding(&self, part: Part<'_>, decoded: &Decoded<'_>, hit: Hit) -> Finding {
+        let Part { path, text, file } = part;
         let start = decoded.offset(hit.start);
         let end = decoded.offset(hit.end);
+        let found = if self.scanner.names_file(&hit) {
+            file
+        } else {
+            hit.secret.as_bytes()
+        };
         Finding {
             rule: self.scanner.id(&hit).to_owned(),
             description: self.scanner.description(&hit).to_owned(),
@@ -165,7 +178,7 @@ impl Detector {
             end_column: utf16_column(text, end),
             start_offset: start,
             end_offset: end,
-            digest: digest_of(&hit.secret),
+            digest: digest_of(found),
             secret: hit.secret,
             commit: None,
             encoded: hit.encoded,
@@ -173,12 +186,21 @@ impl Detector {
     }
 
     pub fn scan(&self, path: &str, text: &[u8]) -> Result<Vec<Finding>> {
+        self.scan_part(Part {
+            path,
+            text,
+            file: text,
+        })
+    }
+
+    pub fn scan_part(&self, part: Part<'_>) -> Result<Vec<Finding>> {
+        let Part { path, text, .. } = part;
         let decoded = Decoded::new(text);
         let mut findings: Vec<Finding> = self
             .scanner
             .scan(path, &decoded.text)?
             .into_iter()
-            .map(|hit| self.finding(text, &decoded, path, hit))
+            .map(|hit| self.finding(part, &decoded, hit))
             .filter(|finding| !self.ignored.contains(&finding.digest))
             .filter(|finding| !allowed_inline(text, finding))
             .collect();
@@ -254,7 +276,7 @@ mod tests {
         assert_eq!(finding.rule, "github-pat");
         assert_eq!(finding.path, "a.ts");
         assert_eq!(finding.secret, TOKEN);
-        assert_eq!(finding.digest, digest_of(TOKEN));
+        assert_eq!(finding.digest, digest_of(TOKEN.as_bytes()));
         assert_eq!(finding.confidence, Confidence::Medium);
         assert!(!finding.encoded);
         assert!(finding.description.contains("GitHub"));
@@ -325,7 +347,7 @@ mod tests {
 
     #[test]
     fn skips_secrets_whose_digest_is_ignored() {
-        let ignoring = Detector::new(&defaults(), [digest_of(TOKEN)]).unwrap();
+        let ignoring = Detector::new(&defaults(), [digest_of(TOKEN.as_bytes())]).unwrap();
         assert_eq!(rules(&ignoring, &format!("token = \"{TOKEN}\"\n")), NONE);
     }
 
@@ -601,6 +623,22 @@ mod tests {
         let detector = detector(&config);
         assert_eq!(found(&detector, "certs/a.p12", "x").len(), 1);
         assert_eq!(found(&detector, "certs/a.pem", "x").len(), 0);
+    }
+
+    #[test]
+    fn a_file_found_by_its_name_has_the_digest_of_its_content() {
+        let config = json!({ "rules": [{ "id": "keystore", "path": "\\.p12$" }] });
+        let known = digest_of(b"development");
+        let ignoring = Detector::new(&config, [known.clone()]).unwrap();
+        let digests = |detector: &Detector, text: &str| -> Vec<String> {
+            found(detector, "a.p12", text)
+                .into_iter()
+                .map(|finding| finding.digest)
+                .collect()
+        };
+        assert_eq!(digests(&detector(&config), "development"), [known]);
+        assert_eq!(digests(&ignoring, "development"), NONE);
+        assert_eq!(digests(&ignoring, "production"), [digest_of(b"production")]);
     }
 
     #[test]

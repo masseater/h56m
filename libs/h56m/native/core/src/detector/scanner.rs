@@ -554,6 +554,10 @@ impl Scanner {
         &self.rules[hit.rule].config.description
     }
 
+    pub fn names_file(&self, hit: &Hit) -> bool {
+        !self.rules[hit.rule].has_regex()
+    }
+
     pub fn confidence<'a>(&'a self, hit: &'a Hit) -> &'a str {
         hit.level
             .as_deref()
