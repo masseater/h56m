@@ -1,16 +1,6 @@
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
-import {
-  Array as Arr,
-  Effect,
-  FileSystem,
-  Function as Fn,
-  Path,
-  Record as Rec,
-  String as Str,
-} from "effect";
-import type { PlatformError, Scope } from "effect";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { Array as Arr, Effect } from "effect";
 import { expect } from "vite-plus/test";
 
 import { H56mError } from "#/errors.ts";
@@ -18,87 +8,7 @@ import type { Finding } from "#/finding.ts";
 
 import { makeDetector } from "./detector-entry.ts";
 import type { Chosen } from "./engine.ts";
-
-/** @hime5 h56m.test.repository.data-first-arity */
-const DATA_FIRST_ARITY = 2;
-
-/** @hime5 h56m.test.repository.token */
-const TOKEN = Arr.join(["ghp", "4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T"], "_");
-
-/** @hime5 h56m.test.repository.repository-services */
-type RepositoryServices =
-  | ChildProcessSpawner.ChildProcessSpawner
-  | FileSystem.FileSystem
-  | Path.Path;
-
-/** @hime5 h56m.test.repository.files */
-type Files = Readonly<Record<string, string>>;
-
-type Repository<Success> = Effect.Effect<Success, PlatformError.PlatformError, RepositoryServices>;
-
-/** @hime5 h56m.test.repository.identity */
-const IDENTITY = [
-  "-c",
-  "user.name=h56m",
-  "-c",
-  "user.email=h56m@example.invalid",
-  "-c",
-  "commit.gpgsign=false",
-];
-
-const gitIn = (root: string, args: readonly string[]): Repository<string> =>
-  Effect.gen(function* run() {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const output = yield* spawner.string(
-      ChildProcess.make("git", [...IDENTITY, ...args], { cwd: root, stdin: "ignore" }),
-    );
-    return Str.trim(output);
-  });
-
-const writeIn = (root: string, files: Files): Repository<void> =>
-  Effect.gen(function* writeAll() {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    yield* Effect.forEach(
-      Rec.toEntries(files),
-      ([name, text]) => fileSystem.writeFileString(path.join(root, name), text),
-      { concurrency: 1, discard: true },
-    );
-  });
-
-const commitIn = (root: string, files: Files): Repository<string> =>
-  writeIn(root, files).pipe(
-    Effect.andThen(gitIn(root, ["add", "-A"])),
-    Effect.andThen(gitIn(root, ["commit", "-q", "-m", "change"])),
-    Effect.andThen(gitIn(root, ["rev-parse", "HEAD"])),
-  );
-
-const git: {
-  (args: readonly string[]): (root: string) => Repository<string>;
-  (root: string, args: readonly string[]): Repository<string>;
-} = Fn.dual(DATA_FIRST_ARITY, gitIn);
-
-const write: {
-  (files: Files): (root: string) => Repository<void>;
-  (root: string, files: Files): Repository<void>;
-} = Fn.dual(DATA_FIRST_ARITY, writeIn);
-
-const commit: {
-  (files: Files): (root: string) => Repository<string>;
-  (root: string, files: Files): Repository<string>;
-} = Fn.dual(DATA_FIRST_ARITY, commitIn);
-
-/** @hime5 h56m.test.repository.empty-repository */
-const emptyRepository: Effect.Effect<
-  string,
-  PlatformError.PlatformError,
-  RepositoryServices | Scope.Scope
-> = Effect.gen(function* emptyRepository() {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "h56m-" });
-  yield* gitIn(root, ["init", "-q", "-b", "main"]);
-  return root;
-});
+import { TOKEN, commitFiles, gitIn, repository, writeFiles } from "./repository.test.fixture.ts";
 
 /** @hime5 h56m.test.detector.watashi */
 const WATASHI = "wt_abcdefghij0123456789";
@@ -221,9 +131,9 @@ const rejectsInvalidRules = Effect.gen(function* rejectsInvalidRules() {
 
 /** @hime5 h56m.test.detector.scans-staged-changes */
 const scansStagedChanges = Effect.gen(function* scansStagedChanges() {
-  const root = yield* emptyRepository;
-  yield* write(root, { "staged.ts": ASSIGNED, "unstaged.ts": ASSIGNED });
-  yield* git(root, ["add", "staged.ts"]);
+  const root = yield* repository({});
+  yield* writeFiles(root, { "staged.ts": ASSIGNED, "unstaged.ts": ASSIGNED });
+  yield* gitIn(root, ["add", "staged.ts"]);
   const detector = yield* makeDetector({ rules: PRESET });
   const found = yield* detector.scanGit({ root, source: { type: "staged" } });
 
@@ -232,9 +142,9 @@ const scansStagedChanges = Effect.gen(function* scansStagedChanges() {
 
 /** @hime5 h56m.test.detector.scans-history-and-trees */
 const scansHistoryAndTrees = Effect.gen(function* scansHistoryAndTrees() {
-  const root = yield* emptyRepository;
-  const base = yield* commit(root, { "old.ts": ASSIGNED });
-  const head = yield* commit(root, { "new.ts": ASSIGNED });
+  const root = yield* repository({});
+  const base = yield* commitFiles(root, { "old.ts": ASSIGNED });
+  const head = yield* commitFiles(root, { "new.ts": ASSIGNED });
   const detector = yield* makeDetector({ rules: PRESET });
   const after = yield* detector.scanGit({
     root,
@@ -250,8 +160,8 @@ const scansHistoryAndTrees = Effect.gen(function* scansHistoryAndTrees() {
 
 /** @hime5 h56m.test.detector.rejects-unknown-revisions */
 const rejectsUnknownRevisions = Effect.gen(function* rejectsUnknownRevisions() {
-  const root = yield* emptyRepository;
-  yield* commit(root, { "a.ts": "export const a = 1;\n" });
+  const root = yield* repository({});
+  yield* commitFiles(root, { "a.ts": "export const a = 1;\n" });
   const detector = yield* makeDetector({ rules: PRESET });
   const error = yield* Effect.flip(
     detector.scanGit({ root, source: { type: "snapshot", revision: "no-such-branch" } }),

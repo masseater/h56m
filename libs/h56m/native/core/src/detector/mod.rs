@@ -12,7 +12,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 use rayon::prelude::*;
 use serde_json::Value;
 use tracing::{Span, info_span};
@@ -22,6 +22,7 @@ use scanner::{Hit, Scanner};
 
 const ALLOW_MARKER: &[u8] = b"h56m:allow";
 const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
+const DIGEST: usize = 64;
 
 static COMPILED: LazyLock<Mutex<HashMap<String, Arc<Scanner>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -122,11 +123,31 @@ fn confidence_of(level: &str) -> Confidence {
     }
 }
 
+fn is_digest(value: &str) -> bool {
+    value.len() == DIGEST
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn digests(ignored: impl IntoIterator<Item = String>) -> Result<HashSet<String>> {
+    let mut digests = HashSet::new();
+    for (index, value) in ignored.into_iter().enumerate() {
+        ensure!(
+            is_digest(&value),
+            "ignoredSecrets[{index}] is not a digest, write the {DIGEST} lowercase hex digits that \
+             follow sha256: in the message of the finding"
+        );
+        digests.insert(value);
+    }
+    Ok(digests)
+}
+
 impl Detector {
     pub fn new(config: &Value, ignored: impl IntoIterator<Item = String>) -> Result<Self> {
         Ok(Self {
             scanner: compile(config)?,
-            ignored: ignored.into_iter().collect(),
+            ignored: digests(ignored)?,
         })
     }
 
@@ -620,6 +641,29 @@ mod tests {
             TOKEN.as_bytes()
         );
         assert_eq!((found[0].line, found[0].column), (2, 6));
+    }
+
+    #[test]
+    fn an_ignored_secret_is_a_digest() {
+        let config = json!({ "rules": [{ "id": "a", "regex": "a" }] });
+        let digest = "87eade6498cc0be3207bf8dbb25e298cf66c568e42fc08e699c36d32faf58791";
+        assert!(Detector::new(&config, [digest.to_owned()]).is_ok());
+        for wrong in [
+            format!("sha256:{digest}"),
+            digest.to_uppercase(),
+            digest[..12].to_owned(),
+            "hunter-2".to_owned(),
+            String::new(),
+        ] {
+            let ignored = [digest.to_owned(), wrong.clone()];
+            let refusal = Detector::new(&config, ignored).err().unwrap().to_string();
+            assert_eq!(
+                refusal,
+                "ignoredSecrets[1] is not a digest, write the 64 lowercase hex digits that follow \
+                 sha256: in the message of the finding",
+                "{wrong}"
+            );
+        }
     }
 
     #[test]

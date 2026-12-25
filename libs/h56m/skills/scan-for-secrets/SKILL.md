@@ -46,9 +46,11 @@ The setup works when this prints one `betterleaks/github-pat` finding. An empty 
 
 Pick `history` with a base for a pre-push hook or a CI job on pushed commits, `staged` for a pre-commit hook, and `snapshot` for a one-time audit of the current files. `scanText({ path, text })` scans a string you already hold, such as a chat message or a generated file; `path` is what path filters and path rules see.
 
-Findings of `scanGit` are sorted by path, line and column, and a secret that several commits add to the same path under the same rule is reported once.
+Findings of `scanGit` are sorted by path, line and column, and a secret that several commits add to the same path under the same rule is reported once. A merge adds only the lines that none of its parents has, so merging `main` into a branch does not report what `main` already held.
 
-From a task or a hook that needs no code, `h56m commits origin/main..HEAD` scans the same range with the rules of the `h56m` key of `vite.config.ts`, honouring `rules`, `overrides`, `ignores`, `filter` and `ignoredSecrets`. In a shallow or partial clone it scans the tree of `HEAD` instead. `h56m staged` scans the staged changes the same way, for a pre-commit hook.
+From a task or a hook that needs no code, `h56m commits origin/main..HEAD` scans the same range with the `h56m` key of `vite.config.ts`, and `h56m staged` scans the staged changes, for a pre-commit hook. Both follow every setting of the key as `h56m` does, the `filter` of a preset and the rules written in Rust included, and report a finding when it is on a line that the changes add.
+
+`A..` is `A..HEAD`, and `h56m commits` alone reads every commit of `HEAD`. When `A` is not in the clone, such as the all-zero id of a first push, every commit of the head is read. `A...B`, an empty argument and a second one are refused.
 
 ### Block the commits a branch adds
 
@@ -136,7 +138,9 @@ A base that does not resolve is skipped without an error. When none resolves, `h
 
 ### HIGH: Scanning history in a shallow clone
 
-`history` reads the parent of each commit. In a shallow or partial clone (`git rev-parse --is-shallow-repository` prints `true`), the scan fails with `An object with id … could not be found`. Fetch the history the range needs, or scan `{ type: "snapshot", revision: "HEAD" }` there and accept that it reports every file, not only the changes.
+`history` compares each commit with its parents. When a commit of the range has lost its parents in a shallow clone, the scan fails with `this shallow clone has no history before commit …, so the lines that the commit adds are unknown. Run git fetch --unshallow`. Fetch the history first, such as with `fetch-depth: 0` of `actions/checkout`. A range that lies in the clone with the parents of its commits is scanned as usual.
+
+In a partial clone, Git first fetches the files that the range needs, so the scan must reach the remote. When it cannot, it fails with `git could not fetch the files that this partial clone lacks`.
 
 ### MEDIUM: Expecting `history` or `staged` to read whole files
 
@@ -156,7 +160,8 @@ To tune which rules run, ignore a known value or exclude paths, read <skill:@r_m
 
 - [makeDetector, chosenIn, scanText and scanGit](../../src/detector.ts)
 - [what a finding holds and which commits a scan reads](../../src/finding.ts)
-- [the commits command](../../src/commits.ts)
+- [the commits and staged commands](../../src/commits.ts)
+- [how a range is read](../../src/range.ts)
 - [the tests of the detector](../../src/detector.boundary.test.ts)
 - [the Git sources](../../native/core/src/scan_git/mod.rs)
 - [the native error messages](../../native/node/src/scan_secrets/mod.rs)

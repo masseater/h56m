@@ -1,5 +1,5 @@
-import { callAddon, traceparent } from "@r_masseater/vpa-lintframe/addon";
-import { Array as Arr, Effect, Option, Record as Rec, Schema, pipe } from "effect";
+import { callAddon } from "@r_masseater/vpa-lintframe/addon";
+import { Array as Arr, Effect, Record as Rec, Schema, pipe } from "effect";
 
 import { engineRulesOf } from "#/engine.ts";
 import type { Chosen, EngineConfig } from "#/engine.ts";
@@ -8,8 +8,9 @@ import type { H56mError } from "#/errors.ts";
 import { FindingSchema } from "#/finding.ts";
 import type { Finding, GitSource } from "#/finding.ts";
 import { native } from "#/native.ts";
-import type { NativeDetector } from "#/native.ts";
+import type { NativeChanges, NativeDetector } from "#/native.ts";
 import type { Plugin } from "#/settings.ts";
+import { withParent } from "#/traced.ts";
 
 /** @hime5 h56m.detector.one-file */
 const ONE_FILE = 1;
@@ -31,8 +32,14 @@ export interface FilesScan {
   readonly paths: readonly string[];
 }
 
+/** @hime5 h56m.detector.changes-scan */
+interface ChangesScan {
+  readonly changes: NativeChanges;
+  readonly paths: readonly string[];
+}
+
 /** @hime5 h56m.detector.git-scan */
-interface GitScan {
+export interface GitScan {
   readonly root: string;
   readonly source: GitSource;
 }
@@ -41,20 +48,9 @@ interface GitScan {
 export interface Detector {
   readonly scanText: (scan: TextScan) => Effect.Effect<readonly Finding[], H56mError>;
   readonly scanFiles: (scan: FilesScan) => Effect.Effect<readonly Finding[], H56mError>;
+  readonly scanChanges: (scan: ChangesScan) => Effect.Effect<readonly Finding[], H56mError>;
   readonly scanGit: (scan: GitScan) => Effect.Effect<readonly Finding[], H56mError>;
 }
-
-type Traced<Input> = Input | (Input & { readonly traceparent: string });
-
-const withParent = <Input extends object>(input: Input): Effect.Effect<Traced<Input>> =>
-  traceparent.pipe(
-    Effect.map(
-      Option.match({
-        onNone: (): Traced<Input> => input,
-        onSome: (value): Traced<Input> => ({ ...input, traceparent: value }),
-      }),
-    ),
-  );
 
 /** @hime5 h56m.detector.native-scan */
 interface NativeScan {
@@ -89,6 +85,17 @@ const scannerOf = (detector: NativeDetector): Detector => ({
       ),
       Effect.withSpan("h56m.scan_files"),
     ),
+  scanChanges: ({ changes, paths }) =>
+    withParent({ paths }).pipe(
+      Effect.flatMap((input) =>
+        run({
+          name: "h56m.changes",
+          files: Arr.length(paths),
+          call: () => detector.scanChanges(changes, input),
+        }),
+      ),
+      Effect.withSpan("h56m.scan_changes"),
+    ),
   scanGit: (scan) =>
     withParent(scan).pipe(
       Effect.flatMap((input) =>
@@ -119,10 +126,8 @@ interface DetectorConfig {
   readonly maxDecodeDepth?: number;
 }
 
-export const makeDetector = ({ rules, ...rest }: DetectorConfig): ReturnType<typeof detectorOf> => {
-  const engine = engineRulesOf(rules);
-  return detectorOf({ ...rest, rules: engine.rules, prefilter: engine.prefilter });
-};
+export const makeDetector = ({ rules, ...rest }: DetectorConfig): ReturnType<typeof detectorOf> =>
+  detectorOf({ ...rest, rules: engineRulesOf(rules) });
 
 export const chosenIn = (name: string, plugin: Plugin): readonly Chosen[] =>
   pipe(

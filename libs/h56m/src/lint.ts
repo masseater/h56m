@@ -1,12 +1,13 @@
 import { toolFailed } from "@r_masseater/vpa";
 import type { mergeOutcomes, installAll, defineTool } from "@r_masseater/vpa";
 import type { defineLinter } from "@r_masseater/vpa-lintframe";
-import { checkNative, encodeInput, isNativeRule } from "@r_masseater/vpa-lintframe/addon";
-import { Array as Arr, Effect, FileSystem, Option, Path, pipe } from "effect";
+import { isNativeRule } from "@r_masseater/vpa-lintframe/addon";
+import type { checkNative } from "@r_masseater/vpa-lintframe/addon";
+import { Array as Arr, Effect, Option, String as Str, pipe } from "effect";
 
-import { detectorOf } from "#/detector.ts";
-import type { FilesScan } from "#/detector.ts";
-import { engineRulesOf } from "#/engine.ts";
+import { makeDetector } from "#/detector.ts";
+import type { Detector } from "#/detector.ts";
+import type { H56mError } from "#/errors.ts";
 import type { Finding as Secret } from "#/finding.ts";
 import type { H56mRule } from "#/rule.ts";
 import type { Own, OwnSchema } from "#/settings.ts";
@@ -29,116 +30,74 @@ type Active = LintGroup["rules"][number];
 
 type ActiveRule<Given> = Omit<Active, "rule"> & Readonly<{ rule: Given }>;
 
-type NativeRule = Parameters<ReturnType<typeof checkNative>>[0]["rule"];
+/** @internal */
+export type NativeChecks = Parameters<ReturnType<typeof checkNative>>[0];
 
-/** @hime5 h56m.lint.read-file */
-interface ReadFile {
-  readonly path: string;
-  readonly text: string;
+/**
+ * @hime5 h56m.lint.place
+ * @internal
+ */
+export interface Place {
+  readonly secrets: (
+    detector: Detector,
+    paths: readonly string[],
+  ) => Effect.Effect<readonly Secret[], H56mError>;
+  readonly native: (
+    rules: NativeChecks,
+    paths: readonly string[],
+  ) => Effect.Effect<readonly Finding[], ToolError, ToolServices>;
 }
 
-/** @hime5 h56m.lint.data-rule */
-type DataRule = ActiveRule<H56mRule>;
+/** @hime5 h56m.lint.short-commit */
+const SHORT_COMMIT = 12;
 
-const isDataRule = (active: Active): active is DataRule => !isNativeRule(active.rule);
+const isDataRule = (active: Active): active is ActiveRule<H56mRule> => !isNativeRule(active.rule);
 
-const isNativeActive = (active: Active): active is ActiveRule<NativeRule> =>
+const isNativeActive = (active: Active): active is NativeChecks[number] =>
   isNativeRule(active.rule);
+
+/** @internal */
+export const inCommit = (message: string, commit: string | undefined): string =>
+  pipe(
+    Option.fromNullishOr(commit),
+    Option.map((id) => `${message} (commit ${Str.takeLeft(id, SHORT_COMMIT)})`),
+    Option.getOrElse(() => message),
+  );
 
 const findingOf = (secret: Secret): Finding => ({
   rule: secret.rule,
   file: secret.path,
   line: secret.line,
   column: secret.column,
-  message: `${secret.description} sha256:${secret.digest}`,
+  message: inCommit(`${secret.description} sha256:${secret.digest}`, secret.commit),
 });
 
-const isRegularFile = (file: string): Effect.Effect<boolean, never, FileSystem.FileSystem> =>
-  Effect.gen(function* regular() {
-    const fs = yield* FileSystem.FileSystem;
-    const linked = yield* fs.readLink(file).pipe(Effect.option);
-    const info = yield* fs.stat(file).pipe(Effect.option);
-    return Option.isNone(linked) && Option.exists(info, ({ type }) => type === "File");
-  });
-
-const readIn =
-  (root: string) =>
-  (
-    path: string,
-  ): Effect.Effect<readonly ReadFile[], ToolError, FileSystem.FileSystem | Path.Path> =>
-    Effect.gen(function* read() {
-      const fs = yield* FileSystem.FileSystem;
-      const join = yield* Path.Path;
-      const file = join.join(root, path);
-      const regular = yield* isRegularFile(file);
-      if (!regular) {
-        return [];
-      }
-      const bytes = yield* fs.readFile(file);
-      return [{ path, text: new TextDecoder().decode(bytes) }];
-    });
-
-const scanData = (
-  files: FilesScan,
-  rules: readonly DataRule[],
-  settings: Own,
-): Effect.Effect<readonly Finding[], ToolError> =>
-  Arr.match(rules, {
-    onEmpty: () => Effect.succeed<readonly Finding[]>([]),
-    onNonEmpty: () => {
-      const engine = engineRulesOf(
-        pipe(
-          rules,
-          Arr.map(({ id, rule }) => ({ id, rule })),
-        ),
-      );
-      return detectorOf({
-        rules: engine.rules,
-        prefilter: engine.prefilter,
-        filter: settings.filter ?? "",
-        ignoredSecrets: settings.ignoredSecrets ?? [],
-      }).pipe(
-        Effect.flatMap((detector) => detector.scanFiles(files)),
-        Effect.mapBoth({ onFailure: toolFailed("h56m"), onSuccess: Arr.map(findingOf) }),
-      );
-    },
-  });
-
-const scanNative = (
-  root: string,
-  paths: readonly string[],
-  rules: readonly ActiveRule<NativeRule>[],
-): Effect.Effect<readonly Finding[], ToolError, ToolServices> =>
-  Arr.match(rules, {
-    onEmpty: () => Effect.succeed<readonly Finding[]>([]),
-    onNonEmpty: () =>
-      Effect.forEach(paths, readIn(root), { concurrency: 1 }).pipe(
-        Effect.map(Arr.flatten),
-        Effect.flatMap((files) => encodeInput({ root, files, read: {} })),
-        Effect.flatMap((input) => Effect.forEach(rules, checkNative(input), { concurrency: 1 })),
-        Effect.map(Arr.flatten),
-      ),
-  });
-
 const lintGroup =
-  (root: string, settings: Own) =>
+  (place: Place, settings: Own) =>
   ({ files, rules }: LintGroup): Effect.Effect<readonly Finding[], ToolError, ToolServices> => {
-    const data = pipe(rules, Arr.filter(isDataRule));
-    const native = pipe(rules, Arr.filter(isNativeActive));
-    return Effect.all(
-      [scanData({ root, paths: files }, data, settings), scanNative(root, files, native)],
-      {
-        concurrency: 1,
-      },
-    ).pipe(Effect.map(Arr.flatten));
+    const secrets = Arr.match(pipe(rules, Arr.filter(isDataRule)), {
+      onEmpty: () => Effect.succeed<readonly Finding[]>([]),
+      onNonEmpty: (chosen) =>
+        makeDetector({
+          rules: chosen,
+          filter: settings.filter ?? "",
+          ignoredSecrets: settings.ignoredSecrets ?? [],
+        }).pipe(
+          Effect.flatMap((detector) => place.secrets(detector, files)),
+          Effect.mapBoth({ onFailure: toolFailed("h56m"), onSuccess: Arr.map(findingOf) }),
+        ),
+    });
+    const native = Arr.match(pipe(rules, Arr.filter(isNativeActive)), {
+      onEmpty: () => Effect.succeed<readonly Finding[]>([]),
+      onNonEmpty: (chosen) => place.native(chosen, files),
+    });
+    return Effect.all([secrets, native], { concurrency: 1 }).pipe(Effect.map(Arr.flatten));
   };
 
 /** @internal */
-export const lint = ({
-  root,
-  groups,
-  settings,
-}: LintCall): Effect.Effect<readonly Finding[], ToolError, ToolServices> =>
-  Effect.forEach(groups, lintGroup(root, settings), { concurrency: 1 }).pipe(
-    Effect.map(Arr.flatten),
-  );
+export const lintAt =
+  (place: Place) =>
+  ({ groups, settings }: LintCall): Effect.Effect<readonly Finding[], ToolError, ToolServices> =>
+    Effect.forEach(groups, lintGroup(place, settings), { concurrency: 1 }).pipe(
+      Effect.map(Arr.flatten),
+    );
