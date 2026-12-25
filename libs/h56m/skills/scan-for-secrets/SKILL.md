@@ -28,7 +28,7 @@ const program = makeDetector({ rules: chosenIn("betterleaks", betterleaks()) }).
 
 const findings = await Effect.runPromise(program);
 // [{ rule: "betterleaks/github-pat", path: "src/config.ts", line: 1, column: 12, endLine: 1,
-//    endColumn: 51, confidence: "high", secret: "ghp_…", digest: "87eade64…", encoded: false }]
+//    endColumn: 51, confidence: "high", secret: <redacted>, digest: "87eade64…", encoded: false }]
 ```
 
 The setup works when this prints one `betterleaks/github-pat` finding. `path` is what path filters and path rules see.
@@ -75,12 +75,12 @@ Treat a failure as a failed check. Code that turns an `H56mError` into "no findi
 
 ## Common Mistakes
 
-### Printing `finding.secret`
+### Printing the value of a finding
 
 Wrong:
 
 ```ts
-console.error(`${finding.path}:${finding.line} ${finding.secret}`);
+console.error(`${finding.path}:${finding.line} ${Redacted.value(finding.secret)}`);
 ```
 
 Right:
@@ -89,7 +89,7 @@ Right:
 console.error(`${finding.path}:${finding.line} ${finding.rule} sha256:${finding.digest}`);
 ```
 
-`secret` is the raw value. Printed to a terminal or a CI log, the scan leaks what it was meant to stop. `digest` is the lowercase SHA-256 hex of the secret, enough to identify it and the value `ignoredSecrets` takes.
+`secret` is a `Redacted` of Effect, so a finding that is logged or turned into JSON shows `<redacted>`. `Redacted.value(finding.secret)` takes the value out for a program that compares it or cuts it from the text. Printed to a terminal or a CI log, the scan leaks what it was meant to stop. `digest` is the lowercase SHA-256 hex of the secret, enough to identify it and the value `ignoredSecrets` takes.
 
 ### HIGH: Running `h56m commits` in a shallow clone
 
@@ -107,7 +107,7 @@ The task is done when:
 
 1. A scan of a text that holds a known token (build it from parts, as above) returns a finding with the expected `rule`, and a clean text returns `[]`.
 2. Your code reports a failure of the scan as a failure.
-3. Nothing your code prints contains `finding.secret`.
+3. Nothing your code prints or saves holds the value of a finding.
 
 To tune which rules run, ignore a known value or exclude paths, read <skill:@r_masseater/h56m#configure-secret-rules>.
 

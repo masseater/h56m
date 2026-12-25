@@ -8,6 +8,7 @@ import {
   Path,
   Predicate,
   Record,
+  Redacted,
   Schema,
   String as Str,
   pipe,
@@ -94,8 +95,10 @@ const keyOf = (found: Expected): string => {
   return `${found.rule}|${found.secret}|${String(found.line)}:${String(found.column)}-${String(found.endLine)}:${String(found.endColumn)}`;
 };
 
+const secretOf = ({ secret }: Finding): string => Redacted.value(secret);
+
 const isPathOnly = (found: Finding): boolean =>
-  Str.isEmpty(found.secret) && found.line === FIRST_LINE && found.endColumn === NOWHERE;
+  Str.isEmpty(secretOf(found)) && found.line === FIRST_LINE && found.endColumn === NOWHERE;
 
 const shiftOf = (scan: Scan): number => Math.max(scan.startLine, FIRST_LINE) - FIRST_LINE;
 
@@ -117,7 +120,7 @@ const expectedOf =
     }
     return {
       rule: found.rule,
-      secret: found.secret,
+      secret: secretOf(found),
       line: found.line + shiftOf(scan),
       column: found.column + offsetOn(scan, found.line),
       endLine: found.endLine + shiftOf(scan),

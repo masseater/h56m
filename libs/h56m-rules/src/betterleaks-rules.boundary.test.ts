@@ -9,6 +9,7 @@ import {
   Option,
   Path,
   Record,
+  Redacted,
   Schema,
   String as Str,
   pipe,
@@ -115,15 +116,12 @@ const isolatedRules = (test: RuleTest): readonly Chosen[] =>
     Option.toArray,
   );
 
-const secretsOf = (
-  rule: string,
-  found: readonly { readonly rule: string; readonly secret: string }[],
-): readonly string[] =>
+const secretsOf = (rule: string, found: readonly Finding[]): readonly string[] =>
   Arr.sort(
     pipe(
       found,
       Arr.filter((each) => each.rule === rule),
-      Arr.map((each) => each.secret),
+      Arr.map((each) => Redacted.value(each.secret)),
     ),
     Str.Order,
   );

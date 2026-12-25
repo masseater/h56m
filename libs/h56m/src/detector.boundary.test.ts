@@ -1,6 +1,8 @@
+import { inspect } from "node:util";
+
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
-import { Array as Arr, Effect, Record as Rec, pipe } from "effect";
+import { Array as Arr, Effect, Record as Rec, Redacted, Schema, pipe } from "effect";
 import { expect } from "vite-plus/test";
 
 import { H56mError } from "#/errors.ts";
@@ -68,12 +70,25 @@ const usesUpstreamRules = Effect.gen(function* usesUpstreamRules() {
     column: 12,
     endLine: 1,
     endColumn: 51,
-    secret: TOKEN,
     confidence: "medium",
     encoded: false,
   });
+  expect(Redacted.value(finding.secret)).toBe(TOKEN);
   expect(finding).not.toHaveProperty("commit");
   expect(finding.digest).toMatch(/^[0-9a-f]{64}$/u);
+});
+
+const jsonOf = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+/** @hime5 h56m.test.detector.hides-the-value */
+const hidesTheValue = Effect.gen(function* hidesTheValue() {
+  const finding = yield* onlyFinding(ASSIGNED);
+  const json = yield* jsonOf(finding);
+
+  for (const text of [inspect(finding), json]) {
+    expect(text).toContain("<redacted>");
+    expect(text).not.toContain(TOKEN);
+  }
 });
 
 /** @hime5 h56m.test.detector.finds-nothing-in-plain-text */
@@ -165,9 +180,9 @@ const scansTextAlone = Effect.gen(function* scansTextAlone() {
 });
 
 layer(nodeServicesLayer)("scanning text", (it) => {
-  it.effect("offers the scan of a text and no other", () => scansTextAlone, TIMEOUT);
-
   it.effect("uses the rules it is given", () => usesUpstreamRules, TIMEOUT);
+
+  it.effect("hides the value when a finding is printed", () => hidesTheValue, TIMEOUT);
 
   it.effect("finds nothing in plain text", () => findsNothingInPlainText, TIMEOUT);
 
@@ -178,6 +193,10 @@ layer(nodeServicesLayer)("scanning text", (it) => {
   it.effect("skips ignored digests", () => skipsIgnoredDigests, TIMEOUT);
 
   it.effect("filters by path", () => filtersByPath, TIMEOUT);
+});
+
+layer(nodeServicesLayer)("building a detector", (it) => {
+  it.effect("offers the scan of a text and no other", () => scansTextAlone, TIMEOUT);
 
   it.effect("rejects an invalid rule", () => rejectsInvalidRules, TIMEOUT);
 
@@ -187,5 +206,5 @@ layer(nodeServicesLayer)("scanning text", (it) => {
     TIMEOUT,
   );
 
-  it.effect("scans with a rule picked by its id", () => scansWithAPickedRule, TIMEOUT);
+  it.effect("takes a rule picked by its id", () => scansWithAPickedRule, TIMEOUT);
 });

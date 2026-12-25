@@ -11,6 +11,7 @@ import {
   Option,
   Predicate,
   Record as Rec,
+  Redacted,
   Schema,
   String as Str,
   pipe,
@@ -335,7 +336,7 @@ layer(nodeServicesLayer)("skill task: scan-for-secrets, rejected solutions", (it
       Effect.gen(function* withValue() {
         const checker = checkedWith(
           EVERY_RULE,
-          (finding) => `${placeOf(finding)} ${finding.secret}`,
+          (finding) => `${placeOf(finding)} ${Redacted.value(finding.secret)}`,
         );
         const message = yield* messageOf(gradeChecker(checker));
 
