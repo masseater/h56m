@@ -106,7 +106,7 @@ export default defineConfig({
 });
 ```
 
-`filter` is a Betterleaks expression evaluated for each finding; when it is true, the finding is dropped. It sees `attributes["path"]`, `finding["secret"]`, `finding.line` (the whole line), `finding["match"]` (the text the regex matched), `finding["rule_id"]` and `finding["captures"]["name"]` for named groups. Regular expressions go between backticks inside the expression. Useful functions are `matchesAny(text, [patterns])`, `containsAny(text, [words])`, `startsWithAny(text, [prefixes])`, `entropy(text)` and `len(value)`, combined with `||`, `&&` and `!`.
+`filter` is a Betterleaks expression evaluated for each finding; when it is true, the finding is dropped. It sees `attributes["path"]` (empty for the message of a commit), `finding["secret"]`, `finding.line` (the whole line), `finding["match"]` (the text the regex matched), `finding["rule_id"]` and `finding["captures"]["name"]` for named groups. Regular expressions go between backticks inside the expression. Useful functions are `matchesAny(text, [patterns])`, `containsAny(text, [words])`, `startsWithAny(text, [prefixes])`, `entropy(text)` and `len(value)`, combined with `||`, `&&` and `!`.
 
 h56m gives the answer Betterleaks gives, or refuses the expression when it loads the rules. It refuses what it does not support (`|`, `..`, `^`, `not in`, maps, `hasPrefix` and other functions), a comparison of a text with a number, and a value that can be missing, and the message names what to write, such as `x ?? y to give a value for nil`. A group that matched nothing is `""`. When an expression fails on one finding, such as `1 % 0`, the finding stays and a warning is logged.
 

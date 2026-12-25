@@ -7,7 +7,7 @@ A secret scanner for a [Vite+](https://viteplus.dev) repository that finds leake
 ## Core Concepts
 
 - **Rule**: a pattern for one kind of secret. The scanner has none, so they come from plugins or your own.
-- **Finding**: a secret in a tracked file or in a line that a commit adds.
+- **Finding**: a secret in a tracked file, in a line that a commit adds or in the message of a commit.
 - **Ignored secret**: a value the repository has accepted, listed under `ignoredSecrets`.
 
 ## Usage
@@ -39,7 +39,7 @@ vp exec h56m commits origin/main..HEAD
 vp exec h56m staged
 ```
 
-`h56m` checks the files of the repository. `h56m commits <range>` checks the lines that the commits of the range add, for a pre-push hook or a CI job. `h56m staged` checks the lines that the staged changes add, for a pre-commit hook. All three follow the same settings. `h56m commits` needs the parents of every commit in the range, so fetch them in a shallow clone.
+`h56m` checks the files of the repository. `h56m commits <range>` checks the lines that the commits of the range add and the messages of those commits, for a pre-push hook or a CI job. `h56m staged` checks the lines that the staged changes add, for a pre-commit hook. All three follow the same settings. `h56m commits` needs the parents of every commit in the range, so fetch them in a shallow clone.
 
 ## Skills
 

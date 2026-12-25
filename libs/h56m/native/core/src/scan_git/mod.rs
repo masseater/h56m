@@ -55,10 +55,16 @@ pub struct ChangedText {
     pub commit: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Message {
+    pub commit: String,
+    pub text: String,
+}
+
 pub struct Changes {
     repository: gix::ThreadSafeRepository,
     all: Vec<Change>,
-    commits: Option<usize>,
+    commits: Option<Vec<ObjectId>>,
 }
 
 type Parents = HashMap<ObjectId, Vec<ObjectId>>;
@@ -229,7 +235,7 @@ fn history(
     shared: &gix::ThreadSafeRepository,
     bases: &[String],
     head: &str,
-) -> Result<(Vec<Change>, usize)> {
+) -> Result<(Vec<Change>, Vec<ObjectId>)> {
     let repository = shared.to_thread_local();
     let head = commit_of(&repository, head)?;
     let base = bases
@@ -271,7 +277,7 @@ fn history(
             }
         }
     }
-    Ok((changes, commits.len()))
+    Ok((changes, commits))
 }
 
 const fn uncommitted(version: Version) -> Change {
@@ -495,8 +501,24 @@ impl Changes {
     }
 
     #[must_use]
-    pub const fn commits(&self) -> Option<usize> {
+    pub fn commits(&self) -> Option<usize> {
+        self.commits.as_ref().map(Vec::len)
+    }
+
+    pub fn messages(&self) -> Result<Vec<Message>> {
+        let _span = info_span!("h56m.commit_messages", "h56m.commits" = self.commits()).entered();
+        let repository = self.repository.to_thread_local();
         self.commits
+            .iter()
+            .flatten()
+            .map(|commit| {
+                Ok(Message {
+                    commit: commit.to_string(),
+                    text: String::from_utf8_lossy(repository.find_commit(*commit)?.message_raw()?)
+                        .into_owned(),
+                })
+            })
+            .collect()
     }
 
     fn each<T: Send>(
@@ -589,7 +611,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::GitSource;
+    use super::{Changes, GitSource, Message};
     use crate::detector::Detector;
     use crate::finding::digest_of;
 
@@ -922,6 +944,39 @@ mod tests {
             bases: Vec::new(),
             head: "HEAD".to_owned(),
         }
+    }
+
+    #[test]
+    fn a_message_is_read_in_any_encoding_and_only_commits_have_one() {
+        let (directory, base) = repository();
+        let root = directory.path();
+        std::fs::write(root.join("message"), b"caf\xe9\n\nbody\n").unwrap();
+        let latin = "i18n.commitEncoding=ISO-8859-1";
+        git(
+            root,
+            &[
+                "-c",
+                latin,
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-F",
+                "message",
+            ],
+        );
+        let history = GitSource::History {
+            bases: vec![base],
+            head: "HEAD".to_owned(),
+        };
+        let messages = |source| Changes::read(root, source).unwrap().messages().unwrap();
+        assert_eq!(
+            messages(&history),
+            [Message {
+                commit: git(root, &["rev-parse", "HEAD"]),
+                text: "caf\u{fffd}\n\nbody\n".to_owned(),
+            }]
+        );
+        assert_eq!(messages(&GitSource::Staged), []);
     }
 
     #[test]

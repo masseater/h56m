@@ -5,7 +5,7 @@ description: Use when TypeScript code must look for leaked secrets with @r_masse
 
 # scan-for-secrets
 
-h56m is a secret scanner whose engine runs in a native addon. From the command line, `h56m` checks the files of the repository and `h56m commits <range>` checks the lines that the commits of a range add. From code, `makeDetector` builds a detector from rules, and the detector scans either a string (`scanText`) or a Git repository (`scanGit`). Both return Effect values that fail with `H56mError`.
+h56m is a secret scanner whose engine runs in a native addon. From the command line, `h56m` checks the files of the repository and `h56m commits <range>` checks the lines that the commits of a range add and the messages of those commits. From code, `makeDetector` builds a detector from rules, and the detector scans either a string (`scanText`) or a Git repository (`scanGit`). Both return Effect values that fail with `H56mError`.
 
 ## Setup
 
@@ -49,6 +49,8 @@ Pick `history` with a base for a pre-push hook or a CI job on pushed commits, `s
 Findings of `scanGit` are sorted by path, line and column, and a secret that several commits add to the same path under the same rule is reported once. A merge adds only the lines that none of its parents has, so merging `main` into a branch does not report what `main` already held.
 
 From a task or a hook that needs no code, `h56m commits origin/main..HEAD` scans the same range with the `h56m` key of `vite.config.ts`, and `h56m staged` scans the staged changes, for a pre-commit hook. Both follow every setting of the key as `h56m` does, the `filter` of a preset and the rules written in Rust included, and report a finding when it is on a line that the changes add.
+
+`h56m commits` also reports a secret in the message of a commit, at a place such as `コミット 48c5256a1b2c の文:3:8`, because a squash merge copies the messages of a branch to `main`. A message has no path, so `ignores` and `overrides` do not apply to it and a filter sees an empty `attributes["path"]`. Rewrite the commit to take the secret out.
 
 `A..` is `A..HEAD`, and `h56m commits HEAD` reads every commit of `HEAD`. When `A` is not in the clone, such as the all-zero id of a first push, every commit of the head is read. `h56m commits` without a range, `A...B`, an empty argument and a second one are refused.
 

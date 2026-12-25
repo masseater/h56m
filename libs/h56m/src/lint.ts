@@ -57,10 +57,13 @@ const isNativeActive = (active: Active): active is NativeChecks[number] =>
   isNativeRule(active.rule);
 
 /** @internal */
+export const shortCommit: (commit: string) => string = Str.takeLeft(SHORT_COMMIT);
+
+/** @internal */
 export const inCommit = (message: string, commit: string | undefined): string =>
   pipe(
     Option.fromNullishOr(commit),
-    Option.map((id) => `${message} (commit ${Str.takeLeft(id, SHORT_COMMIT)})`),
+    Option.map((id) => `${message} (commit ${shortCommit(id)})`),
     Option.getOrElse(() => message),
   );
 

@@ -51,6 +51,11 @@ pub struct PathsInput {
     pub traceparent: Option<String>,
 }
 
+#[napi(object)]
+pub struct MessagesInput {
+    pub traceparent: Option<String>,
+}
+
 #[napi]
 pub struct GitChanges {
     changes: Changes,
@@ -95,6 +100,15 @@ impl GitChanges {
         let _entered = span.enter();
         let paths = paths.iter().map(String::as_str).collect();
         to_value(&self.changes.texts(&paths).map_err(failed)?)
+    }
+
+    #[napi]
+    pub fn messages(&self, input: MessagesInput) -> Result<Value> {
+        let MessagesInput { traceparent } = input;
+        let span = info_span!("h56m.messages");
+        telemetry::adopt(&span, traceparent.as_deref());
+        let _entered = span.enter();
+        to_value(&self.changes.messages().map_err(failed)?)
     }
 }
 
