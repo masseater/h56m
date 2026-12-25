@@ -12,12 +12,13 @@ import {
   Path,
   Record as Rec,
   String as Str,
+  Struct,
   pipe,
 } from "effect";
 
 import { definePlugin, defineRule, h56m, nativePlugin } from "./index.ts";
 import { linter } from "./linter.ts";
-import { IDENTITY, LEAK } from "./repository.test.fixture.ts";
+import { IDENTITY, LEAK, TOKEN } from "./repository.test.fixture.ts";
 import type { Files, FixtureServices } from "./repository.test.fixture.ts";
 
 type H56mSettings = (typeof linter)["settings"]["Type"];
@@ -125,6 +126,33 @@ const reportsSecrets = Effect.gen(function* reportsSecrets() {
   deepStrictEqual(outcome.rules, ONE);
 });
 
+/** @hime5 h56m.test.linter.placed */
+const PLACED = {
+  "a.json": `{"a":"${TOKEN}","b":"${TOKEN}"}\n`,
+  "b.md": `値は「${TOKEN}」と 🔑 ${TOKEN} です。\n`,
+  "c.pem": "BEGIN KEY\nabc\nEND KEY\n",
+};
+
+/** @hime5 h56m.test.linter.marks-the-found-value */
+const marksTheFoundValue = Effect.gen(function* marksTheFoundValue() {
+  const root = yield* repository(PLACED);
+  const key = defineRule({ meta: { description: "A key" }, regex: "(?s)BEGIN KEY.*?END KEY" });
+  const outcome = yield* checked(root, {
+    plugins: { local: definePlugin({ rules: { "github-pat": github, key } }) },
+    rules: { "local/github-pat": "error", "local/key": "error" },
+  });
+
+  const marked = pipe(outcome.findings, Arr.map(Struct.pick(["file", "column", "length"])));
+
+  deepStrictEqual(marked, [
+    { file: "a.json", column: 7, length: 40 },
+    { file: "a.json", column: 54, length: 40 },
+    { file: "b.md", column: 4, length: 40 },
+    { file: "b.md", column: 50, length: 40 },
+    { file: "c.pem", column: 1 },
+  ]);
+});
+
 /** @hime5 h56m.test.linter.folds-overrides-and-ignores */
 const foldsOverridesAndIgnores = Effect.gen(function* foldsOverridesAndIgnores() {
   const root = yield* repository(FILES);
@@ -185,6 +213,41 @@ const refusesUnknownRules = Effect.gen(function* refusesUnknownRules() {
   assertTrue(Str.includes("local/none")(error.message));
 });
 
+/** @hime5 h56m.test.linter.unreadable */
+const UNREADABLE = [
+  {
+    broken: { ...github, components: [{ rule: github, within: "5 lines" }] },
+    said: 'local/broken: within "5 lines" is not a distance, write digits and L for lines',
+  },
+  {
+    broken: { ...github, valueGroup: 3 },
+    said: "local/broken: valueGroup 3 is not a capture group of the regex, write a number up to 0",
+  },
+];
+
+/** @hime5 h56m.test.linter.refuses-rules-it-cannot-read */
+const refusesUnreadableRules = Effect.gen(function* refusesUnreadableRules() {
+  const root = yield* repository(FILES);
+  const refusals = yield* Effect.forEach(
+    UNREADABLE,
+    ({ broken, said }) =>
+      checked(root, {
+        plugins: { local: definePlugin({ rules: { broken } }) },
+        rules: { "local/broken": "error" },
+      }).pipe(
+        Effect.flip,
+        Effect.map(({ message }) => ({ message, said })),
+      ),
+    { concurrency: 1 },
+  );
+  const wrong = pipe(
+    refusals,
+    Arr.filter(({ message, said }) => !Str.includes(said)(message)),
+  );
+
+  deepStrictEqual(wrong, []);
+});
+
 /** @hime5 h56m.test.linter.fails-without-rules */
 const failsWithoutRules = Effect.gen(function* failsWithoutRules() {
   const root = yield* repository({ ...FILES, "vite.config.ts": "export default { h56m: {} };\n" });
@@ -229,6 +292,12 @@ layer(nodeServicesLayer)("h56m linter", (it) => {
   );
 
   it.effect(
+    "marks a found value from its start to its end",
+    () => marksTheFoundValue.pipe(Effect.scoped),
+    TIMEOUT,
+  );
+
+  it.effect(
     "folds overrides and ignores",
     () => foldsOverridesAndIgnores.pipe(Effect.scoped),
     TIMEOUT,
@@ -241,16 +310,24 @@ layer(nodeServicesLayer)("h56m linter", (it) => {
   );
 
   it.effect(
+    "runs a rule written in Rust next to the data rules",
+    () => runsRustRules.pipe(Effect.scoped),
+    NATIVE_TIMEOUT,
+  );
+});
+
+layer(nodeServicesLayer)("h56m linter, wrong settings", (it) => {
+  it.effect(
     "refuses a rule id no plugin has",
     () => refusesUnknownRules.pipe(Effect.scoped),
     TIMEOUT,
   );
 
-  it.effect("fails when no rule is enabled", () => failsWithoutRules.pipe(Effect.scoped), TIMEOUT);
-
   it.effect(
-    "runs a rule written in Rust next to the data rules",
-    () => runsRustRules.pipe(Effect.scoped),
-    NATIVE_TIMEOUT,
+    "refuses a rule it cannot read, with the id of the rule",
+    () => refusesUnreadableRules.pipe(Effect.scoped),
+    TIMEOUT,
   );
+
+  it.effect("fails when no rule is enabled", () => failsWithoutRules.pipe(Effect.scoped), TIMEOUT);
 });

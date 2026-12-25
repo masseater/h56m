@@ -155,6 +155,19 @@ fn check_patterns(rule: &RuleConfig) -> Result<()> {
                 .with_context(|| format!("{}: invalid regex {pattern:?}", rule.id))?;
         }
     }
+    if rule.value_group > 0 {
+        let groups = pattern::parse(&pattern::translated(&rule.regex)?)?
+            .properties()
+            .explicit_captures_len();
+        if rule.value_group > groups {
+            bail!(
+                "{}: valueGroup {} is not a capture group of the regex, write a number up to \
+                 {groups}",
+                rule.id,
+                rule.value_group
+            );
+        }
+    }
     Ok(())
 }
 

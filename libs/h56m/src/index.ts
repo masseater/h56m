@@ -16,7 +16,7 @@ const H56M: ReturnType<typeof defineTool<"h56m", Frame["settings"]["Type"], unkn
   commands: {
     commits: {
       description:
-        "Scans the lines that the commits of a range add; the argument is a range such as origin/main..HEAD",
+        "Scans the lines that the commits of a range add, and their messages; the argument is a range such as origin/main..HEAD",
       run: commitsCheck,
     },
     staged: {

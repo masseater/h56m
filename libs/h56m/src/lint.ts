@@ -3,10 +3,11 @@ import type { mergeOutcomes, installAll, defineTool } from "@r_masseater/vpa";
 import type { defineLinter } from "@r_masseater/vpa-lintframe";
 import { isNativeRule } from "@r_masseater/vpa-lintframe/addon";
 import type { checkNative } from "@r_masseater/vpa-lintframe/addon";
-import { Array as Arr, Effect, Option, String as Str, pipe } from "effect";
+import { Array as Arr, Boolean as Bool, Effect, Option, String as Str, pipe } from "effect";
 
-import { makeDetector } from "#/detector.ts";
+import { detectorOf } from "#/detector.ts";
 import type { Detector } from "#/detector.ts";
+import { engineRulesOf } from "#/engine.ts";
 import type { H56mError } from "#/errors.ts";
 import type { Finding as Secret } from "#/finding.ts";
 import type { H56mRule } from "#/rule.ts";
@@ -57,18 +58,31 @@ const isNativeActive = (active: Active): active is NativeChecks[number] =>
   isNativeRule(active.rule);
 
 /** @internal */
+export const shortCommit: (commit: string) => string = Str.takeLeft(SHORT_COMMIT);
+
+/** @internal */
 export const inCommit = (message: string, commit: string | undefined): string =>
   pipe(
     Option.fromNullishOr(commit),
-    Option.map((id) => `${message} (commit ${Str.takeLeft(id, SHORT_COMMIT)})`),
+    Option.map((id) => `${message} (commit ${shortCommit(id)})`),
     Option.getOrElse(() => message),
   );
+
+/** @hime5 h56m.lint.end-column */
+const END_COLUMN = 1;
+
+const lengthOf = ({ line, column, endLine, endColumn }: Secret): Pick<Finding, "length"> =>
+  Bool.match(line === endLine, {
+    onFalse: () => ({}),
+    onTrue: () => ({ length: endColumn - column + END_COLUMN }),
+  });
 
 const findingOf = (secret: Secret): Finding => ({
   rule: secret.rule,
   file: secret.path,
   line: secret.line,
   column: secret.column,
+  ...lengthOf(secret),
   message: inCommit(`${secret.description} sha256:${secret.digest}`, secret.commit),
 });
 
@@ -78,8 +92,8 @@ const lintGroup =
     const secrets = Arr.match(pipe(rules, Arr.filter(isDataRule)), {
       onEmpty: () => Effect.succeed<readonly Finding[]>([]),
       onNonEmpty: (chosen) =>
-        makeDetector({
-          rules: chosen,
+        detectorOf({
+          rules: engineRulesOf(chosen),
           filter: settings.filter ?? "",
           ignoredSecrets: settings.ignoredSecrets ?? [],
         }).pipe(

@@ -2,13 +2,13 @@
 
 ![Logo](https://raw.githubusercontent.com/masseater/h56m/main/logo.svg)
 
-The rules of [Betterleaks](https://betterleaks.com) as a plugin of the `@r_masseater/h56m` secret scanner, so that a [Vite+](https://viteplus.dev) repository reports the tokens and keys that Betterleaks knows. The rule format is the one that [gitleaks](https://gitleaks.io) users know.
+The rules of [Betterleaks](https://betterleaks.com) and two for keys that they do not find, as plugins of the `@r_masseater/h56m` secret scanner, so that a [Vite+](https://viteplus.dev) repository reports leaked tokens and keys. The rule format is the one that [gitleaks](https://gitleaks.io) users know.
 
 ## Core Concepts
 
-- **Plugin**: `betterleaks`, the Betterleaks rule set in the shape the scanner reads.
-- **Rule id**: `betterleaks/<rule>`, which turns each rule on or off on its own.
-- **Config function**: `recommended()` registers the plugin and turns every rule on.
+- **Plugin**: `betterleaks`, the Betterleaks rule set in the shape the scanner reads, or `practices`, the rules of this package.
+- **Rule id**: `betterleaks/<rule>` or `practices/<rule>`, which turns each rule on or off on its own.
+- **Config function**: `recommended()` registers both plugins and turns every rule on.
 
 ## Usage
 
@@ -34,7 +34,14 @@ export default defineConfig({
 });
 ```
 
-`recommended()` adds the plugin `betterleaks` and turns every one of its rules on as `betterleaks/<rule>`, such as `betterleaks/github-pat`. `betterleaks()` returns the plugin, for `makeDetector` and `plugins`.
+`recommended()` adds both plugins and turns every one of their rules on, such as `betterleaks/github-pat`. `betterleaks()` and `practices()` return one plugin each, for `makeDetector` and `plugins`.
+
+| Rule                             | What it reports                                                                                                                                          |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `practices/authorization-header` | A value of 20 characters or more after a scheme such as `Bearer` in an `Authorization` header                                                            |
+| `practices/japanese-label`       | A value of 16 characters or more after a colon or `=` that follows the Japanese word for token, key, API key, access key, secret key, secret or password |
+
+Both stay silent on a variable, on a sample or a name made of words such as `<token>`, `YOUR_ACCESS_TOKEN` or `process.env.API_TOKEN`, and on a value cut short with `...`. `practices/japanese-label` stays silent after the word for a public key. A token that a Betterleaks rule knows is reported by that rule alone.
 
 ## Skills
 

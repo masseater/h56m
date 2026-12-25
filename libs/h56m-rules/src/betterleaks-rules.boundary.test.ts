@@ -9,6 +9,7 @@ import {
   Option,
   Path,
   Record,
+  Redacted,
   Schema,
   String as Str,
   pipe,
@@ -22,7 +23,7 @@ type Chosen = ReturnType<typeof chosenIn>[number];
 type Detector = Effect.Success<ReturnType<typeof makeDetector>>;
 
 type Finding = Effect.Success<
-  ReturnType<Effect.Success<ReturnType<typeof makeDetector>>["scanGit"]>
+  ReturnType<Effect.Success<ReturnType<typeof makeDetector>>["scanText"]>
 >[number];
 
 type H56mError = Effect.Error<ReturnType<typeof makeDetector>>;
@@ -115,15 +116,12 @@ const isolatedRules = (test: RuleTest): readonly Chosen[] =>
     Option.toArray,
   );
 
-const secretsOf = (
-  rule: string,
-  found: readonly { readonly rule: string; readonly secret: string }[],
-): readonly string[] =>
+const secretsOf = (rule: string, found: readonly Finding[]): readonly string[] =>
   Arr.sort(
     pipe(
       found,
       Arr.filter((each) => each.rule === rule),
-      Arr.map((each) => each.secret),
+      Arr.map((each) => Redacted.value(each.secret)),
     ),
     Str.Order,
   );

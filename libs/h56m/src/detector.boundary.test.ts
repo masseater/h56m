@@ -1,16 +1,16 @@
+import { inspect } from "node:util";
+
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
-import { run } from "@r_masseater/node-repo/process";
-import { Array as Arr, Effect, FileSystem, Path, Record as Rec } from "effect";
+import { Array as Arr, Effect, Record as Rec, Redacted, Schema, pipe } from "effect";
 import { expect } from "vite-plus/test";
 
 import { H56mError } from "#/errors.ts";
 import type { Finding } from "#/finding.ts";
 
-import { makeDetector } from "./detector-entry.ts";
+import { chosenIn, makeDetector } from "./detector-entry.ts";
 import type { Chosen } from "./engine.ts";
-import { IDENTITY, TOKEN } from "./repository.test.fixture.ts";
-import type { Files, FixtureServices } from "./repository.test.fixture.ts";
+import { TOKEN } from "./repository.test.fixture.ts";
 
 /** @hime5 h56m.test.detector.watashi */
 const WATASHI = "wt_abcdefghij0123456789";
@@ -70,12 +70,25 @@ const usesUpstreamRules = Effect.gen(function* usesUpstreamRules() {
     column: 12,
     endLine: 1,
     endColumn: 51,
-    secret: TOKEN,
     confidence: "medium",
     encoded: false,
   });
+  expect(Redacted.value(finding.secret)).toBe(TOKEN);
   expect(finding).not.toHaveProperty("commit");
   expect(finding.digest).toMatch(/^[0-9a-f]{64}$/u);
+});
+
+const jsonOf = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+/** @hime5 h56m.test.detector.hides-the-value */
+const hidesTheValue = Effect.gen(function* hidesTheValue() {
+  const finding = yield* onlyFinding(ASSIGNED);
+  const json = yield* jsonOf(finding);
+
+  for (const text of [inspect(finding), json]) {
+    expect(text).toContain("<redacted>");
+    expect(text).not.toContain(TOKEN);
+  }
 });
 
 /** @hime5 h56m.test.detector.finds-nothing-in-plain-text */
@@ -131,88 +144,45 @@ const rejectsInvalidRules = Effect.gen(function* rejectsInvalidRules() {
   expect(error).toBeInstanceOf(H56mError);
 });
 
-const gitIn = (
-  root: string,
-  args: readonly string[],
-): Effect.Effect<string, never, FixtureServices> =>
-  run("git", [...IDENTITY, ...args], { cwd: root }).pipe(Effect.orDie);
-
-const writeFiles = (root: string, files: Files): Effect.Effect<void, never, FixtureServices> =>
-  Effect.gen(function* write() {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    yield* Effect.forEach(
-      Rec.toEntries(files),
-      ([file, text]) => {
-        const target = path.join(root, file);
-        return fs
-          .makeDirectory(path.dirname(target), { recursive: true })
-          .pipe(Effect.andThen(fs.writeFileString(target, text)));
-      },
-      { concurrency: 1, discard: true },
-    );
-  }).pipe(Effect.orDie);
-
-const repository = (files: Files): Effect.Effect<string, never, FixtureServices> =>
-  Effect.gen(function* create() {
-    const fs = yield* FileSystem.FileSystem;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "h56m-test-" }).pipe(Effect.orDie);
-    yield* writeFiles(root, files);
-    yield* gitIn(root, ["init", "-q", "-b", "main"]);
-    return root;
-  });
-
-const commitFiles = (root: string, files: Files): Effect.Effect<string, never, FixtureServices> =>
-  Effect.gen(function* commit() {
-    yield* writeFiles(root, files);
-    yield* gitIn(root, ["add", "-A"]);
-    yield* gitIn(root, ["commit", "-q", "--allow-empty", "-m", "a commit"]);
-    return yield* gitIn(root, ["rev-parse", "HEAD"]);
-  });
-
-/** @hime5 h56m.test.detector.scans-staged-changes */
-const scansStagedChanges = Effect.gen(function* scansStagedChanges() {
-  const root = yield* repository({});
-  yield* writeFiles(root, { "staged.ts": ASSIGNED, "unstaged.ts": ASSIGNED });
-  yield* gitIn(root, ["add", "staged.ts"]);
-  const detector = yield* makeDetector({ rules: PRESET });
-  const found = yield* detector.scanGit({ root, source: { type: "staged" } });
-
-  expect(pathsOf(found)).toStrictEqual(["staged.ts"]);
-}).pipe(Effect.scoped);
-
-/** @hime5 h56m.test.detector.scans-history-and-trees */
-const scansHistoryAndTrees = Effect.gen(function* scansHistoryAndTrees() {
-  const root = yield* repository({});
-  const base = yield* commitFiles(root, { "old.ts": ASSIGNED });
-  const head = yield* commitFiles(root, { "new.ts": ASSIGNED });
-  const detector = yield* makeDetector({ rules: PRESET });
-  const after = yield* detector.scanGit({
-    root,
-    source: { type: "history", bases: ["origin/main", base], head: "HEAD" },
-  });
-  const all = yield* detector.scanGit({ root, source: { type: "history", head: "HEAD" } });
-  const tree = yield* detector.scanGit({ root, source: { type: "snapshot", revision: base } });
-
-  expect(after).toMatchObject([{ path: "new.ts", commit: head }]);
-  expect(pathsOf(all)).toStrictEqual(["new.ts", "old.ts"]);
-  expect(pathsOf(tree)).toStrictEqual(["old.ts"]);
-}).pipe(Effect.scoped);
-
-/** @hime5 h56m.test.detector.rejects-unknown-revisions */
-const rejectsUnknownRevisions = Effect.gen(function* rejectsUnknownRevisions() {
-  const root = yield* repository({});
-  yield* commitFiles(root, { "a.ts": "export const a = 1;\n" });
-  const detector = yield* makeDetector({ rules: PRESET });
-  const error = yield* Effect.flip(
-    detector.scanGit({ root, source: { type: "snapshot", revision: "no-such-branch" } }),
+const picked = (id: string): readonly Chosen[] =>
+  pipe(
+    chosenIn("local", { rules: { "github-pat": GITHUB_RULE.rule } }),
+    Arr.filter((chosen) => chosen.id === id),
   );
 
-  expect(error).toBeInstanceOf(H56mError);
-}).pipe(Effect.scoped);
+/** @hime5 h56m.test.detector.fails-without-rules */
+const failsWithoutRules = Effect.gen(function* failsWithoutRules() {
+  const refusals = yield* Effect.forEach(
+    [[], picked("github-pat")],
+    (rules) => Effect.flip(makeDetector({ rules })),
+    { concurrency: 1 },
+  );
+
+  expect(refusals).toMatchObject([
+    { _tag: "H56mError", message: "h56m: 有効なルールが 0 個" },
+    { _tag: "H56mError", message: "h56m: 有効なルールが 0 個" },
+  ]);
+});
+
+/** @hime5 h56m.test.detector.scans-with-a-picked-rule */
+const scansWithAPickedRule = Effect.gen(function* scansWithAPickedRule() {
+  const detector = yield* makeDetector({ rules: picked("local/github-pat") });
+  const found = yield* detector.scanText({ path: "a.ts", text: ASSIGNED });
+
+  expect(rulesOf(found)).toStrictEqual(["local/github-pat"]);
+});
+
+/** @hime5 h56m.test.detector.scans-text-alone */
+const scansTextAlone = Effect.gen(function* scansTextAlone() {
+  const detector = yield* makeDetector({ rules: PRESET });
+
+  expect(Rec.keys(detector)).toStrictEqual(["scanText"]);
+});
 
 layer(nodeServicesLayer)("scanning text", (it) => {
   it.effect("uses the rules it is given", () => usesUpstreamRules, TIMEOUT);
+
+  it.effect("hides the value when a finding is printed", () => hidesTheValue, TIMEOUT);
 
   it.effect("finds nothing in plain text", () => findsNothingInPlainText, TIMEOUT);
 
@@ -223,14 +193,18 @@ layer(nodeServicesLayer)("scanning text", (it) => {
   it.effect("skips ignored digests", () => skipsIgnoredDigests, TIMEOUT);
 
   it.effect("filters by path", () => filtersByPath, TIMEOUT);
-
-  it.effect("rejects an invalid rule", () => rejectsInvalidRules, TIMEOUT);
 });
 
-layer(nodeServicesLayer)("scanning git", (it) => {
-  it.effect("scans only staged changes", () => scansStagedChanges, TIMEOUT);
+layer(nodeServicesLayer)("building a detector", (it) => {
+  it.effect("offers the scan of a text and no other", () => scansTextAlone, TIMEOUT);
 
-  it.effect("scans history after a base and a tree", () => scansHistoryAndTrees, TIMEOUT);
+  it.effect("rejects an invalid rule", () => rejectsInvalidRules, TIMEOUT);
 
-  it.effect("rejects an unknown revision", () => rejectsUnknownRevisions, TIMEOUT);
+  it.effect(
+    "fails without a rule, also when an id lacks its plugin",
+    () => failsWithoutRules,
+    TIMEOUT,
+  );
+
+  it.effect("takes a rule picked by its id", () => scansWithAPickedRule, TIMEOUT);
 });

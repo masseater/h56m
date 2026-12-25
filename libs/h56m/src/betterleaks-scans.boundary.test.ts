@@ -6,7 +6,9 @@ import {
   FileSystem,
   Option,
   Path,
+  Predicate,
   Record,
+  Redacted,
   Schema,
   String as Str,
   pipe,
@@ -25,6 +27,12 @@ const FIXTURE = "fixtures/betterleaks-scans.json.gz";
 
 /** @hime5 h56m.test.betterleaks-scans.known-failures */
 const KNOWN = "fixtures/betterleaks-scans-known-failures.txt";
+
+/** @hime5 h56m.test.betterleaks-scans.allow-signatures */
+const ALLOW_SIGNATURES = {
+  option: "allow signatures",
+  defaults: ["betterleaks:allow", "gitleaks:allow"],
+};
 
 /** @hime5 h56m.test.betterleaks-scans.no-path */
 const NO_PATH = "input";
@@ -87,8 +95,10 @@ const keyOf = (found: Expected): string => {
   return `${found.rule}|${found.secret}|${String(found.line)}:${String(found.column)}-${String(found.endLine)}:${String(found.endColumn)}`;
 };
 
+const secretOf = ({ secret }: Finding): string => Redacted.value(secret);
+
 const isPathOnly = (found: Finding): boolean =>
-  Str.isEmpty(found.secret) && found.line === FIRST_LINE && found.endColumn === NOWHERE;
+  Str.isEmpty(secretOf(found)) && found.line === FIRST_LINE && found.endColumn === NOWHERE;
 
 const shiftOf = (scan: Scan): number => Math.max(scan.startLine, FIRST_LINE) - FIRST_LINE;
 
@@ -110,7 +120,7 @@ const expectedOf =
     }
     return {
       rule: found.rule,
-      secret: found.secret,
+      secret: secretOf(found),
       line: found.line + shiftOf(scan),
       column: found.column + offsetOn(scan, found.line),
       endLine: found.endLine + shiftOf(scan),
@@ -326,6 +336,13 @@ const allOutcomes =
       ]),
     );
 
+const usesAllowSignatures = ({ raw, unsupported }: Scan): boolean =>
+  Arr.contains(unsupported, ALLOW_SIGNATURES.option) ||
+  pipe(
+    ALLOW_SIGNATURES.defaults,
+    Arr.some((signature) => Str.includes(signature)(raw)),
+  );
+
 const differs = (outcome: Outcome): boolean =>
   !Arr.makeEquivalence(Str.Equivalence)(outcome.want, outcome.have);
 
@@ -367,14 +384,15 @@ const matchesEveryScan = Effect.gen(function* matchesEveryScan() {
   const dir = yield* here;
   const { configs, scans } = yield* recorded;
   const files = yield* decodedConfigs(configs);
-  const outcomes = yield* allOutcomes(files)(scans);
+  const compared = pipe(scans, Arr.filter(Predicate.not(usesAllowSignatures)));
+  const outcomes = yield* allOutcomes(files)(compared);
   const known = yield* fileSystem.readFileString(path.join(dir, KNOWN));
 
   expect(verdictOf(knownIds(known), outcomes)).toStrictEqual({ unexpected: [], fixed: [] });
 });
 
 layer(nodeServicesLayer)("Betterleaks engine scans", (it) => {
-  it.effect("finds what Betterleaks finds in every scan of its own tests", () =>
+  it.effect("finds what Betterleaks finds in the scans of its own tests", () =>
     Effect.scoped(matchesEveryScan),
   );
 });

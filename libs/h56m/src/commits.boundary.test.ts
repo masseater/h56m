@@ -3,12 +3,21 @@ import { layer } from "@effect/vitest";
 import { assertTrue, deepStrictEqual } from "@effect/vitest/utils";
 import { run } from "@r_masseater/node-repo/process";
 import type { mergeOutcomes, installAll } from "@r_masseater/vpa";
-import { Array as Arr, Effect, FileSystem, Path, Record as Rec, String as Str, pipe } from "effect";
+import {
+  Array as Arr,
+  Effect,
+  FileSystem,
+  Path,
+  Predicate,
+  Record as Rec,
+  String as Str,
+  pipe,
+} from "effect";
 
 import { commitsCheck, stagedCheck } from "./commits.ts";
 import { definePlugin, defineRule, nativePlugin } from "./index.ts";
 import { linter } from "./linter.ts";
-import { IDENTITY, LEAK } from "./repository.test.fixture.ts";
+import { IDENTITY, LEAK, TOKEN } from "./repository.test.fixture.ts";
 import type { Files, FixtureServices } from "./repository.test.fixture.ts";
 
 type H56mSettings = (typeof linter)["settings"]["Type"];
@@ -26,6 +35,9 @@ const ONE = 1;
 /** @hime5 h56m.test.commits.two */
 const TWO = 2;
 
+/** @hime5 h56m.test.commits.twelve */
+const TWELVE = 12;
+
 /** @hime5 h56m.test.commits.native-plugin */
 const NATIVE = new URL("../test-plugin/Cargo.toml", import.meta.url).href;
 
@@ -38,8 +50,13 @@ const KNOWN_DIGEST = "7029d9104f77b220d8703720d5c0d5b0ef81d4d4fcb7439127dd824d6e
 /** @hime5 h56m.test.commits.marker */
 const MARKER = Arr.join(["h56m-test", "secret-x"], "-");
 
+/** @hime5 h56m.test.commits.development-digest */
+const DEVELOPMENT_DIGEST = "d96f27d161869833b949a8c4c01fb600598175ab18eaa3c482210e29d782572c";
+
 /** @hime5 h56m.test.commits.files */
 const FILES: Files = {
+  "certs/development.p12": "development key\n",
+  "certs/production.pfx": "production key\n",
   "src/a.ts": LEAK,
   "fixtures/b.ts": LEAK,
   "src/known.ts": `export const known = "${KNOWN}";\n`,
@@ -74,9 +91,21 @@ const pair = defineRule({
   components: [{ rule: github, within: "1L" }],
 });
 
+/** @hime5 h56m.test.commits.key-file */
+const keyFile = defineRule({
+  meta: { description: "A key file" },
+  path: String.raw`\.(?:p12|pfx)$`,
+});
+
 /** @hime5 h56m.test.commits.local */
 const local = definePlugin({
-  rules: { "any-token": anyToken, github, "outside-fixtures": outsideFixtures, pair },
+  rules: {
+    "any-token": anyToken,
+    github,
+    "key-file": keyFile,
+    "outside-fixtures": outsideFixtures,
+    pair,
+  },
 });
 
 /** @hime5 h56m.test.commits.again */
@@ -146,6 +175,15 @@ const CASES: readonly Case[] = [
       ignores: ["fixtures/**", "src/known.ts"],
     },
     expected: ["src/a.ts:1 again/github", "src/a.ts:1 local/github"],
+  },
+  {
+    name: "a key file found by its name next to an ignored one",
+    settings: {
+      plugins: { local },
+      rules: { "local/key-file": "error" },
+      ignoredSecrets: [DEVELOPMENT_DIGEST],
+    },
+    expected: ["certs/production.pfx:1 local/key-file"],
   },
   {
     name: "a rule written in Rust",
@@ -253,7 +291,7 @@ interface Range {
 
 /** @hime5 h56m.test.commits.ranges */
 const RANGES: readonly Range[] = [
-  { given: [], expected: ["one.ts", "three.ts", "two.ts"] },
+  { given: ["HEAD"], expected: ["one.ts", "three.ts", "two.ts"] },
   { given: ["HEAD~1"], expected: ["one.ts", "two.ts"] },
   { given: ["HEAD~1..HEAD"], expected: ["three.ts"] },
   { given: ["HEAD~2..HEAD~1"], expected: ["two.ts"] },
@@ -270,6 +308,7 @@ interface Refusal {
 
 /** @hime5 h56m.test.commits.refusals */
 const REFUSALS: readonly Refusal[] = [
+  { given: [], said: "write h56m commits origin/main..HEAD" },
   { given: [""], said: "takes one range such as origin/main..HEAD" },
   { given: ["HEAD~2..HEAD", "HEAD~1"], said: "takes one range such as origin/main..HEAD" },
   { given: ["HEAD~2...HEAD"], said: "write HEAD~2..HEAD" },
@@ -443,7 +482,7 @@ const failsOnABrokenBranch = Effect.gen(function* failsOnABrokenBranch() {
   const root = yield* threeCommits;
   yield* writeFiles(root, { ".git/refs/heads/main": "broken\n" });
   const range = yield* commitsCheck(contextOf(root, SETTINGS, ["HEAD~1..HEAD"])).pipe(Effect.flip);
-  const all = yield* commitsCheck(contextOf(root, SETTINGS)).pipe(Effect.flip);
+  const all = yield* commitsCheck(contextOf(root, SETTINGS, ["HEAD"])).pipe(Effect.flip);
   const staged = yield* stagedCheck(contextOf(root, SETTINGS)).pipe(Effect.flip);
   const silent = pipe(
     [range, all, staged],
@@ -458,6 +497,161 @@ const MARKER_SETTINGS: H56mSettings = {
   plugins: { marker: nativePlugin(NATIVE) },
   rules: { "marker/no-marker": "error" },
 };
+
+/** @hime5 h56m.test.commits.message */
+interface Message {
+  readonly name: string;
+  readonly message: string;
+  readonly settings: H56mSettings;
+  readonly expected: readonly string[];
+}
+
+/** @hime5 h56m.test.commits.off-everywhere */
+const OFF_EVERYWHERE: H56mSettings = {
+  ignores: ["**"],
+  overrides: [{ files: ["**"], rules: { "local/github": "off" } }],
+};
+
+/** @hime5 h56m.test.commits.any-file */
+const anyFile = defineRule({ meta: { description: "Any file" }, path: ".*" });
+
+/** @hime5 h56m.test.commits.messages */
+const MESSAGES: readonly Message[] = [
+  {
+    name: "a secret in the subject",
+    message: `add ${TOKEN}`,
+    settings: SETTINGS,
+    expected: ["1:5 local/github"],
+  },
+  {
+    name: "a secret in the body",
+    message: `a commit\n\ncurl で ${TOKEN} を送った`,
+    settings: SETTINGS,
+    expected: ["3:8 local/github"],
+  },
+  {
+    name: "a secret in a trailer",
+    message: `a commit\n\na body\n\nToken: ${TOKEN}`,
+    settings: SETTINGS,
+    expected: ["5:8 local/github"],
+  },
+  {
+    name: "a rule written in Rust",
+    message: `a commit\n\n${MARKER}`,
+    settings: MARKER_SETTINGS,
+    expected: ["3 marker/no-marker"],
+  },
+  {
+    name: "ignores and overrides for every file",
+    message: TOKEN,
+    settings: { ...SETTINGS, ...OFF_EVERYWHERE },
+    expected: ["1:1 local/github"],
+  },
+  {
+    name: "ignores and overrides of a preset",
+    message: TOKEN,
+    settings: { ...SETTINGS, extends: [OFF_EVERYWHERE] },
+    expected: ["1:1 local/github"],
+  },
+  {
+    name: "a rule that only an override turns on",
+    message: TOKEN,
+    settings: {
+      plugins: { local },
+      overrides: [{ files: ["**"], rules: { "local/github": "error" } }],
+    },
+    expected: [],
+  },
+  {
+    name: "a rule that finds a file by its name",
+    message: TOKEN,
+    settings: {
+      plugins: { local: definePlugin({ rules: { "any-file": anyFile } }) },
+      rules: { "local/any-file": "error" },
+    },
+    expected: [],
+  },
+  {
+    name: "an ignored secret",
+    message: KNOWN,
+    settings: { ...SETTINGS, ignoredSecrets: [KNOWN_DIGEST] },
+    expected: [],
+  },
+  {
+    name: "a filter that sees an empty path",
+    message: TOKEN,
+    settings: { ...SETTINGS, filter: 'attributes["path"] == ""' },
+    expected: [],
+  },
+];
+
+const placeOf = (commit: string): string => `コミット ${Str.takeLeft(TWELVE)(commit)} の文`;
+
+const commitSaying = (
+  root: string,
+  message: string,
+): Effect.Effect<string, never, FixtureServices> =>
+  Effect.gen(function* commit() {
+    yield* gitIn(root, ["commit", "-q", "--allow-empty", "-m", message]);
+    return yield* gitIn(root, ["rev-parse", "HEAD"]);
+  });
+
+const readsMessage = ({
+  message,
+  settings,
+  expected,
+}: Message): Effect.Effect<void, ToolError, FixtureServices> =>
+  Effect.gen(function* reads() {
+    const root = yield* repository({});
+    const commit = yield* commitSaying(root, message);
+    const outcome = yield* commitsCheck(contextOf(root, settings, ["HEAD"]));
+    const found = pipe(
+      outcome.findings,
+      Arr.map(({ file, line, column, rule }) => {
+        const place = pipe([file, line, column], Arr.filter(Predicate.isNotUndefined));
+        return `${pipe(place, Arr.map(String), Arr.join(":"))} ${rule}`;
+      }),
+    );
+
+    deepStrictEqual(
+      found,
+      pipe(
+        expected,
+        Arr.map((place) => `${placeOf(commit)}:${place}`),
+      ),
+    );
+    deepStrictEqual(outcome.commits, ONE);
+  });
+
+/** @hime5 h56m.test.commits.merged-topic */
+const mergedTopic = Effect.gen(function* mergedTopic() {
+  const root = yield* repository({ "vite.config.ts": CONFIG });
+  const base = yield* commitSaying(root, `old ${TOKEN}`);
+  yield* gitIn(root, ["checkout", "-q", "-b", "topic"]);
+  const topic = yield* commitSaying(root, `topic ${TOKEN}`);
+  yield* gitIn(root, ["checkout", "-q", "main"]);
+  yield* gitIn(root, ["merge", "-q", "--no-ff", "-m", `merge ${TOKEN}`, "topic"]);
+  const merge = yield* gitIn(root, ["rev-parse", "HEAD"]);
+  return { root, base, topic, merge };
+});
+
+/** @hime5 h56m.test.commits.reads-messages-of-the-range */
+const readsMessagesOfTheRange = Effect.gen(function* readsMessagesOfTheRange() {
+  const { root, base, topic, merge } = yield* mergedTopic;
+  const outcome = yield* commitsCheck(contextOf(root, SETTINGS, [`${base}..HEAD`]));
+
+  deepStrictEqual(filesOf(outcome), Arr.sort([placeOf(topic), placeOf(merge)], Str.Order));
+  deepStrictEqual(outcome.commits, TWO);
+});
+
+/** @hime5 h56m.test.commits.prints-the-commit */
+const printsTheCommit = Effect.gen(function* printsTheCommit() {
+  const { root, topic, merge } = yield* mergedTopic;
+  const printed = yield* refusalOf(root, ["commits", `${topic}..HEAD`], {});
+
+  assertTrue(Str.includes(`[${placeOf(merge)}:1:7]`)(printed), printed);
+  assertTrue(Str.includes("1 コミットを 1 個のルールで")(printed), printed);
+});
 
 /** @hime5 h56m.test.commits.three-markers */
 const markedCommits = Effect.gen(function* markedCommits() {
@@ -543,4 +737,20 @@ layer(nodeServicesLayer)("h56m commits and h56m staged", (it) => {
   );
 
   it.effect("read the index alone", () => readsOnlyStaged.pipe(Effect.scoped), TIMEOUT);
+});
+
+layer(nodeServicesLayer)("h56m commits on the messages of the commits", (it) => {
+  it.effect.each(MESSAGES)(
+    "with $name",
+    (given) => readsMessage(given).pipe(Effect.scoped),
+    TIMEOUT,
+  );
+
+  it.effect(
+    "reads every commit of the range, merges too",
+    () => readsMessagesOfTheRange.pipe(Effect.scoped),
+    TIMEOUT,
+  );
+
+  it.effect("prints the commit", () => printsTheCommit.pipe(Effect.scoped), TIMEOUT);
 });

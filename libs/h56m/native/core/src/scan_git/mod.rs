@@ -16,21 +16,14 @@ use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 use serde::{Deserialize, Serialize};
 use tracing::info_span;
 
-use crate::detector::Detector;
+use crate::detector::{Detector, Part};
 use crate::finding::Finding;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum GitSource {
-    History {
-        #[serde(default)]
-        bases: Vec<String>,
-        head: String,
-    },
+    History { base: Option<String>, head: String },
     Staged,
-    Snapshot {
-        revision: String,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -55,15 +48,20 @@ pub struct ChangedText {
     pub commit: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Message {
+    pub commit: String,
+    pub text: String,
+}
+
 pub struct Changes {
     repository: gix::ThreadSafeRepository,
     all: Vec<Change>,
-    commits: Option<usize>,
+    commits: Option<Vec<ObjectId>>,
 }
 
 type Parents = HashMap<ObjectId, Vec<ObjectId>>;
 
-const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const PATCH: [&str; 5] = ["-p", "--no-ext-diff", "--no-textconv", "--no-renames", "--"];
 const BYTE_ORDER_MARK: &[u8] = "\u{feff}".as_bytes();
 const BINARY_PROBE: usize = 8_000;
@@ -227,14 +225,12 @@ fn oldest_first(head: ObjectId, range: &Parents) -> Vec<ObjectId> {
 
 fn history(
     shared: &gix::ThreadSafeRepository,
-    bases: &[String],
+    base: Option<&str>,
     head: &str,
-) -> Result<(Vec<Change>, usize)> {
+) -> Result<(Vec<Change>, Vec<ObjectId>)> {
     let repository = shared.to_thread_local();
     let head = commit_of(&repository, head)?;
-    let base = bases
-        .iter()
-        .find_map(|base| commit_of(&repository, base).ok());
+    let base = base.and_then(|base| commit_of(&repository, base).ok());
     let range = range_of(&repository, base, head)?;
     let ends: Vec<String> = std::iter::once(head.to_string())
         .chain(base.map(|base| format!("^{base}")))
@@ -271,23 +267,7 @@ fn history(
             }
         }
     }
-    Ok((changes, commits.len()))
-}
-
-const fn uncommitted(version: Version) -> Change {
-    Change {
-        version,
-        commit: None,
-    }
-}
-
-fn snapshot(repository: &gix::Repository, revision: &str) -> Result<Vec<Change>> {
-    let commit = commit_of(repository, revision)?;
-    let_git_fetch(repository, &["diff", EMPTY_TREE, &commit.to_string()])?;
-    let mut versions = Vec::new();
-    let tree = tree_of(repository, commit)?;
-    changed_blobs(repository, &[], tree, "", &mut versions)?;
-    Ok(versions.into_iter().map(uncommitted).collect())
+    Ok((changes, commits))
 }
 
 fn compare_tree_entry(entry: &Entry, name: &[u8], is_tree: bool) -> Ordering {
@@ -409,11 +389,14 @@ fn staged(repository: &gix::Repository) -> Result<Vec<Change>> {
             .filter_map(|trees| trees.blob_oid(path).transpose())
             .collect::<Result<_>>()?;
         if !parents.contains(&entry.id) {
-            changes.push(uncommitted(Version {
-                path: path.to_string(),
-                blob: entry.id,
-                parents,
-            }));
+            changes.push(Change {
+                version: Version {
+                    path: path.to_string(),
+                    blob: entry.id,
+                    parents,
+                },
+                commit: None,
+            });
         }
     }
     Ok(changes)
@@ -470,14 +453,11 @@ impl Changes {
         let _span = info_span!("h56m.read_changes", "h56m.source" = ?source).entered();
         let shared = gix::ThreadSafeRepository::open(root)?;
         let (all, commits) = match source {
-            GitSource::History { bases, head } => {
-                let (changes, commits) = history(&shared, bases, head)?;
+            GitSource::History { base, head } => {
+                let (changes, commits) = history(&shared, base.as_deref(), head)?;
                 (changes, Some(commits))
             }
             GitSource::Staged => (staged(&shared.to_thread_local())?, None),
-            GitSource::Snapshot { revision } => {
-                (snapshot(&shared.to_thread_local(), revision)?, None)
-            }
         };
         Ok(Self {
             repository: shared,
@@ -495,8 +475,24 @@ impl Changes {
     }
 
     #[must_use]
-    pub const fn commits(&self) -> Option<usize> {
+    pub fn commits(&self) -> Option<usize> {
+        self.commits.as_ref().map(Vec::len)
+    }
+
+    pub fn messages(&self) -> Result<Vec<Message>> {
+        let _span = info_span!("h56m.commit_messages", "h56m.commits" = self.commits()).entered();
+        let repository = self.repository.to_thread_local();
         self.commits
+            .iter()
+            .flatten()
+            .map(|commit| {
+                Ok(Message {
+                    commit: commit.to_string(),
+                    text: String::from_utf8_lossy(repository.find_commit(*commit)?.message_raw()?)
+                        .into_owned(),
+                })
+            })
+            .collect()
     }
 
     fn each<T: Send>(
@@ -537,7 +533,11 @@ impl Detector {
     fn scan_change(&self, change: &Change, added: &Added) -> Result<Vec<Finding>> {
         let mut findings = Vec::new();
         for (range, above) in added.below_lines() {
-            let found = self.scan(&change.version.path, &added.text[range.clone()])?;
+            let found = self.scan_part(Part {
+                path: &change.version.path,
+                text: &added.text[range.clone()],
+                file: &added.text,
+            })?;
             findings.extend(found.into_iter().map(|finding| Finding {
                 line: finding.line + above,
                 end_line: finding.end_line + above,
@@ -571,27 +571,26 @@ impl Detector {
         });
         Ok(findings)
     }
-
-    pub fn scan_git(&self, root: &Path, source: &GitSource) -> Result<Vec<Finding>> {
-        let changes = Changes::read(root, source)?;
-        self.scan_changes(&changes, &changes.paths().into_iter().collect())
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+    use std::path::Path;
     use std::process::Command;
 
+    use anyhow::Result;
     use serde_json::json;
 
-    use super::GitSource;
+    use super::{Changes, GitSource, Message};
     use crate::detector::Detector;
+    use crate::finding::{Finding, digest_of};
 
     const TOKEN: &str = concat!("ghp", "_4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T");
     const PRESET: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/preset.toml");
     const NONE: [&str; 0] = [];
 
-    fn git(root: &std::path::Path, args: &[&str]) -> String {
+    fn git(root: &Path, args: &[&str]) -> String {
         let output = Command::new("git")
             .args([
                 "-c",
@@ -628,61 +627,54 @@ mod tests {
         Detector::new(&json!({ "extend": { "path": PRESET } }), []).unwrap()
     }
 
+    fn history(base: Option<String>) -> GitSource {
+        GitSource::History {
+            base,
+            head: "HEAD".to_owned(),
+        }
+    }
+
+    fn scanned(detector: &Detector, root: &Path, source: &GitSource) -> Result<Vec<Finding>> {
+        let changes = Changes::read(root, source)?;
+        detector.scan_changes(&changes, &changes.paths().into_iter().collect())
+    }
+
+    fn history_from(root: &Path, base: String) -> Vec<Finding> {
+        scanned(&detector(), root, &history(Some(base))).unwrap()
+    }
+
+    fn staged_paths(root: &Path) -> Vec<String> {
+        let found = scanned(&detector(), root, &GitSource::Staged).unwrap();
+        found.into_iter().map(|finding| finding.path).collect()
+    }
+
     #[test]
-    fn history_covers_only_commits_after_the_first_base_that_resolves() {
+    fn history_covers_only_commits_after_the_base() {
         let (directory, base) = repository();
         let root = directory.path();
-        std::fs::write(root.join("new.ts"), format!("const u = \"{TOKEN}\";\n")).unwrap();
-        git(root, &["add", "."]);
-        git(root, &["commit", "-q", "-m", "new"]);
-        let head = git(root, &["rev-parse", "HEAD"]);
-        let found = detector()
-            .scan_git(
-                root,
-                &GitSource::History {
-                    bases: vec!["origin/main".to_owned(), base],
-                    head: "HEAD".to_owned(),
-                },
-            )
-            .unwrap();
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].path, "new.ts");
+        let head = commit(root, "new.ts", &format!("const u = \"{TOKEN}\";\n"));
+        let found = history_from(root, base);
+        assert_eq!(paths(&found), ["new.ts"]);
         assert_eq!(found[0].commit.as_deref(), Some(head.as_str()));
     }
 
     #[test]
-    fn staged_and_snapshot_read_the_index_and_a_tree() {
+    fn staged_reads_the_index() {
         let (directory, _) = repository();
         let root = directory.path();
         std::fs::write(root.join("staged.ts"), format!("const s = \"{TOKEN}\";\n")).unwrap();
         git(root, &["add", "staged.ts"]);
-        let staged = detector().scan_git(root, &GitSource::Staged).unwrap();
-        assert_eq!(
-            staged.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
-            ["staged.ts"]
-        );
-        let snapshot = detector()
-            .scan_git(
-                root,
-                &GitSource::Snapshot {
-                    revision: "HEAD".to_owned(),
-                },
-            )
-            .unwrap();
-        assert_eq!(
-            snapshot.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
-            ["old.ts"]
-        );
+        assert_eq!(staged_paths(root), ["staged.ts"]);
     }
 
-    fn commit(root: &std::path::Path, name: &str, text: &str) -> String {
+    fn commit(root: &Path, name: &str, text: &str) -> String {
         std::fs::write(root.join(name), text).unwrap();
         git(root, &["add", name]);
         git(root, &["commit", "-q", "-m", name]);
         git(root, &["rev-parse", "HEAD"])
     }
 
-    fn paths(found: &[crate::finding::Finding]) -> Vec<&str> {
+    fn paths(found: &[Finding]) -> Vec<&str> {
         found.iter().map(|finding| finding.path.as_str()).collect()
     }
 
@@ -691,15 +683,7 @@ mod tests {
         let (directory, _) = repository();
         let root = directory.path();
         commit(root, "new.ts", &format!("const u = \"{TOKEN}\";\n"));
-        let found = detector()
-            .scan_git(
-                root,
-                &GitSource::History {
-                    bases: Vec::new(),
-                    head: "HEAD".to_owned(),
-                },
-            )
-            .unwrap();
+        let found = scanned(&detector(), root, &history(None)).unwrap();
         assert_eq!(paths(&found), ["new.ts", "old.ts"]);
     }
 
@@ -709,56 +693,43 @@ mod tests {
         let root = directory.path();
         commit(root, "a.ts", &format!("const a = \"{TOKEN}\";\n"));
         commit(root, "a.ts", &format!("// moved\nconst a = \"{TOKEN}\";\n"));
-        let found = detector()
-            .scan_git(
-                root,
-                &GitSource::History {
-                    bases: vec![base],
-                    head: "HEAD".to_owned(),
-                },
-            )
-            .unwrap();
-        assert_eq!(paths(&found), ["a.ts"]);
+        assert_eq!(paths(&history_from(root, base)), ["a.ts"]);
     }
 
     #[test]
-    fn a_removed_secret_still_shows_in_history_but_not_in_the_tree() {
+    fn a_file_found_by_its_name_has_the_digest_of_each_version() {
+        let keys = json!({ "rules": [{ "id": "key-file", "path": "\\.key$" }] });
+        let (directory, base) = repository();
+        let root = directory.path();
+        let first = "one\ntwo\nthree\n";
+        let second = "1\ntwo\n3\n";
+        commit(root, "a.key", first);
+        commit(root, "a.key", second);
+        let detector = Detector::new(&keys, []).unwrap();
+        let found = scanned(&detector, root, &history(Some(base))).unwrap();
+        let digests: BTreeSet<&str> = found
+            .iter()
+            .map(|finding| finding.digest.as_str())
+            .collect();
+        assert_eq!(found.len(), 2);
+        assert_eq!(
+            digests,
+            BTreeSet::from([
+                digest_of(first.as_bytes()).as_str(),
+                digest_of(second.as_bytes()).as_str()
+            ])
+        );
+    }
+
+    #[test]
+    fn a_removed_secret_still_shows_in_history() {
         let (directory, base) = repository();
         let root = directory.path();
         let added = commit(root, "a.ts", &format!("const a = \"{TOKEN}\";\n"));
         commit(root, "a.ts", "const a = process.env.TOKEN;\n");
-        let history = detector()
-            .scan_git(
-                root,
-                &GitSource::History {
-                    bases: vec![base],
-                    head: "HEAD".to_owned(),
-                },
-            )
-            .unwrap();
-        assert_eq!(paths(&history), ["a.ts"]);
-        assert_eq!(history[0].commit.as_deref(), Some(added.as_str()));
-        let tree = detector()
-            .scan_git(
-                root,
-                &GitSource::Snapshot {
-                    revision: "HEAD".to_owned(),
-                },
-            )
-            .unwrap();
-        assert_eq!(paths(&tree), ["old.ts"]);
-    }
-
-    fn history_from(root: &std::path::Path, base: String) -> Vec<crate::finding::Finding> {
-        detector()
-            .scan_git(
-                root,
-                &GitSource::History {
-                    bases: vec![base],
-                    head: "HEAD".to_owned(),
-                },
-            )
-            .unwrap()
+        let found = history_from(root, base);
+        assert_eq!(paths(&found), ["a.ts"]);
+        assert_eq!(found[0].commit.as_deref(), Some(added.as_str()));
     }
 
     #[test]
@@ -799,19 +770,12 @@ mod tests {
         let (directory, _) = repository();
         let root = directory.path();
         let base = commit(root, "pair.yml", "key:\n\"aaaaaaaaaaaa\"\n");
-        commit(root, "pair.yml", "key:\n\"bbbbbbbbbbbb\"\n");
-        let history = GitSource::History {
-            bases: vec![base],
-            head: "HEAD".to_owned(),
-        };
-        assert_eq!(paths(&detector.scan_git(root, &history).unwrap()), NONE);
-        let tree = GitSource::Snapshot {
-            revision: "HEAD".to_owned(),
-        };
-        assert_eq!(
-            paths(&detector.scan_git(root, &tree).unwrap()),
-            ["pair.yml"]
-        );
+        let text = "key:\n\"bbbbbbbbbbbb\"\n";
+        commit(root, "pair.yml", text);
+        let added = scanned(&detector, root, &history(Some(base))).unwrap();
+        assert_eq!(paths(&added), NONE);
+        let whole = detector.scan("pair.yml", text.as_bytes()).unwrap();
+        assert_eq!(paths(&whole), ["pair.yml"]);
     }
 
     #[test]
@@ -824,15 +788,7 @@ mod tests {
         )
         .unwrap();
         git(root, &["add", "old.ts"]);
-        assert_eq!(
-            paths(&detector().scan_git(root, &GitSource::Staged).unwrap()),
-            NONE
-        );
-    }
-
-    fn staged_paths(root: &std::path::Path) -> Vec<String> {
-        let found = detector().scan_git(root, &GitSource::Staged).unwrap();
-        found.into_iter().map(|finding| finding.path).collect()
+        assert_eq!(staged_paths(root), NONE);
     }
 
     #[test]
@@ -873,18 +829,41 @@ mod tests {
         }
     }
 
-    fn cloned(origin: &std::path::Path, option: &str) -> tempfile::TempDir {
+    fn cloned(origin: &Path, option: &str) -> tempfile::TempDir {
         let directory = tempfile::tempdir().unwrap();
         let url = format!("file://{}", origin.display());
         git(directory.path(), &["clone", "-q", option, &url, "."]);
         directory
     }
 
-    fn every_commit() -> GitSource {
-        GitSource::History {
-            bases: Vec::new(),
-            head: "HEAD".to_owned(),
-        }
+    #[test]
+    fn a_message_is_read_in_any_encoding_and_only_commits_have_one() {
+        let (directory, base) = repository();
+        let root = directory.path();
+        std::fs::write(root.join("message"), b"caf\xe9\n\nbody\n").unwrap();
+        let latin = "i18n.commitEncoding=ISO-8859-1";
+        git(
+            root,
+            &[
+                "-c",
+                latin,
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-F",
+                "message",
+            ],
+        );
+        let messages =
+            |source: &GitSource| Changes::read(root, source).unwrap().messages().unwrap();
+        assert_eq!(
+            messages(&history(Some(base))),
+            [Message {
+                commit: git(root, &["rev-parse", "HEAD"]),
+                text: "caf\u{fffd}\n\nbody\n".to_owned(),
+            }]
+        );
+        assert_eq!(messages(&GitSource::Staged), []);
     }
 
     #[test]
@@ -895,13 +874,13 @@ mod tests {
         let clone = cloned(origin.path(), "--depth=2");
         let root = clone.path();
         assert_eq!(paths(&history_from(root, "HEAD~1".to_owned())), ["b.ts"]);
-        let refusal = detector().scan_git(root, &every_commit()).unwrap_err();
+        let refusal = scanned(&detector(), root, &history(None)).unwrap_err();
         assert!(
             refusal.to_string().contains("git fetch --unshallow"),
             "{refusal}"
         );
         git(root, &["fetch", "-q", "--unshallow"]);
-        let found = detector().scan_git(root, &every_commit()).unwrap();
+        let found = scanned(&detector(), root, &history(None)).unwrap();
         assert_eq!(paths(&found), ["a.ts", "b.ts", "old.ts"]);
     }
 
@@ -912,9 +891,7 @@ mod tests {
         commit(origin.path(), "old.ts", "const t = 1;\n");
         let clone = cloned(origin.path(), "--filter=blob:none");
         drop(origin);
-        let refusal = detector()
-            .scan_git(clone.path(), &every_commit())
-            .unwrap_err();
+        let refusal = scanned(&detector(), clone.path(), &history(None)).unwrap_err();
         assert!(
             refusal
                 .to_string()
@@ -933,70 +910,39 @@ mod tests {
         )
         .unwrap();
         std::fs::write(root.join("old.ts"), "const t = 1;\n").unwrap();
-        let staged = detector().scan_git(root, &GitSource::Staged).unwrap();
-        assert_eq!(paths(&staged), NONE);
-    }
-
-    #[test]
-    fn a_snapshot_reads_the_given_revision() {
-        let (directory, base) = repository();
-        let root = directory.path();
-        commit(root, "old.ts", "const t = 1;\n");
-        let at_base = detector()
-            .scan_git(root, &GitSource::Snapshot { revision: base })
-            .unwrap();
-        assert_eq!(paths(&at_base), ["old.ts"]);
+        assert_eq!(staged_paths(root), NONE);
     }
 
     #[test]
     fn an_unknown_revision_is_an_error() {
         let (directory, _) = repository();
-        let root = directory.path();
-        let missing = GitSource::Snapshot {
-            revision: "no-such-branch".to_owned(),
-        };
-        assert!(detector().scan_git(root, &missing).is_err());
-        let head = GitSource::History {
-            bases: Vec::new(),
+        let missing = GitSource::History {
+            base: None,
             head: "no-such-branch".to_owned(),
         };
-        assert!(detector().scan_git(root, &head).is_err());
+        assert!(Changes::read(directory.path(), &missing).is_err());
     }
 
     #[test]
     fn a_directory_that_is_not_a_repository_is_an_error() {
         let directory = tempfile::tempdir().unwrap();
-        assert!(
-            detector()
-                .scan_git(directory.path(), &GitSource::Staged)
-                .is_err()
-        );
+        assert!(Changes::read(directory.path(), &GitSource::Staged).is_err());
     }
 
     #[test]
     fn the_source_deserializes_from_its_tagged_json() {
         let parsed: Vec<GitSource> = serde_json::from_value(json!([
             { "type": "history", "head": "HEAD" },
-            { "type": "history", "bases": ["origin/main"], "head": "HEAD" },
-            { "type": "staged" },
-            { "type": "snapshot", "revision": "main" }
+            { "type": "history", "base": "origin/main", "head": "HEAD" },
+            { "type": "staged" }
         ]))
         .unwrap();
         assert_eq!(
             parsed,
             [
-                GitSource::History {
-                    bases: Vec::new(),
-                    head: "HEAD".to_owned()
-                },
-                GitSource::History {
-                    bases: vec!["origin/main".to_owned()],
-                    head: "HEAD".to_owned()
-                },
-                GitSource::Staged,
-                GitSource::Snapshot {
-                    revision: "main".to_owned()
-                }
+                history(None),
+                history(Some("origin/main".to_owned())),
+                GitSource::Staged
             ]
         );
     }
@@ -1047,9 +993,8 @@ mod tests {
             ],
         );
 
-        let found = detector().scan_git(root, &GitSource::Staged).unwrap();
         assert_eq!(
-            paths(&found),
+            staged_paths(root),
             ["a/b/c/edit.ts", "foo/sub.ts", "new/deep/dir/added.ts"]
         );
     }
@@ -1129,22 +1074,20 @@ mod tests {
         git(root, &["add", "."]);
         git(root, &["commit", "-q", "-m", "many blobs"]);
 
-        let snapshot = GitSource::Snapshot {
-            revision: "HEAD".to_owned(),
-        };
-        let keys = |findings: Vec<crate::finding::Finding>| -> Vec<(String, usize, usize, String)> {
-            findings
+        let keys = || -> Vec<(String, usize, usize, String)> {
+            scanned(&detector, root, &history(None))
+                .unwrap()
                 .into_iter()
                 .map(|finding| (finding.path, finding.line, finding.column, finding.rule))
                 .collect()
         };
-        let baseline = keys(detector.scan_git(root, &snapshot).unwrap());
+        let baseline = keys();
         assert_eq!(baseline.len(), 16 * 2 * 2);
         let mut sorted = baseline.clone();
         sorted.sort();
         assert_eq!(baseline, sorted);
         for _ in 0..5 {
-            assert_eq!(keys(detector.scan_git(root, &snapshot).unwrap()), baseline);
+            assert_eq!(keys(), baseline);
         }
     }
 }

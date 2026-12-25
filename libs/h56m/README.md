@@ -7,7 +7,7 @@ A secret scanner for a [Vite+](https://viteplus.dev) repository that finds leake
 ## Core Concepts
 
 - **Rule**: a pattern for one kind of secret. The scanner has none, so they come from plugins or your own.
-- **Finding**: a secret in a tracked file or in a line that a commit adds.
+- **Finding**: a secret in a file that Git does not ignore, in a line that a commit adds or in the message of a commit.
 - **Ignored secret**: a value the repository has accepted, listed under `ignoredSecrets`.
 
 ## Usage
@@ -34,12 +34,14 @@ export default defineConfig({
 The key takes `extends`, `plugins`, `rules`, `overrides` and `ignores` like every vpa linter, plus `filter` and `ignoredSecrets`. A run with no rule on fails, because a scanner without rules reports nothing.
 
 ```sh
-vp exec h56m
-vp exec h56m commits origin/main..HEAD
-vp exec h56m staged
+vp run h56m
+vp run --no-cache h56m commits origin/main..HEAD
+vp run --no-cache h56m staged
 ```
 
-`h56m` checks the files of the repository. `h56m commits <range>` checks the lines that the commits of the range add, for a pre-push hook or a CI job. `h56m staged` checks the lines that the staged changes add, for a pre-commit hook. All three follow the same settings. `h56m commits` needs the parents of every commit in the range, so fetch them in a shallow clone.
+Keep `--no-cache` for `commits` and `staged`: `vp run` does not notice a new commit or a change of the index, and would repeat its last answer.
+
+`h56m` checks the files of the repository that Git does not ignore. `h56m commits <range>` checks the lines that the commits of the range add and the messages of those commits, for a pre-push hook or a CI job. `h56m staged` checks the lines that the staged changes add, for a pre-commit hook. All three follow the same settings. `h56m commits` needs the parents of every commit in the range, so fetch them in a shallow clone.
 
 ## Skills
 

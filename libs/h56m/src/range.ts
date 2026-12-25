@@ -1,6 +1,6 @@
 import { checksFailed } from "@r_masseater/vpa";
 import type { installAll } from "@r_masseater/vpa";
-import { Array as Arr, Effect, Option, String as Str, pipe } from "effect";
+import { Array as Arr, Effect, Option, String as Str } from "effect";
 
 import type { GitSource } from "#/finding.ts";
 
@@ -27,15 +27,19 @@ const historyOf = (range: string): GitSource => {
     onNone: () => ({ type: "history", head: range }),
     onSome: (last) => ({
       type: "history",
-      bases: pipe([base], Arr.filter(Str.isNonEmpty)),
+      ...Option.match(Option.liftPredicate(base, Str.isNonEmpty), {
+        onNone: () => ({}),
+        onSome: (first) => ({ base: first }),
+      }),
       head: Option.getOrElse(Option.liftPredicate(last, Str.isNonEmpty), () => HEAD),
     }),
   });
 };
 
-/** @internal */
-export const sourceOf = (given: readonly string[]): Effect.Effect<GitSource, ToolError> => {
-  const [range = HEAD, ...rest] = given;
+const sourceIn = (
+  given: Arr.NonEmptyReadonlyArray<string>,
+): Effect.Effect<GitSource, ToolError> => {
+  const [range, ...rest] = given;
   const isOne = Arr.isReadonlyArrayEmpty(rest) && Str.isNonEmpty(range);
   if (!isOne || Arr.length(Str.split(range, BETWEEN)) > MOST_ENDS) {
     return refuse(`takes one range such as origin/main..HEAD, not "${Arr.join(given, " ")}"`);
@@ -46,3 +50,10 @@ export const sourceOf = (given: readonly string[]): Effect.Effect<GitSource, Too
   }
   return Effect.succeed(historyOf(range));
 };
+
+/** @internal */
+export const sourceOf = (given: readonly string[]): Effect.Effect<GitSource, ToolError> =>
+  Arr.match(given, {
+    onEmpty: () => refuse("reads a range of commits, write h56m commits origin/main..HEAD"),
+    onNonEmpty: sourceIn,
+  });

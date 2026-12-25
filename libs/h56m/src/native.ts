@@ -39,11 +39,17 @@ export interface PathsInput {
   readonly traceparent?: string;
 }
 
+/** @hime5 h56m.native.messages-input */
+export interface MessagesInput {
+  readonly traceparent?: string;
+}
+
 /** @hime5 h56m.native.native-changes */
 export interface NativeChanges {
   readonly paths: () => readonly string[];
   readonly commits: () => number | null;
   readonly texts: (input: PathsInput) => unknown;
+  readonly messages: (input: MessagesInput) => unknown;
 }
 
 /** @hime5 h56m.native.native-detector */
@@ -51,7 +57,6 @@ export interface NativeDetector {
   readonly scan: (input: TextInput) => unknown;
   readonly scanFiles: (input: FilesInput) => unknown;
   readonly scanChanges: (from: NativeChanges, input: PathsInput) => unknown;
-  readonly scanGit: (input: GitInput) => unknown;
 }
 
 /** @hime5 h56m.native.native */
