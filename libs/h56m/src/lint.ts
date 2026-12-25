@@ -3,7 +3,7 @@ import type { mergeOutcomes, installAll, defineTool } from "@r_masseater/vpa";
 import type { defineLinter } from "@r_masseater/vpa-lintframe";
 import { isNativeRule } from "@r_masseater/vpa-lintframe/addon";
 import type { checkNative } from "@r_masseater/vpa-lintframe/addon";
-import { Array as Arr, Effect, Option, String as Str, pipe } from "effect";
+import { Array as Arr, Boolean as Bool, Effect, Option, String as Str, pipe } from "effect";
 
 import { makeDetector } from "#/detector.ts";
 import type { Detector } from "#/detector.ts";
@@ -64,11 +64,21 @@ export const inCommit = (message: string, commit: string | undefined): string =>
     Option.getOrElse(() => message),
   );
 
+/** @hime5 h56m.lint.end-column */
+const END_COLUMN = 1;
+
+const lengthOf = ({ line, column, endLine, endColumn }: Secret): Pick<Finding, "length"> =>
+  Bool.match(line === endLine, {
+    onFalse: () => ({}),
+    onTrue: () => ({ length: endColumn - column + END_COLUMN }),
+  });
+
 const findingOf = (secret: Secret): Finding => ({
   rule: secret.rule,
   file: secret.path,
   line: secret.line,
   column: secret.column,
+  ...lengthOf(secret),
   message: inCommit(`${secret.description} sha256:${secret.digest}`, secret.commit),
 });
 
