@@ -279,7 +279,7 @@ interface Range {
 
 /** @hime5 h56m.test.commits.ranges */
 const RANGES: readonly Range[] = [
-  { given: [], expected: ["one.ts", "three.ts", "two.ts"] },
+  { given: ["HEAD"], expected: ["one.ts", "three.ts", "two.ts"] },
   { given: ["HEAD~1"], expected: ["one.ts", "two.ts"] },
   { given: ["HEAD~1..HEAD"], expected: ["three.ts"] },
   { given: ["HEAD~2..HEAD~1"], expected: ["two.ts"] },
@@ -296,6 +296,7 @@ interface Refusal {
 
 /** @hime5 h56m.test.commits.refusals */
 const REFUSALS: readonly Refusal[] = [
+  { given: [], said: "write h56m commits origin/main..HEAD" },
   { given: [""], said: "takes one range such as origin/main..HEAD" },
   { given: ["HEAD~2..HEAD", "HEAD~1"], said: "takes one range such as origin/main..HEAD" },
   { given: ["HEAD~2...HEAD"], said: "write HEAD~2..HEAD" },
@@ -469,7 +470,7 @@ const failsOnABrokenBranch = Effect.gen(function* failsOnABrokenBranch() {
   const root = yield* threeCommits;
   yield* writeFiles(root, { ".git/refs/heads/main": "broken\n" });
   const range = yield* commitsCheck(contextOf(root, SETTINGS, ["HEAD~1..HEAD"])).pipe(Effect.flip);
-  const all = yield* commitsCheck(contextOf(root, SETTINGS)).pipe(Effect.flip);
+  const all = yield* commitsCheck(contextOf(root, SETTINGS, ["HEAD"])).pipe(Effect.flip);
   const staged = yield* stagedCheck(contextOf(root, SETTINGS)).pipe(Effect.flip);
   const silent = pipe(
     [range, all, staged],

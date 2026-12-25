@@ -50,7 +50,7 @@ Findings of `scanGit` are sorted by path, line and column, and a secret that sev
 
 From a task or a hook that needs no code, `h56m commits origin/main..HEAD` scans the same range with the `h56m` key of `vite.config.ts`, and `h56m staged` scans the staged changes, for a pre-commit hook. Both follow every setting of the key as `h56m` does, the `filter` of a preset and the rules written in Rust included, and report a finding when it is on a line that the changes add.
 
-`A..` is `A..HEAD`, and `h56m commits` alone reads every commit of `HEAD`. When `A` is not in the clone, such as the all-zero id of a first push, every commit of the head is read. `A...B`, an empty argument and a second one are refused.
+`A..` is `A..HEAD`, and `h56m commits HEAD` reads every commit of `HEAD`. When `A` is not in the clone, such as the all-zero id of a first push, every commit of the head is read. `h56m commits` without a range, `A...B`, an empty argument and a second one are refused.
 
 ### Block the commits a branch adds
 

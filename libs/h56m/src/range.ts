@@ -33,9 +33,10 @@ const historyOf = (range: string): GitSource => {
   });
 };
 
-/** @internal */
-export const sourceOf = (given: readonly string[]): Effect.Effect<GitSource, ToolError> => {
-  const [range = HEAD, ...rest] = given;
+const sourceIn = (
+  given: Arr.NonEmptyReadonlyArray<string>,
+): Effect.Effect<GitSource, ToolError> => {
+  const [range, ...rest] = given;
   const isOne = Arr.isReadonlyArrayEmpty(rest) && Str.isNonEmpty(range);
   if (!isOne || Arr.length(Str.split(range, BETWEEN)) > MOST_ENDS) {
     return refuse(`takes one range such as origin/main..HEAD, not "${Arr.join(given, " ")}"`);
@@ -46,3 +47,10 @@ export const sourceOf = (given: readonly string[]): Effect.Effect<GitSource, Too
   }
   return Effect.succeed(historyOf(range));
 };
+
+/** @internal */
+export const sourceOf = (given: readonly string[]): Effect.Effect<GitSource, ToolError> =>
+  Arr.match(given, {
+    onEmpty: () => refuse("reads a range of commits, write h56m commits origin/main..HEAD"),
+    onNonEmpty: sourceIn,
+  });
