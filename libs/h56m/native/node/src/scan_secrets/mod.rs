@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use h56m_core::{Detector, GitSource};
+use h56m_core::{Changes, Detector, GitSource};
 use napi::bindgen_prelude::Result;
 use napi_derive::napi;
 use serde_json::Value;
@@ -43,6 +43,59 @@ pub struct GitInput {
     pub root: String,
     pub source: Value,
     pub traceparent: Option<String>,
+}
+
+#[napi(object)]
+pub struct PathsInput {
+    pub paths: Vec<String>,
+    pub traceparent: Option<String>,
+}
+
+#[napi]
+pub struct GitChanges {
+    changes: Changes,
+}
+
+#[napi]
+impl GitChanges {
+    #[napi(constructor)]
+    pub fn new(input: GitInput) -> Result<Self> {
+        let GitInput {
+            root,
+            source,
+            traceparent,
+        } = input;
+        telemetry::init(SERVICE, env!("CARGO_PKG_VERSION"));
+        let span = info_span!("h56m.changes", "h56m.root" = root.as_str());
+        telemetry::adopt(&span, traceparent.as_deref());
+        let _entered = span.enter();
+        let source: GitSource = serde_json::from_value(source).map_err(failed)?;
+        Ok(Self {
+            changes: Changes::read(Path::new(&root), &source).map_err(failed)?,
+        })
+    }
+
+    #[napi]
+    pub fn paths(&self) -> Vec<&str> {
+        self.changes.paths().into_iter().collect()
+    }
+
+    #[napi]
+    pub fn commits(&self) -> Option<u32> {
+        self.changes
+            .commits()
+            .map(|commits| u32::try_from(commits).unwrap_or(u32::MAX))
+    }
+
+    #[napi]
+    pub fn texts(&self, input: PathsInput) -> Result<Value> {
+        let PathsInput { paths, traceparent } = input;
+        let span = info_span!("h56m.texts");
+        telemetry::adopt(&span, traceparent.as_deref());
+        let _entered = span.enter();
+        let paths = paths.iter().map(String::as_str).collect();
+        to_value(&self.changes.texts(&paths).map_err(failed)?)
+    }
 }
 
 #[napi]
@@ -95,6 +148,21 @@ impl SecretDetector {
             &self
                 .detector
                 .scan_files(Path::new(&root), &paths)
+                .map_err(failed)?,
+        )
+    }
+
+    #[napi]
+    pub fn scan_changes(&self, from: &GitChanges, input: PathsInput) -> Result<Value> {
+        let PathsInput { paths, traceparent } = input;
+        let span = info_span!("h56m.changes.scan");
+        telemetry::adopt(&span, traceparent.as_deref());
+        let _entered = span.enter();
+        let paths = paths.iter().map(String::as_str).collect();
+        to_value(
+            &self
+                .detector
+                .scan_changes(&from.changes, &paths)
                 .map_err(failed)?,
         )
     }

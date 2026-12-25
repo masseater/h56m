@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::Value;
 
-use crate::{pattern, text};
+use crate::pattern;
 
 const MAX_EXTEND_DEPTH: usize = 2;
 const DEFAULT_DECODE_DEPTH: usize = 5;
@@ -150,7 +150,8 @@ fn resolve(mut raw: Raw, depth: usize) -> Result<Raw> {
 fn check_patterns(rule: &RuleConfig) -> Result<()> {
     for pattern in [&rule.regex, &rule.path] {
         if !pattern.is_empty() {
-            pattern::check(&text::go_regex(pattern))
+            pattern::translated(pattern)
+                .and_then(|pattern| pattern::check(&pattern))
                 .with_context(|| format!("{}: invalid regex {pattern:?}", rule.id))?;
         }
     }

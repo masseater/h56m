@@ -15,7 +15,7 @@ h56m-core = { path = "../core" }
 mimalloc = { version = "=3.7.3", features = ["local_dynamic_tls"] }
 napi = { version = "=3.17.0", default-features = false, features = ["napi6", "serde-json"] }
 napi-derive = "=3.8.0"
-vpa-lintframe = { git = "https://github.com/masseater/vpa", tag = "vpa-lintframe-v0.6.2", features = [
+vpa-lintframe = { git = "https://github.com/masseater/vpa", tag = "vpa-lintframe-v0.8.0", features = [
   "telemetry",
 ] }
 serde = "=1.0.230"

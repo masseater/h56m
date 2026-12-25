@@ -1,4 +1,4 @@
-import { Array as Arr, Option, Struct, pipe } from "effect";
+import { Array as Arr, Struct, pipe } from "effect";
 
 import type { Component, H56mRule } from "#/rule.ts";
 
@@ -16,6 +16,7 @@ export interface EngineRule {
   readonly regex: string;
   readonly path: string;
   readonly keywords: readonly string[];
+  readonly prefilter?: string;
   readonly filter: string;
   readonly skipReport: boolean;
   readonly specificity: number;
@@ -39,17 +40,8 @@ export interface Chosen {
   readonly rule: H56mRule;
 }
 
-/** @hime5 h56m.engine.engine-rules */
-export interface EngineRules {
-  readonly rules: readonly EngineRule[];
-  readonly prefilter: string;
-}
-
 /** @hime5 h56m.engine.none */
 const NONE = 0;
-
-/** @hime5 h56m.engine.and */
-const AND = " && ";
 
 /** @hime5 h56m.engine.rule-defaults */
 const RULE_DEFAULTS = {
@@ -68,6 +60,7 @@ const RULE_KEYS = [
   "regex",
   "path",
   "keywords",
+  "prefilter",
   "filter",
   "skipReport",
   "specificity",
@@ -78,64 +71,43 @@ const RULE_KEYS = [
 /** @hime5 h56m.engine.component-defaults */
 const COMPONENT_DEFAULTS = { within: "", optional: false } as const;
 
-const componentOf =
-  (componentIds: readonly string[]) =>
-  (component: Component, index: number): EngineComponent => ({
-    ...COMPONENT_DEFAULTS,
-    ...Struct.pick(component, ["within", "optional"]),
-    id: componentIds[index] ?? "",
+/** @hime5 h56m.engine.ids-of */
+type IdsOf = (rule: H56mRule) => readonly string[];
+
+const componentsOf =
+  (idsOf: IdsOf) =>
+  (component: Component): readonly EngineComponent[] => {
+    const { within, optional } = { ...COMPONENT_DEFAULTS, ...component };
+    return pipe(
+      idsOf(component.rule),
+      Arr.map((id, index) => ({ id, within, optional: optional || index > NONE })),
+    );
+  };
+
+const engineRuleOf =
+  (idsOf: IdsOf) =>
+  ({ id, rule }: Chosen): EngineRule => ({
+    ...RULE_DEFAULTS,
+    ...Struct.pick(rule, RULE_KEYS),
+    id,
+    description: rule.meta.description,
+    components: pipe(rule.components ?? [], Arr.flatMap(componentsOf(idsOf))),
   });
 
-const engineRuleOf = (id: string, rule: H56mRule, componentIds: readonly string[]): EngineRule => ({
-  ...RULE_DEFAULTS,
-  ...Struct.pick(rule, RULE_KEYS),
-  id,
-  description: rule.meta.description,
-  components: pipe(rule.components ?? [], Arr.map(componentOf(componentIds))),
-});
-
-const prefilterOf = (rules: readonly H56mRule[]): string =>
-  pipe(
-    rules,
-    Arr.map(({ prefilter }) => Option.fromUndefinedOr(prefilter)),
-    Option.all,
-    Option.map(Arr.dedupe),
-    Option.map(Arr.map((expression) => `(${expression})`)),
-    Option.map(Arr.join(AND)),
-    Option.getOrElse(() => ""),
-  );
-
 /** @internal */
-export const engineRulesOf = (chosen: readonly Chosen[]): EngineRules => {
-  const ids = new Map<H56mRule, string>();
-  const emitted = new Set<string>();
-  const out: EngineRule[] = [];
+export const engineRulesOf = (chosen: readonly Chosen[]): readonly EngineRule[] => {
+  const ids = new Map<H56mRule, readonly string[]>();
   for (const { id, rule } of chosen) {
-    ids.set(rule, id);
+    ids.set(rule, [...(ids.get(rule) ?? []), id]);
   }
-  const visit = (rule: H56mRule): string => {
-    const id = ids.getOrInsertComputed(rule, () => `component-${String(ids.size)}`);
-    if (emitted.has(id)) {
-      return id;
+  const named = new Set(ids.keys());
+  const idsOf = (rule: H56mRule): readonly string[] =>
+    ids.getOrInsertComputed(rule, () => [`component-${String(ids.size)}`]);
+  const rules = pipe(chosen, Arr.map(engineRuleOf(idsOf)));
+  for (const [rule, [id = ""]] of ids) {
+    if (!named.has(rule)) {
+      rules.push({ ...engineRuleOf(idsOf)({ id, rule }), skipReport: true });
     }
-    emitted.add(id);
-    const componentIds = pipe(
-      rule.components ?? [],
-      Arr.map((component) => visit(component.rule)),
-    );
-    out.push(engineRuleOf(id, rule, componentIds));
-    return id;
-  };
-  for (const { rule } of chosen) {
-    visit(rule);
   }
-  return {
-    rules: out,
-    prefilter: prefilterOf(
-      pipe(
-        chosen,
-        Arr.map(({ rule }) => rule),
-      ),
-    ),
-  };
+  return rules;
 };

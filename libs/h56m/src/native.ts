@@ -33,20 +33,35 @@ export interface GitInput {
   readonly traceparent?: string;
 }
 
+/** @hime5 h56m.native.paths-input */
+export interface PathsInput {
+  readonly paths: readonly string[];
+  readonly traceparent?: string;
+}
+
+/** @hime5 h56m.native.native-changes */
+export interface NativeChanges {
+  readonly paths: () => readonly string[];
+  readonly commits: () => number | null;
+  readonly texts: (input: PathsInput) => unknown;
+}
+
 /** @hime5 h56m.native.native-detector */
 export interface NativeDetector {
   readonly scan: (input: TextInput) => unknown;
   readonly scanFiles: (input: FilesInput) => unknown;
+  readonly scanChanges: (from: NativeChanges, input: PathsInput) => unknown;
   readonly scanGit: (input: GitInput) => unknown;
 }
 
 /** @hime5 h56m.native.native */
 export interface Native {
   readonly SecretDetector: new (input: DetectorInput) => NativeDetector;
+  readonly GitChanges: new (input: GitInput) => NativeChanges;
   readonly flushTelemetry: () => Promise<void>;
 }
 
-const isNative = exposes<Native>(["SecretDetector", "flushTelemetry"]);
+const isNative = exposes<Native>(["SecretDetector", "GitChanges", "flushTelemetry"]);
 
 /** @hime5 h56m.native.addon */
 export const native: Effect.Effect<Native, H56mError> = loadAddon({

@@ -67,6 +67,7 @@ export default defineConfig({
 - `keywords` gate the rule: it runs only on text that contains one of them, compared without case. Use a literal part of what the regex matches. A rule without `keywords` runs on every text.
 - `path` alone, without `regex`, reports every file whose path matches, such as `\.p12$`. A rule needs a `regex` or a `path`.
 - `filter` on a rule drops that rule's findings, such as `entropy(finding["secret"]) < 3.5`.
+- `prefilter` on a rule skips a file for that rule before its regex runs, such as `attributes["path"] endsWith ".lock"`. It sees only the path. When it fails on a file, the rule runs there.
 - `confidence` is `"low"`, `"medium"` (the default) or `"high"`. `specificity` lets a rule with a higher value hide a more generic rule that matches the same secret. `skipReport: true` keeps a rule only as a component of other rules.
 
 ### Exclude paths and lines with a filter
@@ -83,6 +84,8 @@ export default defineConfig({
 
 `filter` is a Betterleaks expression evaluated for each finding; when it is true, the finding is dropped. It sees `attributes["path"]`, `finding["secret"]`, `finding.line` (the whole line), `finding["match"]` (the text the regex matched), `finding["rule_id"]` and `finding["captures"]["name"]` for named groups. Regular expressions go between backticks inside the expression. Useful functions are `matchesAny(text, [patterns])`, `containsAny(text, [words])`, `startsWithAny(text, [prefixes])`, `entropy(text)` and `len(value)`, combined with `||`, `&&` and `!`.
 
+h56m gives the answer Betterleaks gives, or refuses the expression when it loads the rules. It refuses what it does not support (`|`, `..`, `^`, `not in`, maps, `hasPrefix` and other functions), a comparison of a text with a number, and a value that can be missing, and the message names what to write, such as `x ?? y to give a value for nil`. A group that matched nothing is `""`. When an expression fails on one finding, such as `1 % 0`, the finding stays and a warning is logged.
+
 The `filter` of the Betterleaks rules is part of each of their rules, so yours adds to it: it can drop more findings and never brings back one that they drop. To skip whole paths, `ignores` is cheaper than a filter.
 
 ### Ignore one known value
@@ -98,7 +101,7 @@ export default defineConfig({
 });
 ```
 
-The digest is the lowercase SHA-256 hex of the secret value, so the config holds no secret and the value is ignored in every file and commit. Never put the secret itself in the config.
+The digest is the lowercase SHA-256 hex of the secret value, so the config holds no secret and the value is ignored in every file and commit. Write its 64 digits without `sha256:`; anything else is refused. Never put the secret itself in the config.
 
 When the file can carry a comment, `h56m:allow` or `betterleaks:allow` anywhere on the lines of the finding drops that one occurrence. A linter of the repository may forbid such comments; use `ignoredSecrets` or `filter` there.
 
@@ -192,4 +195,4 @@ To run such scans from code, read <skill:@r_masseater/h56m#scan-for-secrets>. To
 - [how data rules reach the engine](../../src/engine.ts)
 - [loading and checking the rules](../../native/core/src/detector/config.rs)
 - [ignored digests and inline allow comments](../../native/core/src/detector/mod.rs)
-- [the filter expressions](../../native/core/src/expr/mod.rs)
+- [the filter expressions](../../native/core/src/expr/mod.rs) and [what they accept](../../native/core/src/expr/check.rs)

@@ -1,7 +1,8 @@
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
 import { assertTrue, deepStrictEqual } from "@effect/vitest/utils";
-import type { mergeOutcomes, installAll, defineTool } from "@r_masseater/vpa";
+import { run } from "@r_masseater/node-repo/process";
+import type { mergeOutcomes, installAll } from "@r_masseater/vpa";
 import { checkTool } from "@r_masseater/vpa/run";
 import {
   Array as Arr,
@@ -13,28 +14,17 @@ import {
   String as Str,
   pipe,
 } from "effect";
-import type { Scope } from "effect";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { commitsCheck, stagedCheck } from "./commits.ts";
 import { definePlugin, defineRule, h56m, nativePlugin } from "./index.ts";
 import { linter } from "./linter.ts";
+import { IDENTITY, LEAK } from "./repository.test.fixture.ts";
+import type { Files, FixtureServices } from "./repository.test.fixture.ts";
 
 type H56mSettings = (typeof linter)["settings"]["Type"];
 
 type Outcome = ReturnType<typeof mergeOutcomes>;
 
 type ToolError = Effect.Error<typeof installAll>;
-
-type ToolServices = Effect.Services<
-  ReturnType<NonNullable<Parameters<typeof defineTool>[0]["check"]>>
->;
-
-/** @hime5 h56m.test.linter.token */
-const TOKEN = Arr.join(["ghp", "4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T"], "_");
-
-/** @hime5 h56m.test.linter.leak */
-const LEAK = `export const token = "${TOKEN}";\n`;
 
 /** @hime5 h56m.test.linter.native-plugin */
 const NATIVE = new URL("../test-plugin/Cargo.toml", import.meta.url).href;
@@ -47,16 +37,6 @@ const ONE = 1;
 
 /** @hime5 h56m.test.linter.timeout */
 const TIMEOUT = 120_000;
-
-/** @hime5 h56m.test.linter.identity */
-const IDENTITY = [
-  "-c",
-  "user.name=h56m",
-  "-c",
-  "user.email=h56m@example.invalid",
-  "-c",
-  "commit.gpgsign=false",
-];
 
 /** @hime5 h56m.test.linter.files */
 const FILES = {
@@ -83,25 +63,13 @@ const SETTINGS: H56mSettings = {
   rules: { "local/github-pat": "error" },
 };
 
-/** @hime5 h56m.test.linter.fixture-services */
-type FixtureServices = ToolServices | Scope.Scope;
-
 const gitIn = (
   root: string,
   args: readonly string[],
-): Effect.Effect<string, never, ChildProcessSpawner.ChildProcessSpawner> =>
-  Effect.gen(function* git() {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const output = yield* spawner.string(
-      ChildProcess.make("git", [...IDENTITY, ...args], { cwd: root, stdin: "ignore" }),
-    );
-    return Str.trim(output);
-  }).pipe(Effect.orDie);
+): Effect.Effect<string, never, FixtureServices> =>
+  run("git", [...IDENTITY, ...args], { cwd: root }).pipe(Effect.orDie);
 
-const writeFiles = (
-  root: string,
-  files: Readonly<Record<string, string>>,
-): Effect.Effect<void, never, FileSystem.FileSystem | Path.Path> =>
+const writeFiles = (root: string, files: Files): Effect.Effect<void, never, FixtureServices> =>
   Effect.gen(function* write() {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -117,12 +85,10 @@ const writeFiles = (
     );
   }).pipe(Effect.orDie);
 
-const repository = (
-  files: Readonly<Record<string, string>>,
-): Effect.Effect<string, never, FixtureServices> =>
-  Effect.gen(function* directory() {
+const repository = (files: Files): Effect.Effect<string, never, FixtureServices> =>
+  Effect.gen(function* create() {
     const fs = yield* FileSystem.FileSystem;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "h56m-linter-" }).pipe(Effect.orDie);
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "h56m-test-" }).pipe(Effect.orDie);
     yield* writeFiles(root, files);
     yield* gitIn(root, ["init", "-q", "-b", "main"]);
     return root;
@@ -132,7 +98,7 @@ const checked = (
   root: string,
   settings: H56mSettings,
   given: readonly string[] = [],
-): Effect.Effect<Outcome, ToolError, ToolServices> =>
+): Effect.Effect<Outcome, ToolError, FixtureServices> =>
   linter.check({ key: "h56m", root, configFiles: [], settings, arguments: given });
 
 const filesOf = (outcome: Outcome): readonly string[] =>
@@ -249,44 +215,6 @@ const runsRustRules = Effect.gen(function* runsRustRules() {
   );
 });
 
-/** @hime5 h56m.test.linter.scans-commits */
-const scansCommits = Effect.gen(function* scansCommits() {
-  const root = yield* repository({ "old.ts": LEAK });
-  yield* gitIn(root, ["add", "-A"]);
-  yield* gitIn(root, ["commit", "-q", "-m", "old"]);
-  yield* writeFiles(root, { "new.ts": LEAK });
-  yield* gitIn(root, ["add", "-A"]);
-  yield* gitIn(root, ["commit", "-q", "-m", "new"]);
-  const outcome = yield* commitsCheck({
-    key: "h56m",
-    root,
-    configFiles: [],
-    settings: SETTINGS,
-    arguments: ["HEAD~1..HEAD"],
-  });
-
-  deepStrictEqual(filesOf(outcome), ["new.ts"]);
-  deepStrictEqual([outcome.commits, outcome.rules], [ONE, ONE]);
-});
-
-/** @hime5 h56m.test.linter.scans-staged */
-const scansStaged = Effect.gen(function* scansStaged() {
-  const root = yield* repository({ "old.ts": LEAK });
-  yield* gitIn(root, ["add", "-A"]);
-  yield* gitIn(root, ["commit", "-q", "-m", "old"]);
-  yield* writeFiles(root, { "staged.ts": LEAK, "loose.ts": LEAK });
-  yield* gitIn(root, ["add", "staged.ts"]);
-  const outcome = yield* stagedCheck({
-    key: "h56m",
-    root,
-    configFiles: [],
-    settings: SETTINGS,
-    arguments: [],
-  });
-
-  deepStrictEqual(filesOf(outcome), ["staged.ts"]);
-});
-
 layer(nodeServicesLayer)("h56m linter", (it) => {
   it.effect(
     "reports a secret under the id of the rule",
@@ -325,8 +253,4 @@ layer(nodeServicesLayer)("h56m linter", (it) => {
     () => runsRustRules.pipe(Effect.scoped),
     NATIVE_TIMEOUT,
   );
-
-  it.effect("scans the staged changes", () => scansStaged.pipe(Effect.scoped), TIMEOUT);
-
-  it.effect("scans the commits of a range", () => scansCommits.pipe(Effect.scoped), TIMEOUT);
 });

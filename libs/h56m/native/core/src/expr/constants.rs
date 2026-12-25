@@ -1,0 +1,164 @@
+use aho_corasick::AhoCorasick;
+use anyhow::{Result, anyhow, ensure};
+
+use super::op::Op;
+use super::shared::{Interned, intern};
+use super::tree::Expr;
+use super::value::{Value, calculated};
+use crate::pattern::Matcher;
+use crate::text;
+
+pub fn patterns<S: AsRef<str>>(sources: &[S]) -> Result<Matcher> {
+    Matcher::any_of(sources).map_err(|_| anyhow!("a regex of the filter cannot be compiled"))
+}
+
+pub fn terms<S: AsRef<str>>(sources: &[S]) -> Result<AhoCorasick> {
+    let lowered: Vec<String> = sources
+        .iter()
+        .map(|term| text::lower(term.as_ref().as_bytes()))
+        .collect();
+    ensure!(
+        lowered.iter().all(|term| !term.is_empty()),
+        "containsAny cannot look for \"\""
+    );
+    Ok(AhoCorasick::new(lowered)?)
+}
+
+const fn constant(expr: &Expr) -> Option<&Value> {
+    match expr {
+        Expr::Constant(value) => Some(value),
+        _ => None,
+    }
+}
+
+const fn is_single(value: &Value) -> bool {
+    matches!(
+        value,
+        Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Text(_)
+    )
+}
+
+fn sources(value: &Value) -> Option<Vec<String>> {
+    let words = value.words().ok()?;
+    words
+        .into_iter()
+        .map(|word| String::from_utf8(word.to_vec()).ok())
+        .collect()
+}
+
+fn list(items: Vec<Expr>) -> Expr {
+    let values: Option<Vec<Value>> = items
+        .iter()
+        .map(|item| constant(item).filter(|value| is_single(value)).cloned())
+        .collect();
+    match values {
+        Some(values) if !values.is_empty() => Expr::Constant(Value::List(values.into())),
+        _ => Expr::List(items),
+    }
+}
+
+fn conditions(mut parts: Vec<Expr>, decided: bool, join: fn(Vec<Expr>) -> Expr) -> Expr {
+    let is = |part: &Expr, wanted: bool| matches!(part, Expr::Constant(Value::Bool(found)) if *found == wanted);
+    if parts.iter().any(|part| is(part, decided)) {
+        return Expr::Constant(Value::Bool(decided));
+    }
+    parts.retain(|part| !is(part, !decided));
+    match parts.len() {
+        0 => Expr::Constant(Value::Bool(!decided)),
+        1 => parts.swap_remove(0),
+        _ => join(parts),
+    }
+}
+
+#[derive(Default)]
+pub struct Constants {
+    patterns: Interned<Matcher>,
+    terms: Interned<AhoCorasick>,
+}
+
+impl Constants {
+    fn boxed(&mut self, expr: Expr) -> Result<Box<Expr>> {
+        self.fold(expr).map(Box::new)
+    }
+
+    fn each(&mut self, exprs: Vec<Expr>) -> Result<Vec<Expr>> {
+        exprs.into_iter().map(|expr| self.fold(expr)).collect()
+    }
+
+    pub fn fold(&mut self, expr: Expr) -> Result<Expr> {
+        Ok(match expr {
+            Expr::List(items) => list(self.each(items)?),
+            Expr::Field(target, name) => Expr::Field(self.boxed(*target)?, name),
+            Expr::MaybeField(target, name) => Expr::MaybeField(self.boxed(*target)?, name),
+            Expr::Key(target, key) => Expr::Key(self.boxed(*target)?, self.boxed(*key)?),
+            Expr::MaybeKey(target, key) => Expr::MaybeKey(self.boxed(*target)?, self.boxed(*key)?),
+            Expr::Slice(target, from, to) => {
+                Expr::Slice(self.boxed(*target)?, self.boxed(*from)?, self.boxed(*to)?)
+            }
+            Expr::Not(value) => match self.fold(*value)? {
+                Expr::Constant(Value::Bool(flag)) => Expr::Constant(Value::Bool(!flag)),
+                value => Expr::Not(Box::new(value)),
+            },
+            Expr::Negate(value) => match self.fold(*value)? {
+                Expr::Constant(value) => Expr::Constant(value.negated()?),
+                value => Expr::Negate(Box::new(value)),
+            },
+            Expr::All(parts) => conditions(self.each(parts)?, false, Expr::All),
+            Expr::Any(parts) => conditions(self.each(parts)?, true, Expr::Any),
+            Expr::Binary(op, left, right) => {
+                let (left, right) = (self.fold(*left)?, self.fold(*right)?);
+                self.binary(op, left, right)?
+            }
+            Expr::Choice(test, one, other) => {
+                Expr::Choice(self.boxed(*test)?, self.boxed(*one)?, self.boxed(*other)?)
+            }
+            Expr::Let(name, value, body) => {
+                Expr::Let(name, self.boxed(*value)?, self.boxed(*body)?)
+            }
+            Expr::Closure(body) => Expr::Closure(self.boxed(*body)?),
+            Expr::Call(name, args) => {
+                let args = self.each(args)?;
+                self.call(name, args)
+            }
+            expr => expr,
+        })
+    }
+
+    fn binary(&mut self, op: Op, left: Expr, right: Expr) -> Result<Expr> {
+        if let (Some(one), Some(other)) = (constant(&left), constant(&right)) {
+            let known = match (op, one, other) {
+                (
+                    Op::Equal,
+                    Value::Int(_) | Value::Text(_) | Value::Bool(_),
+                    Value::Int(_) | Value::Text(_) | Value::Bool(_),
+                ) => Some(Value::Bool(one.equals(other))),
+                (Op::Add | Op::Subtract | Op::Multiply | Op::Divide | Op::Remainder, _, _) => {
+                    Some(calculated(op, one, other)?)
+                }
+                _ => None,
+            };
+            if let Some(known) = known {
+                return Ok(Expr::Constant(known));
+            }
+        }
+        let pattern = constant(&right).filter(|_| op == Op::Matches);
+        Ok(match pattern.and_then(sources) {
+            Some(sources) => Expr::MatchesAny(Box::new(left), intern(&mut self.patterns, sources)),
+            None => Expr::Binary(op, Box::new(left), Box::new(right)),
+        })
+    }
+
+    fn call(&mut self, name: String, mut args: Vec<Expr>) -> Expr {
+        let last = args.get(1).filter(|_| args.len() == 2);
+        let Some(sources) = last.and_then(constant).and_then(sources) else {
+            return Expr::Call(name, args);
+        };
+        let mut target = || Box::new(args.swap_remove(0));
+        match name.as_str() {
+            "matchesAny" => Expr::MatchesAny(target(), intern(&mut self.patterns, sources)),
+            "findMatch" => Expr::FindMatch(target(), intern(&mut self.patterns, sources)),
+            "containsAny" => Expr::ContainsAny(target(), intern(&mut self.terms, sources)),
+            _ => Expr::Call(name, args),
+        }
+    }
+}
