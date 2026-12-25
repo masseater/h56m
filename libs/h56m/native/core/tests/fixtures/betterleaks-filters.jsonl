@@ -1,0 +1,535 @@
+{"filter":"1 - 2 - 3 == -4","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"2 + 3 * 4 == 14","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"7 - 7 % 4 == 4","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"8 / 2 / 2 == 2","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"-2 * 3 == -6","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"-7 % 3 == -1","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"7 % -3 == 1","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"1 / 0 > 100","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"0 / 0 == 0 / 0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"0 / 0 < 1","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"1 % 0 == 0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"len(finding.secret) % len(\"\") == 0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"error"}
+{"filter":"9223372036854775807 + 1 < 0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"-9223372036854775807 - 2 > 0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"9223372036854775807 * 2 == -2","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"-(-9223372036854775807 - 1) < 0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"9223372036854775807 == 9223372036854775807.0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"9007199254740993 == 9007199254740992.0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"9223372036854775808 > 0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"017 == 17","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"1.50 == 1.5","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"true || false && false","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"true or false and false","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"!true == false","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"not true and false","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"not (true and false)","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"!false && !false","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"1 < 2 == true","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"1 < 2 && 2 < 3","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"true ? false : true ? true : false","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"false ? true : false ? false : true","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"nil ?? finding.secret == \"\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"(finding.captures?.user ?? \"none\") == \"none\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"(finding.captures?.user ?? \"none\") == \"none\"","secret":"ABC-de-fgh","captures":null,"answer":"true"}
+{"filter":"\"none\" == finding.captures?.user ?? \"none\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"\"none\" == finding.captures?.user ?? \"none\"","secret":"ABC-de-fgh","captures":null,"answer":"true"}
+{"filter":"finding.captures?.user == nil","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"finding.captures?.user == nil","secret":"ABC-de-fgh","captures":null,"answer":"true"}
+{"filter":"finding.captures == nil","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"finding.captures == nil","secret":"ABC-de-fgh","captures":null,"answer":"true"}
+{"filter":"finding.captures.user == \"\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"finding.captures.user == \"\"","secret":"ABC-de-fgh","captures":null,"answer":"true"}
+{"filter":"finding.captures[\"host\"] == \"a.example\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.captures[\"host\"] == \"a.example\"","secret":"ABC-de-fgh","captures":null,"answer":"false"}
+{"filter":"finding.captures?.host == \"a.example\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.captures?.host == \"a.example\"","secret":"ABC-de-fgh","captures":null,"answer":"false"}
+{"filter":"\"host\" in finding.captures","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"\"host\" in finding.captures","secret":"ABC-de-fgh","captures":null,"answer":"false"}
+{"filter":"\"nothing\" in finding.captures","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"\"nothing\" in finding.captures","secret":"ABC-de-fgh","captures":null,"answer":"false"}
+{"filter":"!(\"host\" in finding.captures)","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"!(\"host\" in finding.captures)","secret":"ABC-de-fgh","captures":null,"answer":"true"}
+{"filter":"len(finding.captures) == 2","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"len(finding.captures) == 2","secret":"ABC-de-fgh","captures":null,"answer":"false"}
+{"filter":"\"a\" in [\"a\", \"b\"]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"\"c\" in [\"a\", \"b\"]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"1 in [1, 2]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"1.0 in [1.0, 2.0]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"\"a\" in []","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"finding.secret in [finding.secret]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"[1, 2] == [1, 2]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"[\"a\"] == [\"a\", \"b\"]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"[] == []","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"[[1], [2]] == [[1], [2]]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"[nil] == [nil]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.secret contains \"ABC\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.secret contains \"\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.secret startsWith \"ABC\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.secret endsWith \"fgh\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.secret matches \"^ABC\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.secret matches `\\d`","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"finding.secret matches \"(?i)abc\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.secret matches finding.captures.host","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"finding.secret matches finding.captures.host","secret":"ABC-de-fgh","captures":null,"answer":"true"}
+{"filter":"\"a\" < \"b\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"\"B\" < \"a\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"\"é\" > \"z\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"\"\" < \"a\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"\"a\" + \"b\" == \"ab\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"\"a\\tb\\n\\r\\\\\\\"\" == `a\tb\n` + \"\\r\\\\\\\"\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"'it\\'s' == \"it's\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"`a``b` == \"a`b\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"\"\\a\\b\\f\\v\" == \"\\a\\b\\f\\v\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"\"\\d\" == \"d\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"\"\\'\" == \"'\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"len(\"é\") == 1","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"len(\"日本語\") == 3","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"len(\"\") == 0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"len([1, 2, 3]) == 3","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"len(finding.secret[1:3]) == 2","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.secret[0:3] == \"ABC\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.secret[:3] == \"ABC\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.secret[4:] == \"de-fgh\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.secret[-3:] == \"fgh\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.secret[:-4] == \"ABC-de\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.secret[3:1] == \"\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.secret[100:] == \"\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.secret[-100:2] == \"AB\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"\"é\"[0:1] == \"é\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"len(\"é\"[0:1]) == 1","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"\"é\"[0:1] + \"é\"[1:2] == \"é\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"lower(\"é\"[0:1]) == \"é\"[0:1]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"[1, 2, 3][1:] == [2, 3]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"[1, 2, 3][-1] == 3","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"[1, 2, 3][3] == 3","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"error"}
+{"filter":"[1, 2, 3][-4] == 3","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"error"}
+{"filter":"split(finding.secret, \"-\")[1] == \"de\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"split(finding.secret, \"-\")[-1] == \"fgh\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"split(finding.secret, \"-\")[3] == \"x\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"error"}
+{"filter":"split(\"a,b,,c\", \",\") == [\"a\", \"b\", \"\", \"c\"]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"split(\"aéb\", \"\") == [\"a\", \"é\", \"b\"]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"split(\"\", \",\") == [\"\"]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"split(\"\", \"\") == []","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"split(\"abc\", \"x\") == [\"abc\"]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"join([\"a\", \"b\"], \"-\") == \"a-b\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"join([\"a\", \"b\"]) == \"ab\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"join([], \"-\") == \"\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"join(split(finding.secret, \"-\"), \"\") == \"ABCdefgh\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"replace(\"aaa\", \"a\", \"b\") == \"bbb\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"replace(\"aaa\", \"a\", \"b\", 2) == \"bba\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"replace(\"aaa\", \"a\", \"b\", -1) == \"bbb\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"replace(\"aaa\", \"a\", \"b\", 0) == \"aaa\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"replace(\"aé\", \"\", \"-\") == \"-a-é-\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"replace(\"aé\", \"\", \"-\", 2) == \"-a-é\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"replace(\"aaaa\", \"aa\", \"b\") == \"bb\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"repeat(\"ab\", 3) == \"ababab\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"repeat(\"ab\", 0) == \"\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"repeat(\"ab\", -1) == \"\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"error"}
+{"filter":"len(repeat(\"0123456789\", 1000)) == 10000","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"len(repeat(\"0123456789\", 100000)) > 0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"error"}
+{"filter":"len(repeat(\"0123456789\", 99999)) == 999990","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"len(repeat(\"a\", 1000001)) > 0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"error"}
+{"filter":"trim(\"  x \\t\\n\") == \"x\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"trim(\"\\v x　\") == \"x\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"trim(\"\") == \"\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"lower(\"ABCÉΣİK\") == \"abcéσik\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"upper(\"abcéßŉςı\") == \"ABCÉßŉΣI\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"lower(\"ᾈ\") == \"ᾀ\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"upper(\"ᾀ\") == \"ᾈ\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"string(42) == \"42\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"string(-7) == \"-7\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"string(true) == \"true\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"string(\"a\") == \"a\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"string(1.5) == \"1.5\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"string(100000.0) == \"100000\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"string(1000000.0) == \"1e+06\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"string(1234567.5) == \"1.2345675e+06\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"string(0.0001) == \"0.0001\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"string(0.00001) == \"1e-05\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"string(1 / 0) == \"+Inf\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"string(-1 / 0) == \"-Inf\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"string(0 / 0) == \"NaN\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"string(2.0) == \"2\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"int(\"42\") == 42","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"int(\"-7\") == -7","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"int(\"+5\") == 5","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"int(\"4x\") == 4","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"error"}
+{"filter":"int(\" 42\") == 42","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"error"}
+{"filter":"int(\"0x10\") == 16","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"error"}
+{"filter":"int(\"1.5\") == 1","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"error"}
+{"filter":"int(\"\") == 0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"error"}
+{"filter":"int(1.9) == 1","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"int(-1.9) == -1","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"int(7) == 7","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"max(1, 2) == 2","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"min(1, 2) == 1","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"max(1.5, 0.5) == 1.5","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"min(0 / 0, 1.0) == 1.0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"max(1.0, 0 / 0) == 1.0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"fromBase64(\"aGVsbG8=\") == \"hello\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"fromBase64(\"aGVsbG8\") == \"hello\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"error"}
+{"filter":"fromBase64(\"aGVs\\nbG8=\") == \"hello\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"fromBase64(\"aGVs bG8=\") == \"hello\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"error"}
+{"filter":"fromBase64(\"aGVsbG9=\") == \"hello\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"fromBase64(\"_-__\") == \"\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"error"}
+{"filter":"fromBase64(\"4w==\") + fromBase64(\"gYI=\") == \"あ\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"any([\"a\", \"b\"], {# == \"b\"})","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"any([], {true})","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"all([\"a\", \"b\"], {# != \"c\"})","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"all([], {false})","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"any(split(finding.secret, \"-\"), {len(#) == 2})","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {len(#) > 2})) == 2","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"map([1, 2], {# * 2}) == [2, 4]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"map([\"a\", \"b\"], {# + #}) == [\"aa\", \"bb\"]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"any([[1, 2], [3]], {any(#, {# == 3})})","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"map([[1, 2], [3]], {len(#)}) == [2, 1]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"any([\"a\", \"b\"], {let x = #; x == \"b\"})","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"let parts = split(finding.secret, \"-\"); len(parts) == 3 && lower(parts[0]) == \"abc\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"let a = 1; let b = a + 1; b == 2","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"(let a = 1; a) + (let a = 2; a) == 3","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"let a = (let b = 1; b); a == 1","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"let a = let b = 1; b; a == 1","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"let a = 1; a = 2","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"let a = 1; let a = 2; a == 2","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"matchesAny(attributes.path, [`^src/`, `\\.md$`])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"matchesAny(attributes[\"path\"], [])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"matchesAny(finding.secret, [`\\p{L}{3}`])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"matchesAny(finding.secret, [`[[:upper:]]{3}`, \"x\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"matchesAny(split(finding.secret, \"-\"), [\"^de$\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"matchesAny([], [\"a\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"matchesAny(\"aéb\", [`a\\x{e9}b`])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"matchesAny(\"a&b\", [\"a[a&&b]b\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"matchesAny(\"a{,2}\", [\"a{,2}\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"matchesAny(\"x\", [\"(?P<n>x)\", \"(?P<n>y)\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"matchesAny(\"é\", [`^\\w$`])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"matchesAny(\"é\", [`^\\W$`])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"matchesAny(\"aé\", [`a\\b`])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"matchesAny(\"\", [\"^$\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"matchesAny(\"aé\", [\"é\"[0:1]])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"error"}
+{"filter":"containsAny(finding.secret, [\"abc\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"containsAny(finding.secret, [\"ABC\", \"x\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"containsAny(finding.secret, [\"xyz\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"containsAny(finding.secret, [])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"containsAny(\"İ\", [\"i\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"containsAny(\"ΑΣ\", [\"σ\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"containsAny(\"ας\", [\"Σ\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"containsAny(\"K\", [\"k\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"containsAny(split(finding.secret, \"-\"), [\"DE\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"startsWithAny(finding.secret, [\"x\", \"AB\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"startsWithAny(finding.secret, [])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"startsWithAny(finding.secret, [\"\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"startsWithAny([\"x\", \"ABC\"], [\"AB\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"intersects(finding.secret, [\"ABC-de-fgh\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"intersects(split(finding.secret, \"-\"), [\"x\", \"de\"])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"intersects([], [])","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"findMatch(finding.secret, \"[a-z]+\") == \"de\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"findMatch(finding.secret, \"[0-9]+\") == \"\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"findMatch(\"aéb\", `\\x{e9}.`) == \"éb\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"findMatch(\"abab\", \"(a|ab)(c|bcd|b)?\") == \"ab\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"findMatch(\"aaa\", \"a*?\") == \"\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"entropy(finding.secret) > 3.0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"entropy(\"abcd\") == 2.0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"entropy(\"aab\") == 0.9182958340544896","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"entropy(\"aB3$kL9!qW\") == 3.3219280948873626","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"entropy(\"éé\") == 1.0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"entropy(\"\") == 0.0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"tokenRatio(finding.secret) > 1.0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"tokenRatio(\"hello world\") == 5.5","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"tokenRatio(\"\") == 0.0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"tokenRatio(\"a\\nb\") == 2.0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"failsTokenEfficiency(\"correct horse battery staple\")","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"failsTokenEfficiency(\"aB3$kL9!qW\")","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"failsTokenEfficiency(\"\")","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"setConfidence(\"high\") == \"high\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true","level":"high"}
+{"filter":"setConfidence(\"high\") == finding.confidence","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false","level":"high"}
+{"filter":"setConfidence(finding.secret) == \"\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"error"}
+{"filter":"let _ = setConfidence(\"medium\"); false","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false","level":"medium"}
+{"filter":"let _ = setConfidence(\"medium\"); true","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true","level":"medium"}
+{"filter":"let _ = setConfidence(\"medium\"); 1 % 0 == 0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"let _ = setConfidence(\"low\"); let _ = setConfidence(\"high\"); true","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"finding.entropy == \"1.5\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding[\"entropy\"] > \"1\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.fragment_raw[finding.match_start_idx:finding.match_end_idx] == finding.match","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.fragment_raw[finding.match_line_start_idx:finding.match_line_end_idx] == finding.line","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.context == \"\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding.rule_id == \"a-rule\" && finding.description == \"A rule.\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"attributes.path == \"src/a.ts\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"len(3) == 1","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"unknown == 1","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"unknown(1) == 1","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"1 == 1.0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"1 != 2","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"true == true","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"\"a\" == 'a'","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"nil == nil","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"nil == false","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"// a comment\ntrue /* another */ && true // the end","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"true &&","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"finding[","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"1 @ 2","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"((((((((((true))))))))))","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"!!true","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"not not true","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"- -1 == 1","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"1 + -1 == 0","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"2 ?? 3 == 2","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"[1, 2,] == [1, 2]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"len(\"a\",) == 1","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"finding . secret == finding[\"secret\"]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"\"a\".b == \"\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"\"a\" in \"abc\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"\"a\" == nil","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"[1][0:1] == [1]","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"any([\"a\"], \"a\")","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"# == \"a\"","secret":"ABC-de-fgh","captures":{"host":"a.example","user":"root"},"answer":"refused"}
+{"filter":"[] == []","secret":"ß","captures":{},"answer":"true"}
+{"filter":"[] != []","secret":"a-b-c","captures":null,"answer":"false"}
+{"filter":"\"\" < `a``b`","secret":"a,b,,c","captures":null,"answer":"true"}
+{"filter":"\"😀\" > `a``b`","secret":"a-b-c","captures":{"host":"é","user":"root"},"answer":"true"}
+{"filter":"`a``b` in []","secret":"x​","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"\"é\" <= `a``b`","secret":"aB3$kL9!qW","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"`a``b` == nil","secret":"abc","captures":{},"answer":"false"}
+{"filter":"([] != [][:])","secret":"ABC","captures":{},"answer":"false"}
+{"filter":"[] == // c\n[]","secret":"-7","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"[nil] != [nil]","secret":"aB3$kL9!qW","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"1 /* c */ > -2","secret":"aGVsbG8","captures":null,"answer":"true"}
+{"filter":"0 >= /* c */ 0","secret":"42","captures":{"host":"","user":"root"},"answer":"true"}
+{"filter":"2 /* c */ != 0","secret":"日本語","captures":{},"answer":"true"}
+{"filter":"[1.5] == [1.5]","secret":"aGVsbG8","captures":{},"answer":"true"}
+{"filter":"(0 /* c */ > 0)","secret":"aB3$kL9!qW","captures":{},"answer":"false"}
+{"filter":"10 == /* c */ 4","secret":"é","captures":null,"answer":"false"}
+{"filter":"(`a``b` != nil)","secret":"0123456789abcdef","captures":{},"answer":"true"}
+{"filter":"0 /* c */ > 1.5","secret":"abc","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"(`a``b` >= \"é\")","secret":"ß","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"any([], {true},)","secret":"0123456789abcdef","captures":{},"answer":"false"}
+{"filter":"([nil] == [nil])","secret":"42","captures":{"host":"é","user":"root"},"answer":"true"}
+{"filter":"all([], {true},)","secret":"a\nb","captures":{},"answer":"true"}
+{"filter":"all([], {false},)","secret":"42","captures":{"host":"","user":"root"},"answer":"true"}
+{"filter":"2.5 /* c */ < 007","secret":"ΑΣ","captures":{},"answer":"true"}
+{"filter":"(([]) != // c\n[])","secret":"-7","captures":{},"answer":"false"}
+{"filter":"2.5 <= /* c */ -7","secret":"test","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"(10 /* c */ < -1)","secret":"abc","captures":null,"answer":"false"}
+{"filter":"(1.5 >= len([],))","secret":"abc","captures":{},"answer":"true"}
+{"filter":"!!(`a``b` != nil)","secret":"x","captures":{},"answer":"true"}
+{"filter":"(10 /* c */ <= 2)","secret":"a","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"10 == /* c */ 1.0","secret":"aGVsbG8","captures":null,"answer":"false"}
+{"filter":"0.5 /* c */ == nil","secret":"test","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"(2 /* c */ == nil)","secret":"K","captures":{},"answer":"false"}
+{"filter":"`a``b` endsWith ``","secret":"  x  ","captures":{"host":"é","user":"root"},"answer":"true"}
+{"filter":"2.5 /* c */ >= 0.5","secret":"ß","captures":null,"answer":"true"}
+{"filter":"(3 != /* c */ 0.0)","secret":"aGVsbG8","captures":null,"answer":"true"}
+{"filter":"upper(\"ı\",) == nil","secret":"ΑΣ","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"(\"ŉ\" /* c */ < ``)","secret":"0123456789abcdef","captures":{},"answer":"false"}
+{"filter":"([1, 2] == [1, 2])","secret":"a,b,,c","captures":{},"answer":"true"}
+{"filter":"intersects([], [],)","secret":"  x  ","captures":{},"answer":"false"}
+{"filter":"!([1, 2] == [1, 2])","secret":" x ","captures":{},"answer":"false"}
+{"filter":"true != /* c */ nil","secret":"ſ","captures":null,"answer":"true"}
+{"filter":"true /* c */ || true","secret":"","captures":{},"answer":"true"}
+{"filter":"true /* c */ && true","secret":"-7","captures":{},"answer":"true"}
+{"filter":"true != /* c */ false","secret":"aB3$kL9!qW","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"true /* c */ == false","secret":"a-b-c","captures":{},"answer":"false"}
+{"filter":"false /* c */ || true","secret":"ß","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"true or /* c */ false","secret":" x ","captures":{},"answer":"true"}
+{"filter":"\"\\\\d\" contains `a``b`","secret":"aGVsbG8=","captures":{},"answer":"false"}
+{"filter":"3.14 >= (len(`a``b`))","secret":"correct horse battery staple","captures":null,"answer":"true"}
+{"filter":"(int(`[a-c]+`,) < -1)","secret":"a\nb","captures":{"host":"","user":"root"},"answer":"error"}
+{"filter":"intersects(\"42\", [],)","secret":"a\r\nb","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"true and /* c */ true","secret":"é","captures":{"host":"é","user":"root"},"answer":"true"}
+{"filter":"! (any([], {false},))","secret":"ſ","captures":{},"answer":"true"}
+{"filter":"false /* c */ && true","secret":"ΑΣ","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"(`a{` <= /* c */ \" \")","secret":"aéb","captures":{},"answer":"false"}
+{"filter":"(true /* c */ or true)","secret":"ſ","captures":null,"answer":"true"}
+{"filter":"true /* c */ and false","secret":"abc","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"startsWithAny([], [],)","secret":" x ","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"! (nil /* c */ == nil)","secret":"","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"(let x = `a``b`; true)","secret":"日本語","captures":null,"answer":"true"}
+{"filter":"containsAny(\"ας\", [],)","secret":"日本語","captures":{},"answer":"false"}
+{"filter":"(100 in /* c */ [1, 2])","secret":"test","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"len(lower(\"σ\",)) != nil","secret":"0123456789abcdef","captures":{},"answer":"true"}
+{"filter":"upper(`a``b`) <= (\"+5\")","secret":"a\nb","captures":null,"answer":"false"}
+{"filter":"-2.0 <= entropy(`a``b`)","secret":"ABC","captures":{},"answer":"true"}
+{"filter":"(!!true == /* c */ nil)","secret":"aaa","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"!!true /* c */ or false","secret":"42","captures":{},"answer":"true"}
+{"filter":"`a``b`[len(``):] != nil","secret":"a-b-c","captures":null,"answer":"true"}
+{"filter":"all([\"a\", \"b\"], {true},)","secret":"aB3$kL9!qW","captures":null,"answer":"true"}
+{"filter":"any([\"a\", \"a\"], {true},)","secret":"aB3$kL9!qW","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"(int(trim(\"ı\",)) == nil)","secret":"42","captures":{},"answer":"error"}
+{"filter":"(`a``b` startsWith \"42\")","secret":"ABC","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"finding. secret  >= \"İ\" ","secret":"ABC","captures":{},"answer":"false"}
+{"filter":"len(string(\"\\\"\"),) != nil","secret":"日本語","captures":{},"answer":"true"}
+{"filter":"startsWithAny(`a``b`, [])","secret":"","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"`a``b` == attributes.path","secret":"a","captures":{},"answer":"false"}
+{"filter":"failsTokenEfficiency(\"\",)","secret":"","captures":null,"answer":"false"}
+{"filter":"`a``b` >= attributes.path","secret":"a","captures":null,"answer":"false"}
+{"filter":"(len(\"aéb\") > len(\"abc\"))","secret":"-7","captures":null,"answer":"false"}
+{"filter":"(tokenRatio(\"ﬁ\",) != nil)","secret":"K","captures":{},"answer":"true"}
+{"filter":"\"ß\" matches /* c */ \"\\\\d\"","secret":"abc","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"(len((\" \" + \"😀\"),) in [])","secret":"aB3$kL9!qW","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"\"a,b,,c\"[2:] < lower(`c`,)","secret":"x​","captures":{"host":"","user":"root"},"answer":"true"}
+{"filter":"(finding[\"line\"] > `a``b`)","secret":"aaa","captures":{},"answer":"true"}
+{"filter":"trim(`b$`,) == trim(`\\d+`)","secret":"日本語","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"(filter([], {true}) == [])","secret":"ΑΣ","captures":{"host":"é","user":"root"},"answer":"true"}
+{"filter":"len(\"É\") >= entropy(`\\d+`)","secret":"ΑΣ","captures":null,"answer":"false"}
+{"filter":"len([\"(\", \"a\"]) > len(\"ſ\")","secret":"aGVsbG8","captures":{},"answer":"true"}
+{"filter":"(finding. captures == nil )","secret":"aéb","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"len(\"ß\") >= len([[1], [1]])","secret":"a,b,,c","captures":null,"answer":"false"}
+{"filter":"-0 >= len(finding['line'],)","secret":"ΑΣ","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"len([\"A\", \"é\", \"\"],) < (10)","secret":"ΑΣ","captures":{},"answer":"true"}
+{"filter":"matchesAny([], [\"a\", \"a\"],)","secret":"0123456789abcdef","captures":null,"answer":"false"}
+{"filter":"(string(\"0x10\"[2:],) in [])","secret":"日本語","captures":{},"answer":"false"}
+{"filter":"(`a``b` <= finding.entropy)","secret":" x ","captures":{},"answer":"false"}
+{"filter":"(2.0 <= /* c */ 0.0) != nil","secret":"a","captures":null,"answer":"true"}
+{"filter":"`a``b` > attributes[\"path\"]","secret":"ΑΣ","captures":{},"answer":"false"}
+{"filter":"((7 - 4) > len([],) == nil)","secret":"aGVsbG8","captures":{},"answer":"false"}
+{"filter":"finding.match == /* c */ nil","secret":"a,b,,c","captures":{},"answer":"false"}
+{"filter":"(let x = 2.5; /* c */ false)","secret":"aaa","captures":{},"answer":"false"}
+{"filter":"finding.captures. host in []","secret":"abc","captures":{},"answer":"false"}
+{"filter":"(`a``b` startsWith [][2:][3])","secret":"-7","captures":{},"answer":"error"}
+{"filter":"(`a\nb` in /* c */ [\"a\", \"b\"])","secret":" x ","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"((repeat(`a\nb`, -2) > (`(`)))","secret":"ſ","captures":{"host":"","user":"root"},"answer":"error"}
+{"filter":" `.`  in  finding . captures ","secret":"42","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"[finding. description ] ==nil","secret":"K","captures":{},"answer":"false"}
+{"filter":"1 <   finding . match_end_idx","secret":"é","captures":null,"answer":"true"}
+{"filter":"all([], {len(`a``b`) == (#)})","secret":"aaa","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"any([], {matchesAny(#, [])},)","secret":"ſ","captures":{},"answer":"false"}
+{"filter":"not (`a``b` >= finding.match)","secret":"a","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"(([] == []) or not not false)","secret":"test","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"((\"日本\" matches `a``b`) != nil)","secret":"a\nb","captures":null,"answer":"true"}
+{"filter":"(filter([017], {false}) == [])","secret":"42","captures":{},"answer":"true"}
+{"filter":"finding. match_end_idx   ==100","secret":"İstanbul","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"any([], {(entropy(#) > 017)},)","secret":"abc","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"(setConfidence(\"high\",) in [])","secret":"aaa","captures":{"host":"é","user":"root"},"answer":"false","level":"high"}
+{"filter":"containsAny(trim(`a\r\nb`), [],)","secret":"x","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"(len(\"😀\") >= tokenRatio(\"日本\"))","secret":"a","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"(string(100) <= lower(`a``b`))","secret":"abc","captures":{},"answer":"true"}
+{"filter":"(false == false) != ([] == [])","secret":"aB3$kL9!qW","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"(finding.secret /* c */ < \"İ\")","secret":" x ","captures":null,"answer":"true"}
+{"filter":"-1.0 == /* c */ tokenRatio(\"σ\")","secret":"ß","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"(finding. match_end_idx!= nil) ","secret":"aGVsbG8","captures":{},"answer":"true"}
+{"filter":"intersects (finding.match, [],)","secret":"aéb","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"entropy((\"aaa\" ?? \"abc\"),) == 3","secret":"aaa","captures":null,"answer":"false"}
+{"filter":"not ([1, nil] == /* c */ [nil])","secret":"a\r\nb","captures":null,"answer":"true"}
+{"filter":"intersects([], [(upper(\"K\"))],)","secret":"aB3$kL9!qW","captures":null,"answer":"false"}
+{"filter":"(fromBase64(\"\\a\\b\\f\\v\") != nil)","secret":"  x  ","captures":{},"answer":"error"}
+{"filter":"finding.rule_id endsWith `a``b`","secret":"aaa","captures":null,"answer":"false"}
+{"filter":"repeat(upper(`\\pL`), -1) == nil","secret":"x​","captures":null,"answer":"error"}
+{"filter":"finding. captures?.user  ==nil ","secret":"test","captures":{},"answer":"false"}
+{"filter":"((false) and any([], {false},))","secret":" x ","captures":null,"answer":"false"}
+{"filter":"(finding.line /* c */ >= `\\d+`)","secret":"","captures":{"host":"é","user":"root"},"answer":"true"}
+{"filter":"let  x = finding. secret; true ","secret":"İstanbul","captures":{},"answer":"true"}
+{"filter":"all(([\"a\", \"b\"]), {-1 <= 017},)","secret":"a","captures":{"host":"","user":"root"},"answer":"true"}
+{"filter":"(trim(string(false,)) < \"_-__\")","secret":"aGVsbG8","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"(attributes . path  >    \"\\\\d\" )","secret":"é","captures":null,"answer":"true"}
+{"filter":"repeat(((\"aGVsbG8=\")), -1) in []","secret":"abc","captures":{},"answer":"error"}
+{"filter":"trim(\"ß\") > /* c */ string(true)","secret":"0123456789abcdef","captures":null,"answer":"true"}
+{"filter":"(finding. description!= \"1_000\")","secret":"a-b-c","captures":{"host":"é","user":"root"},"answer":"true"}
+{"filter":"failsTokenEfficiency(join ([],))","secret":"ABC","captures":{},"answer":"false"}
+{"filter":"failsTokenEfficiency(upper(\"\",))","secret":"","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"failsTokenEfficiency(string(0),)","secret":"a\r\nb","captures":null,"answer":"false"}
+{"filter":"finding.captures?.user != `a``b`","secret":"aéb","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"\"ſ\" == /* c */ attributes[\"path\"]","secret":"aB3$kL9!qW","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"all(split(\",\", `\\s`,), {(false)})","secret":"test","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"( finding . match_start_idx <  2)","secret":"abc","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"(!failsTokenEfficiency(\"é\"[:3],))","secret":"a\r\nb","captures":{"host":"é","user":"root"},"answer":"true"}
+{"filter":"1.5 <= entropy(repeat((\"ı\"), -7))","secret":"aéb","captures":null,"answer":"error"}
+{"filter":"([][3037000500] == false ||\ttrue)","secret":"a\nb","captures":{},"answer":"true"}
+{"filter":"(len(\"ΑΣ\") <= len([true, false]))","secret":" x ","captures":{"host":"","user":"root"},"answer":"true"}
+{"filter":"matchesAny(fromBase64(\"42\",), [])","secret":"aGVsbG8=","captures":{"host":"é","user":"root"},"answer":"error"}
+{"filter":"string(3.14,) in [finding.secret]","secret":"abc","captures":null,"answer":"false"}
+{"filter":"let x = 1.5; ((true) && [] != [])","secret":"x​","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"(finding. match_end_idx  >= 2.52)","secret":"x","captures":{},"answer":"true"}
+{"filter":"finding.match_end_idx > /* c */ -1","secret":"ſ","captures":{},"answer":"true"}
+{"filter":"all(split(`a|b`, '\\'',), {(true)})","secret":"test","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"map([], {#},)[9223372036854775807]","secret":"a,b,,c","captures":{},"answer":"error"}
+{"filter":"any([-7], {true /* c */ ==\tfalse})","secret":"hello world","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"len([string(true)]) <= /* c */ 1.5","secret":"a\nb","captures":{},"answer":"true"}
+{"filter":"finding.line /* c */ endsWith `\\s`","secret":"x​","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"not any([\"abc\", 'TEST',], {true},)","secret":"  x  ","captures":null,"answer":"false"}
+{"filter":"(false) || [\"a\", \"a\"] != [\"a\", \"a\"]","secret":"","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"let x = entropy(\"😀\",); not not true","secret":"é","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"(`a``b` startsWith finding[\"line\"])","secret":"İstanbul","captures":{},"answer":"false"}
+{"filter":"finding. captures .host  in  [`\\s`]","secret":"日本語","captures":null,"answer":"false"}
+{"filter":"\"É\" == lower((\"aGVsbG8=\" + `a``b`))","secret":"aB3$kL9!qW","captures":null,"answer":"false"}
+{"filter":" finding . match_end_idx ==   00-70","secret":"İstanbul","captures":{},"answer":"false"}
+{"filter":"startsWithAny([][len(`a``b`):], [])","secret":"aB3$kL9!qW","captures":{},"answer":"false"}
+{"filter":"failsTokenEfficiency(string(true),)","secret":"a,b,,c","captures":{"host":"","user":"root"},"answer":"true"}
+{"filter":"! matchesAny(`c`[:], [\"test\"[-2:]],)","secret":"aaa","captures":null,"answer":"true"}
+{"filter":"failsTokenEfficiency(finding.match,)","secret":"0123456789abcdef","captures":{},"answer":"true"}
+{"filter":"( finding .captures . nothing<= `.`)","secret":"aGVsbG8","captures":{"host":"é","user":"root"},"answer":"true"}
+{"filter":"0.0 != entropy(fromBase64(\"a-b-c\",))","secret":"ſ","captures":{"host":"é","user":"root"},"answer":"error"}
+{"filter":"!failsTokenEfficiency(lower(`a``b`))","secret":"ß","captures":null,"answer":"true"}
+{"filter":"(upper(`\\d+`) /* c */ <= upper(\"σ\"))","secret":"ΑΣ","captures":{"host":"","user":"root"},"answer":"true"}
+{"filter":"3 /* c */ == finding.match_start_idx","secret":"ſ","captures":null,"answer":"false"}
+{"filter":"finding. match_line_start_idx <= 110","secret":"correct horse battery staple","captures":{},"answer":"true"}
+{"filter":"[ finding. captures?. user]  != nil ","secret":"x​","captures":{"host":"é","user":"root"},"answer":"true"}
+{"filter":"(tokenRatio(attributes.path,) == nil)","secret":"abc","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"failsTokenEfficiency(finding.secret,)","secret":"0123456789abcdef","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"((len(\"ŉ\",) < len(finding.captures)))","secret":"İstanbul","captures":{},"answer":"false"}
+{"filter":"matchesAny(setConfidence(\"low\",), [])","secret":"correct horse battery staple","captures":{"host":"a.example","user":"root"},"answer":"false","level":"low"}
+{"filter":"(filter([], {(# matches #)},) != nil)","secret":"a,b,,c","captures":{},"answer":"true"}
+{"filter":"all([], {(# < entropy(`a``b`) == #)})","secret":"","captures":null,"answer":"true"}
+{"filter":"fromBase64(fromBase64(\"abc\"),) == nil","secret":"","captures":{},"answer":"error"}
+{"filter":"failsTokenEfficiency(repeat(\"A\", -1))","secret":"a-b-c","captures":{"host":"","user":"root"},"answer":"error"}
+{"filter":"nil != /* c */ finding.captures?.user","secret":"  x  ","captures":{},"answer":"true"}
+{"filter":"(\"σ\" /* c */ matches attributes.path)","secret":"abc","captures":{},"answer":"false"}
+{"filter":"(finding. match_line_end_idx  == nil) ","secret":" x ","captures":{},"answer":"false"}
+{"filter":"failsTokenEfficiency(finding. entropy)","secret":"ß","captures":{},"answer":"false"}
+{"filter":"finding . match_line_start_idx != nil ","secret":"ß","captures":{"host":"","user":"root"},"answer":"true"}
+{"filter":"[] == split(attributes[\"path\"], '\\'',)","secret":"a,b,,c","captures":null,"answer":"false"}
+{"filter":"(all([], {!!(\"aaa\" < /* c */ `\\d+`)}))","secret":"ſ","captures":null,"answer":"true"}
+{"filter":"3.14 /* c */ < finding.match_start_idx","secret":"aaa","captures":{"host":"é","user":"root"},"answer":"true"}
+{"filter":"failsTokenEfficiency(finding.rule_id,)","secret":"aGVsbG8=","captures":{},"answer":"true"}
+{"filter":"(\"é\"  /* `a\r\nb`c   */  startsWith \"A\")","secret":"x","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"failsTokenEfficiency(attributes.path,)","secret":"test","captures":null,"answer":"true"}
+{"filter":"intersects([], [],) && (false != true)","secret":"a","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"(0 > len(repeat(attributes.path, 3),))","secret":"  x  ","captures":{},"answer":"false"}
+{"filter":"`a``b` startsWith finding.captures.host","secret":"日本語","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"[finding.captures?.host] /* c */ == nil","secret":" x ","captures":null,"answer":"false"}
+{"filter":"(finding.captures.host matches `\\p{L}`)","secret":"0123456789abcdef","captures":{"host":"é","user":"root"},"answer":"true"}
+{"filter":"finding .captures. hosthost matches \"ŉ\"","secret":"a\nb","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"(-7 + 100) == (9223372036854775807 * 4)","secret":"K","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"3 == /* c */ finding.match_line_end_idx","secret":"  x  ","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"intersects([\"ας\"], ([] ?? [\"a\", \"b\"]),)","secret":"42","captures":null,"answer":"false"}
+{"filter":"\"ſ\" /* c */ contains finding[\"rule_id\"]","secret":"ſ","captures":{},"answer":"false"}
+{"filter":"(all([\"ﬁ\", `a\nb`], {false and false},))","secret":"hello world","captures":null,"answer":"false"}
+{"filter":"((min(3, 2) == len(finding.captures,)))","secret":"  x  ","captures":{},"answer":"false"}
+{"filter":"tokenRatio(\"0x10\") /* c */ <= (4 + 0.5)","secret":"K","captures":{},"answer":"true"}
+{"filter":"((map([], {\"aéb\"}) != (true ? [] : [])))","secret":"日本語","captures":null,"answer":"false"}
+{"filter":"intersects(\"abc\" + `a``b`, ([\"a\", \"a\"]))","secret":"é","captures":null,"answer":"false"}
+{"filter":"any([finding.match_start_idx], {false},)","secret":"x​","captures":{},"answer":"false"}
+{"filter":"true  &&  finding . captures. host in []","secret":"日本語","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"( ( `a{2}`  endsWith  attributes. path))","secret":" x ","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"finding.match_line_end_idx\n<=\tlen(\"ΑΣ\",)","secret":"a","captures":{},"answer":"false"}
+{"filter":"attributes.path /* c */ contains \"a-b-c\"","secret":"a,b,,c","captures":null,"answer":"false"}
+{"filter":"!!(finding.match_end_idx != /* c */ 0.5)","secret":"x","captures":null,"answer":"true"}
+{"filter":"(\"ABC\" + \"\") /* c */ matches \"aaa\"[:100]","secret":"K","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"((let _z = -7; 2.5) == len(\"\\a\\b\\f\\v\",))","secret":"é","captures":{"host":"é","user":"root"},"answer":"false"}
+{"filter":"containsAny([], [finding.captures.host])","secret":"x","captures":null,"answer":"error"}
+{"filter":"tokenRatio(string(4)) /* c */ != - --017","secret":"x","captures":{},"answer":"true"}
+{"filter":"failsTokenEfficiency(finding.confidence,)","secret":"x","captures":null,"answer":"true"}
+{"filter":"failsTokenEfficiency(lower(trim(\"aaa\")),)","secret":"aaa","captures":{},"answer":"true"}
+{"filter":"let x = false; \"I\" >= repeat(\"1_000\", -1)","secret":"ΑΣ","captures":{},"answer":"error"}
+{"filter":"(lower(\"😀\") /* c */ != (finding[\"line\"]))","secret":"K","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"! failsTokenEfficiency(join([\"a\", \"a\"],))","secret":"0123456789abcdef","captures":null,"answer":"true"}
+{"filter":"any([attributes.path], {`\\pL` <= `a``b`})","secret":"x​","captures":null,"answer":"true"}
+{"filter":"let y   =finding . captures?. user;   true","secret":"x","captures":null,"answer":"true"}
+{"filter":"intersects(findMatch(`^a`, `[a-c]+`,), [])","secret":"aB3$kL9!qW","captures":null,"answer":"false"}
+{"filter":"upper(\"test\") < lower(finding[\"entropy\"],)","secret":"correct horse battery staple","captures":null,"answer":"false"}
+{"filter":"(([\"a\", \"b\"] == [\"a\", \"b\"]) || (1.0 >= 3))","secret":"a,b,,c","captures":null,"answer":"true"}
+{"filter":"setConfidence(\"low\",) matches upper(\"ABC\")","secret":"x","captures":null,"answer":"false","level":"low"}
+{"filter":"not not (min(len(\"😀\"), -7) /* c */ != nil)","secret":"a\r\nb","captures":{"host":"","user":"root"},"answer":"true"}
+{"filter":"matchesAny((attributes.path + `a``b`), [])","secret":"a,b,,c","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"(failsTokenEfficiency(\"1.5\",) || 1 == nil)","secret":"ſ","captures":null,"answer":"false"}
+{"filter":"any([`a``b`], {(let name = [nil]; false)})","secret":"","captures":{"host":"","user":"root"},"answer":"false"}
+{"filter":"all(nil ?? [], {all([\"(\", \"a\"], {false})},)","secret":"é","captures":{},"answer":"true"}
+{"filter":"(len(attributes.path) /* c */ < (007 + 10))","secret":"test","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"failsTokenEfficiency((\"\\\\d\" + /* c */ \" \"))","secret":"a","captures":null,"answer":"false"}
+{"filter":"len([\"abc\", 'TEST',]) >= tokenRatio(\"\\\\d\",)","secret":"0123456789abcdef","captures":{"host":"a.example","user":"root"},"answer":"true"}
+{"filter":"(failsTokenEfficiency(trim(finding.line),))","secret":"a\r\nb","captures":null,"answer":"false"}
+{"filter":"finding. captures .nilnil in  [\"a.example\"]","secret":"a\r\nb","captures":null,"answer":"false"}
+{"filter":"((any([\"(\", \"a\"], {true}) ? [] : []) != [])","secret":"a\nb","captures":{"host":"a.example","user":"root"},"answer":"false"}
+{"filter":"(\"ŉ\") contains setConfidence(lower(\"LOW\"),)","secret":"İstanbul","captures":{"host":"é","user":"root"},"answer":"false","level":"low"}
+{"filter":"all([finding.match_line_end_idx], {false},)","secret":"  x  ","captures":{},"answer":"false"}
+{"filter":"finding.captures. hosthost  in [\"a.example\"]","secret":"a","captures":null,"answer":"false"}
+{"filter":"finding. captures .hostin in   [\"a.example\"]","secret":" x ","captures":{},"answer":"false"}

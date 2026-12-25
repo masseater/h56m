@@ -1,4 +1,4 @@
-use std::cell::{OnceCell, RefCell};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
@@ -14,28 +14,11 @@ use super::keywords::Keywords;
 use super::plan::{Back, Extent, Origin, Plan};
 use crate::expr::{self, Constants, Expr, Facts, Scope, Value};
 use crate::pattern::{self, Groups, Matcher};
-use crate::text;
+use crate::text::{self, go};
 
 const ALLOW: [&str; 2] = ["betterleaks:allow", "gitleaks:allow"];
 const FOLDED: [&str; 2] = ["\u{17f}", "\u{212a}"];
 const FOLDED_REACH: usize = 12;
-const FIELDS: [&str; 14] = [
-    "secret",
-    "match",
-    "line",
-    "rule_id",
-    "description",
-    "confidence",
-    "context",
-    "fragment_raw",
-    "match_start_idx",
-    "match_end_idx",
-    "captures",
-    "entropy",
-    "match_line_start_idx",
-    "match_line_end_idx",
-];
-
 struct Lazy<T> {
     built: OnceLock<Result<T, String>>,
 }
@@ -132,7 +115,7 @@ impl Rule {
     fn pattern(&self) -> Result<&Pattern> {
         self.regex
             .get(|| {
-                let hir = pattern::parse(&text::go_regex(&self.config.regex))?;
+                let hir = pattern::parse(&pattern::translated(&self.config.regex)?)?;
                 Ok(Pattern {
                     plan: Plan::new(&hir, &self.config.keywords)?,
                     hir,
@@ -210,7 +193,7 @@ pub struct Scanner {
 struct File<'a> {
     path: &'a str,
     raw: &'a str,
-    attributes: Value,
+    place: Value,
     skipped: Vec<bool>,
 }
 
@@ -278,7 +261,11 @@ impl<'a> Programs<'a> {
             .collect();
         parsed
             .into_iter()
-            .map(|program| Ok(constants.fold(program?)))
+            .zip(&self.sources)
+            .map(|(program, (_, what))| {
+                let program = constants.fold(program?);
+                program.with_context(|| format!("invalid {what}"))
+            })
             .collect()
     }
 }
@@ -295,42 +282,38 @@ struct Found<'a> {
 }
 
 impl Facts for Found<'_> {
-    fn names(&self) -> &[&'static str] {
-        &FIELDS
-    }
-
     fn get(&self, name: &str) -> Value {
         let current = self.input.current;
         let config = &self.rule.config;
         let codec::Range { start, end } = self.whole;
         match name {
-            "secret" => Value::string(self.secret),
-            "match" => Value::string(self.full),
-            "line" => Value::string(self.line),
-            "rule_id" => Value::string(&config.id),
-            "description" => Value::string(&config.description),
-            "confidence" => Value::string(&config.confidence),
-            "context" => Value::string(""),
+            "secret" => Value::text(self.secret),
+            "match" => Value::text(self.full),
+            "line" => Value::text(self.line),
+            "rule_id" => Value::text(&config.id),
+            "description" => Value::text(&config.description),
+            "confidence" => Value::text(&config.confidence),
+            "context" => Value::text(""),
             "fragment_raw" => self
                 .input
                 .fragment
-                .get_or_init(|| Value::string(current))
+                .get_or_init(|| Value::text(current))
                 .clone(),
             "match_start_idx" => Value::Int(start as i64),
             "match_end_idx" => Value::Int(end as i64),
             "captures" => {
-                let found: BTreeMap<String, Arc<str>> = self
+                let found: BTreeMap<String, Arc<[u8]>> = self
                     .matcher
                     .names()
                     .enumerate()
                     .filter_map(|(i, name)| {
                         let (start, end) = self.groups.get(i).filter(|(a, b)| a < b)?;
-                        Some((name?.to_owned(), Arc::from(&current[start..end])))
+                        Some((name?.to_owned(), Arc::from(&current.as_bytes()[start..end])))
                     })
                     .collect();
                 Value::Captures((!found.is_empty()).then(|| Arc::new(found)))
             }
-            "entropy" => Value::string(&text::entropy(self.secret).to_string()),
+            "entropy" => Value::text(go::decimal(text::letter_entropy(self.secret))),
             "match_line_start_idx" => Value::Int(
                 memrchr2(b'\r', b'\n', &current.as_bytes()[..start]).map_or(0, |n| n as i64 + 1),
             ),
@@ -349,19 +332,15 @@ struct FoundPath<'a> {
 }
 
 impl Facts for FoundPath<'_> {
-    fn names(&self) -> &[&'static str] {
-        &FIELDS
-    }
-
     fn get(&self, name: &str) -> Value {
         let config = &self.rule.config;
         match name {
-            "secret" | "line" | "fragment_raw" | "context" => Value::string(""),
-            "match" => Value::string(&format!("file detected: {}", self.path)),
-            "rule_id" => Value::string(&config.id),
-            "description" => Value::string(&config.description),
-            "confidence" => Value::string(&config.confidence),
-            "entropy" => Value::string("0"),
+            "secret" | "line" | "fragment_raw" | "context" => Value::text(""),
+            "match" => Value::text(format!("file detected: {}", self.path)),
+            "rule_id" => Value::text(&config.id),
+            "description" => Value::text(&config.description),
+            "confidence" => Value::text(&config.confidence),
+            "entropy" => Value::text("0"),
             "captures" => Value::Captures(Some(Arc::default())),
             "match_start_idx" | "match_end_idx" | "match_line_start_idx" | "match_line_end_idx" => {
                 Value::Int(0)
@@ -371,13 +350,23 @@ impl Facts for FoundPath<'_> {
     }
 }
 
+struct Graded<'a> {
+    facts: &'a dyn Facts,
+    level: Option<&'a str>,
+}
+
+impl Facts for Graded<'_> {
+    fn get(&self, name: &str) -> Value {
+        match (name, self.level) {
+            ("confidence", Some(level)) => Value::text(level),
+            _ => self.facts.get(name),
+        }
+    }
+}
+
 struct NoFacts;
 
 impl Facts for NoFacts {
-    fn names(&self) -> &[&'static str] {
-        &[]
-    }
-
     fn get(&self, _name: &str) -> Value {
         Value::Nil
     }
@@ -572,24 +561,22 @@ impl Scanner {
     }
 
     pub fn scan(&self, path: &str, raw: &str) -> Result<Vec<Hit>> {
-        let attributes = Value::Map(Arc::new(BTreeMap::from([(
-            "path".to_owned(),
-            Value::string(path),
-        )])));
-        let scope = Scope {
-            finding: &NoFacts,
-            attributes: &attributes,
-            confidence: RefCell::new(None),
-        };
+        let place = Value::text(path);
         let skipped = self
             .prefilters
             .iter()
-            .map(|prefilter| expr::evaluate(prefilter, &scope))
-            .collect::<Result<Vec<_>>>()?;
+            .map(|prefilter| {
+                let scope = Scope::new(&NoFacts, &place);
+                expr::evaluate(prefilter, &scope).unwrap_or_else(|error| {
+                    tracing::warn!(path, %error, "prefilter evaluation failed");
+                    false
+                })
+            })
+            .collect();
         let file = File {
             path,
             raw,
-            attributes,
+            place,
             skipped,
         };
         if self.prefilter.is_some_and(|index| file.skipped[index])
@@ -747,32 +734,24 @@ impl Scanner {
         })
     }
 
-    fn filtered(
-        &self,
-        rule: &Rule,
-        finding: &dyn Facts,
-        attributes: &Value,
-    ) -> (bool, Option<String>) {
-        let scope = Scope {
-            finding,
-            attributes,
-            confidence: RefCell::new(None),
-        };
-        let mut skip = false;
+    fn filtered(&self, rule: &Rule, facts: &dyn Facts, place: &Value) -> (bool, Option<String>) {
+        let mut level = None;
         for index in [self.filter, rule.filter].into_iter().flatten() {
-            match expr::evaluate(&self.filters[index], &scope) {
-                Ok(true) => {
-                    skip = true;
-                    break;
-                }
-                Ok(false) => {}
-                Err(error) => {
-                    tracing::warn!(rule = %rule.config.id, %error, "filter evaluation failed");
-                }
+            let finding = Graded {
+                facts,
+                level: level.as_deref(),
+            };
+            let scope = Scope::new(&finding, place);
+            let skip = expr::evaluate(&self.filters[index], &scope).unwrap_or_else(|error| {
+                tracing::warn!(rule = %rule.config.id, %error, "filter evaluation failed");
+                false
+            });
+            level = scope.confidence.take().or(level);
+            if skip {
+                return (true, level);
             }
         }
-        let level = scope.confidence.borrow_mut().take();
-        (skip, level)
+        (false, level)
     }
 
     fn path_only(&self, i: usize, input: &Input<'_>) -> Result<Option<Hit>> {
@@ -785,7 +764,7 @@ impl Scanner {
             path: input.file.path,
             rule,
         };
-        let (skip, level) = self.filtered(rule, &facts, &input.file.attributes);
+        let (skip, level) = self.filtered(rule, &facts, &input.file.place);
         Ok((!skip).then(|| Hit {
             rule: i,
             secret: String::new(),
@@ -922,7 +901,7 @@ impl Scanner {
             secret,
             line,
         };
-        let (skip, level) = self.filtered(rule, &facts, &input.file.attributes);
+        let (skip, level) = self.filtered(rule, &facts, &input.file.place);
         if skip {
             return Ok(None);
         }

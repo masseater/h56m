@@ -830,6 +830,99 @@ mod tests {
         );
     }
 
+    fn staged_paths(root: &std::path::Path) -> Vec<String> {
+        let found = detector().scan_git(root, &GitSource::Staged).unwrap();
+        found.into_iter().map(|finding| finding.path).collect()
+    }
+
+    #[test]
+    fn a_merge_adds_only_what_neither_side_has() {
+        let (directory, _) = repository();
+        let root = directory.path();
+        git(root, &["checkout", "-q", "-b", "topic"]);
+        commit(root, "topic.ts", "const topic = 1;\n");
+        git(root, &["checkout", "-q", "main"]);
+        let merged = commit(root, "main.ts", &format!("const m = \"{TOKEN}\";\n"));
+        git(root, &["checkout", "-q", "topic"]);
+        git(root, &["merge", "-q", "--no-commit", "main"]);
+        assert_eq!(staged_paths(root), NONE);
+        std::fs::write(root.join("topic.ts"), format!("const n = \"{TOKEN}\";\n")).unwrap();
+        git(root, &["add", "topic.ts"]);
+        assert_eq!(staged_paths(root), ["topic.ts"]);
+        git(root, &["commit", "-q", "-m", "merge"]);
+        assert_eq!(paths(&history_from(root, merged)), ["topic.ts"]);
+    }
+
+    #[test]
+    fn a_file_in_place_of_a_link_or_a_submodule_is_new() {
+        let (directory, base) = repository();
+        let root = directory.path();
+        let link = git(root, &["hash-object", "-w", "old.ts"]);
+        for (mode, object) in [("160000", &base), ("120000", &link)] {
+            let entry = format!("{mode},{object},thing");
+            git(root, &["update-index", "--add", "--cacheinfo", &entry]);
+            git(root, &["commit", "-q", "-m", "not a file"]);
+            let before = git(root, &["rev-parse", "HEAD"]);
+            git(root, &["rm", "-q", "--cached", "thing"]);
+            std::fs::copy(root.join("old.ts"), root.join("thing")).unwrap();
+            git(root, &["add", "thing"]);
+            assert_eq!(staged_paths(root), ["thing"], "{mode}");
+            git(root, &["commit", "-q", "-m", "a file"]);
+            assert_eq!(paths(&history_from(root, before)), ["thing"], "{mode}");
+            git(root, &["rm", "-q", "thing"]);
+        }
+    }
+
+    fn cloned(origin: &std::path::Path, option: &str) -> tempfile::TempDir {
+        let directory = tempfile::tempdir().unwrap();
+        let url = format!("file://{}", origin.display());
+        git(directory.path(), &["clone", "-q", option, &url, "."]);
+        directory
+    }
+
+    fn every_commit() -> GitSource {
+        GitSource::History {
+            bases: Vec::new(),
+            head: "HEAD".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_shallow_clone_scans_only_commits_whose_parents_it_has() {
+        let (origin, _) = repository();
+        commit(origin.path(), "a.ts", &format!("const a = \"{TOKEN}\";\n"));
+        commit(origin.path(), "b.ts", &format!("const b = \"{TOKEN}\";\n"));
+        let clone = cloned(origin.path(), "--depth=2");
+        let root = clone.path();
+        assert_eq!(paths(&history_from(root, "HEAD~1".to_owned())), ["b.ts"]);
+        let refusal = detector().scan_git(root, &every_commit()).unwrap_err();
+        assert!(
+            refusal.to_string().contains("git fetch --unshallow"),
+            "{refusal}"
+        );
+        git(root, &["fetch", "-q", "--unshallow"]);
+        let found = detector().scan_git(root, &every_commit()).unwrap();
+        assert_eq!(paths(&found), ["a.ts", "b.ts", "old.ts"]);
+    }
+
+    #[test]
+    fn a_partial_clone_says_when_it_cannot_fetch() {
+        let (origin, _) = repository();
+        git(origin.path(), &["config", "uploadpack.allowFilter", "true"]);
+        commit(origin.path(), "old.ts", "const t = 1;\n");
+        let clone = cloned(origin.path(), "--filter=blob:none");
+        drop(origin);
+        let refusal = detector()
+            .scan_git(clone.path(), &every_commit())
+            .unwrap_err();
+        assert!(
+            refusal
+                .to_string()
+                .contains("git could not fetch the files that this partial clone lacks"),
+            "{refusal}"
+        );
+    }
+
     #[test]
     fn staged_ignores_edits_that_are_not_added() {
         let (directory, _) = repository();

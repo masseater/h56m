@@ -10,8 +10,7 @@ use regex_automata::util::primitives::StateID;
 use regex_automata::{Anchored, Input, MatchKind, PatternID};
 use regex_syntax::hir::Hir;
 
-use super::syntax;
-use crate::text;
+use super::{go, syntax};
 
 const NFA_LIMIT: usize = 1 << 28;
 const CACHE: usize = 1 << 26;
@@ -27,7 +26,6 @@ fn automaton(hir: &Hir, reverse: bool) -> Result<DFA> {
         compiler
             .configure(
                 thompson::Config::new()
-                    .utf8(false)
                     .reverse(reverse)
                     .nfa_size_limit(Some(NFA_LIMIT))
                     .which_captures(if reverse {
@@ -179,11 +177,15 @@ impl Matcher {
     }
 
     pub fn from_pattern(pattern: &str) -> Result<Self> {
-        Self::from_translated(&text::go_regex(pattern))
+        Self::new(&syntax::parse(&go::translated(pattern)?)?)
     }
 
-    pub fn from_translated(pattern: &str) -> Result<Self> {
-        Self::new(&syntax::parse(pattern)?)
+    pub fn any_of<S: AsRef<str>>(patterns: &[S]) -> Result<Self> {
+        let parsed: Result<Vec<Hir>> = patterns
+            .iter()
+            .map(|pattern| syntax::parse(&go::translated(pattern.as_ref())?))
+            .collect();
+        Self::new(&syntax::without_groups(&Hir::alternation(parsed?)))
     }
 
     pub fn names(&self) -> impl Iterator<Item = Option<&str>> {
@@ -215,6 +217,11 @@ impl Matcher {
             .ok()
             .flatten()
             .map(|found| found.offset())
+    }
+
+    pub fn find(&self, text: &str) -> Option<(usize, usize)> {
+        let start = *self.starts(text.as_bytes(), 0, text.len()).first()?;
+        Some((start, self.end_of_match_at(text.as_bytes(), start)?))
     }
 
     pub fn starts(&self, text: &[u8], start: usize, end: usize) -> Vec<usize> {
@@ -373,7 +380,7 @@ mod tests {
     #[test]
     fn agrees_with_the_regex_crate_on_every_start_and_group() {
         for pattern in PATTERNS {
-            let translated = crate::text::go_regex(pattern);
+            let translated = super::go::translated(pattern).unwrap();
             let official = Regex::new(&translated).unwrap();
             let matcher = Matcher::from_pattern(pattern).unwrap();
             for text in (0..600).map(sample) {
@@ -403,6 +410,23 @@ mod tests {
                 assert_eq!(matcher.is_match(bytes), official.is_match(bytes));
             }
         }
+    }
+
+    #[test]
+    fn a_match_never_begins_inside_a_character() {
+        let matcher = Matcher::from_pattern(r"\B").unwrap();
+        assert!(!matcher.is_match("aéa".as_bytes()));
+        assert_eq!(matcher.find("aéa"), None);
+        assert_eq!(matcher.find("aéé"), Some((3, 3)));
+    }
+
+    #[test]
+    fn any_of_several_patterns_finds_the_first_match() {
+        let matcher = Matcher::any_of(&["(?P<n>b)+", "(?i)(?P<n>AB)", "c"]).unwrap();
+        assert_eq!(matcher.find("xabb"), Some((1, 3)));
+        assert_eq!(matcher.find("xAbb"), Some((1, 3)));
+        assert_eq!(matcher.find("xBbb"), Some((2, 4)));
+        assert_eq!(matcher.find("C"), None);
     }
 
     #[test]

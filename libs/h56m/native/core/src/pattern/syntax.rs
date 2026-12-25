@@ -360,20 +360,33 @@ fn shorten(hir: &Hir) -> Hir {
                 }),
             ])
         }
+        _ => with_parts(hir, shorten),
+    }
+}
+
+fn with_parts(hir: &Hir, part: impl Fn(&Hir) -> Hir) -> Hir {
+    match hir.kind() {
         HirKind::Repetition(found) => Hir::repetition(Repetition {
             min: found.min,
             max: found.max,
             greedy: found.greedy,
-            sub: Box::new(shorten(&found.sub)),
+            sub: Box::new(part(&found.sub)),
         }),
         HirKind::Capture(found) => Hir::capture(Capture {
             index: found.index,
             name: found.name.clone(),
-            sub: Box::new(shorten(&found.sub)),
+            sub: Box::new(part(&found.sub)),
         }),
-        HirKind::Concat(subs) => Hir::concat(subs.iter().map(shorten).collect()),
-        HirKind::Alternation(subs) => Hir::alternation(subs.iter().map(shorten).collect()),
+        HirKind::Concat(subs) => Hir::concat(subs.iter().map(part).collect()),
+        HirKind::Alternation(subs) => Hir::alternation(subs.iter().map(part).collect()),
         _ => hir.clone(),
+    }
+}
+
+pub fn without_groups(hir: &Hir) -> Hir {
+    match hir.kind() {
+        HirKind::Capture(found) => without_groups(&found.sub),
+        _ => with_parts(hir, without_groups),
     }
 }
 
@@ -381,8 +394,8 @@ fn shorten(hir: &Hir) -> Hir {
 mod tests {
     use regex_syntax::Parser;
 
+    use super::super::translated;
     use super::{check, parse};
-    use crate::text::go_regex;
 
     const PATTERNS: [&str; 14] = [
         r"(?i)[\w.-]{0,50}?(?:adobe)(?:[ \t\w.-]{0,20})[\s'\x22]{0,3}(?:=|>|:{1,3}=)([a-f0-9]{32})(?:[\x60'\x22\s;]|\\[nr]|$)",
@@ -404,7 +417,7 @@ mod tests {
     #[test]
     fn matches_the_official_translation() {
         for pattern in PATTERNS {
-            for pattern in [pattern.to_owned(), go_regex(pattern)] {
+            for pattern in [pattern.to_owned(), translated(pattern).unwrap()] {
                 if let Ok(official) = Parser::new().parse(&pattern) {
                     assert_eq!(parse(&pattern).unwrap(), official, "{pattern}");
                 }

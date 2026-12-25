@@ -406,8 +406,81 @@ mod tests {
         );
         assert_eq!(
             filter("", "matchesAny(finding.secret, [`a`]").as_deref(),
-            Some("invalid global filter: expected ,, got End")
+            Some("invalid global filter: expected ,: unexpected the end")
         );
+    }
+
+    #[test]
+    fn a_level_that_a_filter_sets_stays_even_when_the_filter_fails() {
+        let detector = detector(&json!({
+            "filter": "let _ = setConfidence(\"high\"); false",
+            "rules": [
+                {
+                    "id": "raised",
+                    "regex": "\\b(raised_[0-9]{8})\\b",
+                    "confidence": "low",
+                    "filter": "finding.confidence != \"high\""
+                },
+                {
+                    "id": "failing",
+                    "regex": "\\b(failing_[0-9]{8})\\b",
+                    "confidence": "low",
+                    "filter": "let _ = setConfidence(\"medium\"); 1 % len(\"\") == 0"
+                }
+            ]
+        }));
+        let found: Vec<(String, Confidence)> =
+            found(&detector, "a.txt", "raised_12345678\nfailing_12345678\n")
+                .into_iter()
+                .map(|finding| (finding.rule, finding.confidence))
+                .collect();
+        assert_eq!(
+            found,
+            [
+                ("raised".to_owned(), Confidence::High),
+                ("failing".to_owned(), Confidence::Medium)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_prefilter_that_fails_skips_nothing() {
+        let detector = detector(&json!({
+            "prefilter": "split(attributes.path, \"/\")[1] == \"vendor\"",
+            "rules": [{ "id": "only", "regex": "\\b(only_[0-9]{8})\\b" }]
+        }));
+        let ids = |path: &str| found(&detector, path, "only_12345678\n").len();
+        assert_eq!(
+            (ids("src/vendor/a.ts"), ids("src/a.ts"), ids("a.ts")),
+            (0, 1, 1)
+        );
+    }
+
+    #[test]
+    fn the_entropy_of_a_finding_counts_letters() {
+        let detector = detector(&json!({
+            "rules": [{
+                "id": "only",
+                "regex": "key=(\\S+)",
+                "filter": "finding.entropy in [\"0.5\", \"2\"]"
+            }]
+        }));
+        assert_eq!(rules(&detector, "key=éé\n"), NONE);
+        assert_eq!(rules(&detector, "key=abcd\n"), NONE);
+        assert_eq!(rules(&detector, "key=ab\n"), ["only"]);
+    }
+
+    #[test]
+    fn a_rule_reads_its_regex_like_go() {
+        for (regex, found, missed) in [
+            (r"key=(\p{Lu}{4}[0-9]{4})", "key=ÉÀAB1234", "key=éàab1234"),
+            ("key=([[a-c]{4}[&&]{2})", "key=[abc&&", "key=abcd&&"),
+            (r"key=(\x{e9}{4}x{,2})", "key=ééééx{,2}", "key=ééééxx"),
+        ] {
+            let detector = detector(&json!({ "rules": [{ "id": "only", "regex": regex }] }));
+            assert_eq!(rules(&detector, found), ["only"], "{regex}");
+            assert_eq!(rules(&detector, missed), NONE, "{regex}");
+        }
     }
 
     #[test]
