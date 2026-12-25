@@ -391,13 +391,20 @@ const fetchesLackingFiles = Effect.gen(function* fetchesLackingFiles() {
   deepStrictEqual(named, ["three.ts", "1 コミット"]);
 });
 
+/** @hime5 h56m.test.commits.another-owner */
+const ANOTHER_OWNER = {
+  GIT_TEST_ASSUME_DIFFERENT_OWNER: "1",
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "safe.directory",
+  GIT_CONFIG_VALUE_0: "",
+};
+
 /** @hime5 h56m.test.commits.repeats-what-git-says */
 const repeatsWhatGitSays = Effect.gen(function* repeatsWhatGitSays() {
   const root = yield* threeCommits;
   yield* writeFiles(root, { "vite.config.ts": CONFIG });
-  const env = { GIT_TEST_ASSUME_DIFFERENT_OWNER: "1" };
-  const files = yield* refusalOf(root, [], env);
-  const commits = yield* refusalOf(root, ["commits", "HEAD~1..HEAD"], env);
+  const files = yield* refusalOf(root, [], ANOTHER_OWNER);
+  const commits = yield* refusalOf(root, ["commits", "HEAD~1..HEAD"], ANOTHER_OWNER);
 
   assertTrue(Str.includes("dubious ownership")(files), files);
   assertTrue(Str.includes("three.ts")(commits), commits);
