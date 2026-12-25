@@ -20,7 +20,7 @@ export default defineConfig({
 });
 ```
 
-`recommended()` adds the plugin `betterleaks` and turns every one of its rules on, as `betterleaks/<rule>` such as `betterleaks/github-pat`.
+`recommended()` adds the plugins `betterleaks` and `practices` and turns every one of their rules on, as `<plugin>/<rule>` such as `betterleaks/github-pat`.
 
 ## Core Patterns
 

@@ -69,16 +69,10 @@ const ruleOf = (id: string): H56mRule =>
     };
   });
 
-/** @hime5 h56m-rules.betterleaks.ids */
-export const betterleaksIds: readonly string[] = pipe(
-  betterleaksData.rules,
-  Arr.map(({ id }) => id),
-);
-
 /** @hime5 h56m-rules.betterleaks.entries */
 const entries = pipe(
-  betterleaksIds,
-  Arr.map((id): readonly [string, H56mRule] => [id, ruleOf(id)]),
+  betterleaksData.rules,
+  Arr.map(({ id }): readonly [string, H56mRule] => [id, ruleOf(id)]),
 );
 
 /** @hime5 h56m-rules.betterleaks.plugin */

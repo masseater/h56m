@@ -38,14 +38,16 @@ The setup works when this prints one `betterleaks/github-pat` finding. `path` is
 ### Refuse a text that holds a secret
 
 ```ts
-import { betterleaks } from "@r_masseater/h56m-rules";
+import { betterleaks, practices } from "@r_masseater/h56m-rules";
 import { chosenIn, makeDetector } from "@r_masseater/h56m/detector";
 import { Data, Effect } from "effect";
 
 class SecretFound extends Data.TaggedError("SecretFound")<{ readonly message: string }> {}
 
+const rules = [...chosenIn("betterleaks", betterleaks()), ...chosenIn("practices", practices())];
+
 export const checked = (text: string) =>
-  makeDetector({ rules: chosenIn("betterleaks", betterleaks()) }).pipe(
+  makeDetector({ rules }).pipe(
     Effect.flatMap((detector) => detector.scanText({ path: "message.md", text })),
     Effect.flatMap((found) => {
       if (found.length === 0) {
@@ -56,6 +58,8 @@ export const checked = (text: string) =>
     }),
   );
 ```
+
+The plugin `practices` adds what no Betterleaks rule finds: a key in an `Authorization` header and a key after a Japanese label such as `トークン:`.
 
 ### Scan a repository with the commands
 
