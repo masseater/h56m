@@ -1,6 +1,6 @@
 ---
 name: configure-secret-rules
-description: Use when deciding what the @r_masseater/h56m secret scanner reports, in the h56m key of vite.config.ts. Covers turning on the Betterleaks rules with recommended() of @r_masseater/h56m-rules, turning off one of them, adding a rule for an in-house token format as a plugin, excluding test fixtures or other paths, silencing one known false positive by its digest or an inline comment, and reading the failure that an unknown rule id causes. For writing code that runs a scan, use scan-for-secrets.
+description: Use when deciding what the @r_masseater/h56m secret scanner reports, in the h56m key of vite.config.ts. Covers turning on the Betterleaks rules with recommended() of @r_masseater/h56m-rules, turning off one of them, adding a rule for an in-house token format as a plugin, excluding test fixtures or other paths, silencing one known value by its digest, and reading the failure that an unknown rule id causes. For writing code that runs a scan, use scan-for-secrets.
 ---
 
 # configure-secret-rules
@@ -20,7 +20,7 @@ export default defineConfig({
 });
 ```
 
-`recommended()` adds the plugin `betterleaks` and turns every one of its rules on, as `betterleaks/<rule>` such as `betterleaks/github-pat`.
+`recommended()` adds the plugins `betterleaks` and `practices` and turns every one of their rules on, as `<plugin>/<rule>` such as `betterleaks/github-pat`.
 
 ## Core Patterns
 
@@ -32,7 +32,6 @@ export default defineConfig({
 - Drop findings in some paths or on some lines: `filter`.
 - Skip files altogether: `ignores`.
 - Drop one known value wherever it appears: `ignoredSecrets: ["<digest>"]`.
-- Drop one occurrence where the file can carry a comment: `h56m:allow` (or `betterleaks:allow`) on the line of the finding.
 
 Prefer the narrowest setting that removes the false positive. Turning off a rule to hide fixtures also hides real leaks of that kind everywhere else.
 
@@ -70,6 +69,30 @@ export default defineConfig({
 - `prefilter` on a rule skips a file for that rule before its regex runs, such as `attributes["path"] endsWith ".lock"`. It sees only the path. When it fails on a file, the rule runs there.
 - `confidence` is `"low"`, `"medium"` (the default) or `"high"`. `specificity` lets a rule with a higher value hide a more generic rule that matches the same secret. `skipReport: true` keeps a rule only as a component of other rules.
 
+### Report a value only when another one is near it
+
+```ts
+import { definePlugin, defineRule } from "@r_masseater/h56m";
+
+const acmeAccount = defineRule({
+  meta: { description: "Acme account id" },
+  regex: String.raw`\bacme_account_[0-9]{8}\b`,
+});
+
+const acmeSecret = defineRule({
+  meta: { description: "Acme secret near its account id" },
+  regex: String.raw`\b(acme_secret_[A-Za-z0-9]{24})\b`,
+  keywords: ["acme_secret_"],
+  components: [{ rule: acmeAccount, within: "5L" }],
+});
+
+export const local = definePlugin({ rules: { "acme-secret": acmeSecret } });
+```
+
+- `components` lists the rules that must also match. A rule that is only a component needs no id in a plugin and is not reported on its own.
+- `within` is how far the component may be. `5L` is lines, counted from the line of the match, so `1L` is that line alone and `5L` goes 4 lines up and down. `200C` is bytes from the start and the end of the match. Put `-` first for before the match or `+` for after it, and a comma between the two: `-2L,+10L`. With both units only the lines count. Without `within` the component may be anywhere in the file.
+- `optional: true` reports the match without that component as well.
+
 ### Exclude paths and lines with a filter
 
 ```ts
@@ -82,7 +105,7 @@ export default defineConfig({
 });
 ```
 
-`filter` is a Betterleaks expression evaluated for each finding; when it is true, the finding is dropped. It sees `attributes["path"]`, `finding["secret"]`, `finding.line` (the whole line), `finding["match"]` (the text the regex matched), `finding["rule_id"]` and `finding["captures"]["name"]` for named groups. Regular expressions go between backticks inside the expression. Useful functions are `matchesAny(text, [patterns])`, `containsAny(text, [words])`, `startsWithAny(text, [prefixes])`, `entropy(text)` and `len(value)`, combined with `||`, `&&` and `!`.
+`filter` is a Betterleaks expression evaluated for each finding; when it is true, the finding is dropped. It sees `attributes["path"]` (empty for the message of a commit), `finding["secret"]`, `finding.line` (the whole line), `finding["match"]` (the text the regex matched), `finding["rule_id"]` and `finding["captures"]["name"]` for named groups. Regular expressions go between backticks inside the expression. Useful functions are `matchesAny(text, [patterns])`, `containsAny(text, [words])`, `startsWithAny(text, [prefixes])`, `entropy(text)` and `len(value)`, combined with `||`, `&&` and `!`.
 
 h56m gives the answer Betterleaks gives, or refuses the expression when it loads the rules. It refuses what it does not support (`|`, `..`, `^`, `not in`, maps, `hasPrefix` and other functions), a comparison of a text with a number, and a value that can be missing, and the message names what to write, such as `x ?? y to give a value for nil`. A group that matched nothing is `""`. When an expression fails on one finding, such as `1 % 0`, the finding stays and a warning is logged.
 
@@ -101,9 +124,9 @@ export default defineConfig({
 });
 ```
 
-The digest is the lowercase SHA-256 hex of the secret value, so the config holds no secret and the value is ignored in every file and commit. Write its 64 digits without `sha256:`; anything else is refused. Never put the secret itself in the config.
+The digest is the lowercase SHA-256 hex of the secret value, or of the content of the file when a rule with `path` alone reports it, so the config holds no secret and the value is ignored in every file and commit. Write its 64 digits without `sha256:`; anything else is refused. Never put the secret itself in the config.
 
-When the file can carry a comment, `h56m:allow` or `betterleaks:allow` anywhere on the lines of the finding drops that one occurrence. A linter of the repository may forbid such comments; use `ignoredSecrets` or `filter` there.
+A comment such as `gitleaks:allow` next to the value has no effect.
 
 ## Common Mistakes
 
@@ -194,5 +217,5 @@ To run such scans from code, read <skill:@r_masseater/h56m#scan-for-secrets>. To
 - [the settings of the key](../../src/settings.ts)
 - [how data rules reach the engine](../../src/engine.ts)
 - [loading and checking the rules](../../native/core/src/detector/config.rs)
-- [ignored digests and inline allow comments](../../native/core/src/detector/mod.rs)
+- [ignored digests](../../native/core/src/detector/mod.rs)
 - [the filter expressions](../../native/core/src/expr/mod.rs) and [what they accept](../../native/core/src/expr/check.rs)

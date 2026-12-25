@@ -1,11 +1,11 @@
 ---
 name: enable-betterleaks-rules
-description: Use when a repository that scans for secrets with @r_masseater/h56m needs the Betterleaks rules, with recommended() or the betterleaks plugin of @r_masseater/h56m-rules. Covers turning every rule on, turning one off, listing the rule ids, using the rules in makeDetector, and the failure of a scan that has no rule on.
+description: Use when a repository that scans for secrets with @r_masseater/h56m needs the Betterleaks rules, or the rules for keys in Authorization headers and after Japanese labels such as トークン, with recommended() or the betterleaks and practices plugins of @r_masseater/h56m-rules. Covers turning every rule on, turning one off, listing the rule ids, using the rules in makeDetector, and the failure of a scan that has no rule on.
 ---
 
 # enable-betterleaks-rules
 
-`@r_masseater/h56m-rules` ships the rules of Betterleaks as the plugin `betterleaks`, with one rule per Betterleaks rule such as `betterleaks/github-pat`. `@r_masseater/h56m` has no rules of its own, so a scan with nothing from this package reports nothing and `h56m` fails with `有効なルールが 0 個`.
+`@r_masseater/h56m-rules` ships the rules of Betterleaks as the plugin `betterleaks`, with one rule per Betterleaks rule such as `betterleaks/github-pat`. Its plugin `practices` has two rules for keys that no Betterleaks rule finds: `practices/authorization-header` for `Authorization: "Bearer <key>"`, and `practices/japanese-label` for a key after `:`, `：` or `=` that follows `トークン`, `鍵`, `API キー`, `アクセスキー`, `シークレットキー`, `シークレット` or `パスワード`. `@r_masseater/h56m` has no rules of its own, so `h56m` and `makeDetector` without a rule fail with `有効なルールが 0 個`.
 
 ## Setup
 
@@ -22,7 +22,7 @@ export default defineConfig({
 });
 ```
 
-The setup works when `vp exec h56m` prints a finding for a file that holds a GitHub token, and exits with 0 for a clean repository.
+The setup works when `vp run h56m` prints a finding for a file that holds a GitHub token, and exits with 0 for a clean repository.
 
 ## Core Patterns
 
@@ -37,18 +37,20 @@ export default defineConfig({
 });
 ```
 
-An entry is `"error"` or `"off"`; `"warn"` is rejected. A rule id that the plugin does not have fails before any file is read.
+An entry is `"error"` or `"off"`; `"warn"` is rejected. A rule id that its plugin does not have fails before any file is read.
 
 ### Use the rules from code
 
 ```ts
-import { betterleaks } from "@r_masseater/h56m-rules";
+import { betterleaks, practices } from "@r_masseater/h56m-rules";
 import { chosenIn, makeDetector } from "@r_masseater/h56m/detector";
 
-const detector = makeDetector({ rules: chosenIn("betterleaks", betterleaks()) });
+const detector = makeDetector({
+  rules: [...chosenIn("betterleaks", betterleaks()), ...chosenIn("practices", practices())],
+});
 ```
 
-`chosenIn("betterleaks", betterleaks())` lists every rule of the plugin under its id. To keep only some of them, filter that list by id.
+`chosenIn("betterleaks", betterleaks())` lists every rule of the plugin under its id, such as `betterleaks/github-pat`. To keep only some of them, filter that list by id.
 
 ## Common Mistakes
 
@@ -79,12 +81,12 @@ With no rule on, the run fails with `有効なルールが 0 個` rather than pa
 
 The rules are on when:
 
-1. `vp exec h56m` runs without an unknown rule id.
+1. `vp run h56m` runs without an unknown rule id.
 2. A file that holds a GitHub token is reported as `betterleaks/github-pat`.
 
 To tune what is reported, read <skill:@r_masseater/h56m#configure-secret-rules>. To scan from code, read <skill:@r_masseater/h56m#scan-for-secrets>.
 
 ## 出典
 
-- [the plugin and its rules](../../src/betterleaks.ts)
+- [the Betterleaks plugin](../../src/betterleaks.ts) and [the practices plugin](../../src/practices.ts)
 - [recommended()](../../src/index.ts)

@@ -10,7 +10,7 @@ export const FindingSchema = Schema.Struct({
   column: Schema.Int,
   endLine: Schema.Int,
   endColumn: Schema.Int,
-  secret: Schema.String,
+  secret: Schema.RedactedFromValue(Schema.String),
   digest: Schema.String,
   commit: Schema.optionalKey(Schema.String),
   encoded: Schema.Boolean,
@@ -20,6 +20,5 @@ export type Finding = typeof FindingSchema.Type;
 
 /** @hime5 h56m.finding.git-source */
 export type GitSource =
-  | { readonly type: "history"; readonly bases?: readonly string[]; readonly head: string }
-  | { readonly type: "staged" }
-  | { readonly type: "snapshot"; readonly revision: string };
+  | { readonly type: "history"; readonly base?: string; readonly head: string }
+  | { readonly type: "staged" };

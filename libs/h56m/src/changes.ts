@@ -1,12 +1,18 @@
 import { callAddon } from "@r_masseater/vpa-lintframe/addon";
 import { Array as Arr, Effect, Schema } from "effect";
 
-import type { GitScan } from "#/detector.ts";
 import { failedWith } from "#/errors.ts";
 import type { H56mError } from "#/errors.ts";
+import type { GitSource } from "#/finding.ts";
 import { native } from "#/native.ts";
 import type { NativeChanges } from "#/native.ts";
 import { withParent } from "#/traced.ts";
+
+/** @hime5 h56m.changes.git-scan */
+interface GitScan {
+  readonly root: string;
+  readonly source: GitSource;
+}
 
 /** @hime5 h56m.changes.whole-repository */
 const WHOLE_REPOSITORY = 0;
@@ -24,7 +30,14 @@ const ChangedTextSchema = Schema.Struct({
 
 export type ChangedText = typeof ChangedTextSchema.Type;
 
+/** @hime5 h56m.changes.message */
+const MessageSchema = Schema.Struct({ commit: Schema.String, text: Schema.String });
+
+export type Message = typeof MessageSchema.Type;
+
 const decodeTexts = Schema.decodeUnknownEffect(Schema.Array(ChangedTextSchema));
+
+const decodeMessages = Schema.decodeUnknownEffect(Schema.Array(MessageSchema));
 
 /** @internal */
 export const changesOf = ({ root, source }: GitScan): Effect.Effect<NativeChanges, H56mError> =>
@@ -60,4 +73,22 @@ export const textsOf = (
       decodeTexts(texts).pipe(Effect.mapError(failedWith("h56m returned an unknown shape"))),
     ),
     Effect.withSpan("h56m.texts"),
+  );
+
+/** @internal */
+export const messagesOf = (changes: NativeChanges): Effect.Effect<readonly Message[], H56mError> =>
+  withParent({}).pipe(
+    Effect.flatMap((input) =>
+      callAddon({
+        addon: native,
+        name: "h56m.messages",
+        files: WHOLE_REPOSITORY,
+        call: () => changes.messages(input),
+        failWith: failedWith,
+      }),
+    ),
+    Effect.flatMap((messages) =>
+      decodeMessages(messages).pipe(Effect.mapError(failedWith("h56m returned an unknown shape"))),
+    ),
+    Effect.withSpan("h56m.messages"),
   );

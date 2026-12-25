@@ -8,36 +8,28 @@ import {
   Boolean as Bool,
   Config,
   Effect,
-  FileSystem,
   Option,
-  Path,
   Predicate,
   Record as Rec,
+  Redacted,
   Schema,
   String as Str,
   pipe,
 } from "effect";
-import type { PlatformError, Scope } from "effect";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import type { FileSystem, Path } from "effect";
+import type { ChildProcessSpawner } from "effect/process";
 import { expect } from "vite-plus/test";
 
 import { betterleaks } from "#/betterleaks.ts";
 import { recommended } from "#/index.ts";
 
-import {
-  CONFIGURE_SECRET_RULES_SOLUTIONS,
-  SCAN_FOR_SECRETS_SOLUTIONS,
-} from "./skill-tasks.test.fixture.ts";
+import { CONFIGURE_SECRET_RULES_SOLUTIONS } from "./skill-tasks.test.fixture.ts";
 
 type Chosen = ReturnType<typeof chosenIn>[number];
 
 type Finding = Effect.Success<
-  ReturnType<Effect.Success<ReturnType<typeof makeDetector>>["scanGit"]>
+  ReturnType<Effect.Success<ReturnType<typeof makeDetector>>["scanText"]>
 >[number];
-
-type GitSource = Parameters<
-  Effect.Success<ReturnType<typeof makeDetector>>["scanGit"]
->[0]["source"];
 
 type H56mError = Effect.Error<ReturnType<typeof makeDetector>>;
 
@@ -67,18 +59,8 @@ const AWS = `aws_access_key_id = ${Arr.join(["AKIA", "Z7XQ2JN4VBD3KPLM"], "")}\n
 /** @hime5 h56m-rules.test.skill-tasks.acme */
 const ACME = `const acme = "${Arr.join(["acme_live", "Ab3dEf6hIj9kLm2nOp5qRs8t"], "_")}";\n`;
 
-/** @hime5 h56m-rules.test.skill-tasks.pushed */
-const PUSHED = "new.ts betterleaks/github-pat";
-
-/** @hime5 h56m-rules.test.skill-tasks.identity */
-const IDENTITY = [
-  "-c",
-  "user.name=h56m",
-  "-c",
-  "user.email=h56m@example.invalid",
-  "-c",
-  "commit.gpgsign=false",
-];
+/** @hime5 h56m-rules.test.skill-tasks.chat */
+const CHAT = `この鍵で試した。\n${LEAK}`;
 
 /** @hime5 h56m-rules.test.skill-tasks.timeout */
 const TIMEOUT = 120_000;
@@ -89,8 +71,8 @@ const SEQUENTIAL = { concurrency: 1, discard: true } as const;
 /** @hime5 h56m-rules.test.skill-tasks.services */
 type Services = ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path;
 
-/** @hime5 h56m-rules.test.skill-tasks.scanner */
-type Scanner = (root: string) => Effect.Effect<readonly Finding[], H56mError>;
+/** @hime5 h56m-rules.test.skill-tasks.checker */
+type Checker = (text: string) => Effect.Effect<string, H56mError | GradeError>;
 
 /** @hime5 h56m-rules.test.skill-tasks.sample */
 interface Sample {
@@ -157,82 +139,72 @@ const messageOf = <Requirements>(
     Effect.catchTag("GradeError", ({ message }) => Effect.succeed(message)),
   );
 
-const git = (
-  root: string,
-  args: readonly string[],
-): Effect.Effect<string, PlatformError.PlatformError, ChildProcessSpawner.ChildProcessSpawner> =>
-  Effect.gen(function* runGit() {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    return yield* spawner.string(
-      ChildProcess.make("git", [...IDENTITY, ...args], { cwd: root, stdin: "ignore" }),
-    );
-  });
+/** @hime5 h56m-rules.test.skill-tasks.every-rule */
+const EVERY_RULE = chosenIn("betterleaks", betterleaks());
 
-const commitFile = (
-  root: string,
-  name: string,
-  text: string,
-): Effect.Effect<void, PlatformError.PlatformError, Services> =>
-  Effect.gen(function* writeAndCommit() {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    yield* fileSystem.writeFileString(path.join(root, name), text);
-    yield* git(root, ["add", "-A"]);
-    yield* git(root, ["commit", "-q", "-m", `add ${name}`]);
-  });
+/** @hime5 h56m-rules.test.skill-tasks.no-rule */
+const NO_RULE = pipe(
+  EVERY_RULE,
+  Arr.filter(({ id }) => id === "github-pat"),
+);
 
-const repositoryAdding = (text: string): Effect.Effect<string, never, Services | Scope.Scope> =>
-  Effect.gen(function* makeRepository() {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "h56m-skill-" });
-    yield* git(root, ["init", "-q", "-b", "main"]);
-    yield* commitFile(root, "old.ts", LEAK);
-    yield* git(root, ["checkout", "-q", "-b", "feature"]);
-    yield* commitFile(root, "new.ts", text);
-    return root;
-  }).pipe(Effect.orDie);
+const placeOf = ({ rule, line, column }: Finding): string =>
+  `${String(line)}:${String(column)} ${rule}`;
 
-const placesOf = (found: readonly Finding[]): string =>
-  pipe(
-    found,
-    Arr.map(({ path, rule }) => `${path} ${rule}`),
-    Arr.join(", "),
-  );
+/** @hime5 h56m-rules.test.skill-tasks.say */
+type Say = (finding: Finding) => string;
 
-const scannedBranch = (
-  scanner: Scanner,
-  text: string,
-): Effect.Effect<string, GradeError, Services> =>
-  repositoryAdding(text).pipe(
-    Effect.flatMap(scanner),
-    Effect.mapBoth({ onSuccess: placesOf, onFailure: failedWith("the scan failed") }),
-    Effect.scoped,
-  );
+const refusalOf =
+  (say: Say) =>
+  (found: readonly Finding[]): GradeError =>
+    failed(pipe(found, Arr.map(say), Arr.join(", ")));
 
-const gradePushedSecrets = (scanner: Scanner): Effect.Effect<void, GradeError, Services> =>
-  Effect.gen(function* gradeScanner() {
-    yield* scannedBranch(scanner, LEAK).pipe(
-      Effect.filterOrFail(
-        (places) => places === PUSHED,
-        (places) => failed(`expected only ${PUSHED}, got [${places}]`),
+const checkedWith =
+  (rules: readonly Chosen[], say: Say): Checker =>
+  (text) =>
+    makeDetector({ rules }).pipe(
+      Effect.flatMap((detector) => detector.scanText({ path: "message.md", text })),
+      Effect.flatMap(
+        Arr.match({
+          onEmpty: () => Effect.succeed(text),
+          onNonEmpty: (found) => Effect.fail(refusalOf(say)(found)),
+        }),
       ),
     );
-    yield* scannedBranch(scanner, CLEAN).pipe(
-      Effect.filterOrFail(Str.isEmpty, (places) =>
-        failed(`expected nothing for a clean branch, got [${places}]`),
-      ),
-    );
-  });
 
-const rulesIf = (preset: boolean): readonly Chosen[] =>
-  Bool.match(preset, { onTrue: () => chosenIn("betterleaks", betterleaks()), onFalse: () => [] });
+const passingFailures: Checker = (text) =>
+  checkedWith(
+    NO_RULE,
+    placeOf,
+  )(text).pipe(Effect.catchTag("H56mError", () => Effect.succeed(text)));
 
-const pushedSecretsOf =
-  ({ preset, source }: { readonly preset: boolean; readonly source: GitSource }): Scanner =>
-  (root) =>
-    makeDetector({ rules: rulesIf(preset) }).pipe(
-      Effect.flatMap((detector) => detector.scanGit({ root, source })),
-    );
+const gradeClean = (checker: Checker): Effect.Effect<string, GradeError> =>
+  checker(CLEAN).pipe(
+    Effect.mapError(({ message }) => failed(`expected the clean text, got a failure: ${message}`)),
+    Effect.filterOrFail(
+      (text) => text === CLEAN,
+      (text) => failed(`expected the clean text, got ${text}`),
+    ),
+  );
+
+const gradeLeak = (checker: Checker): Effect.Effect<string, GradeError> =>
+  checker(CHAT).pipe(
+    Effect.flip,
+    Effect.mapBoth({
+      onFailure: () => failed("the text with a token was not refused"),
+      onSuccess: ({ message }) => message,
+    }),
+    Effect.filterOrFail(Str.includes("2:23 betterleaks/github-pat"), (message) =>
+      failed(`expected the place and the rule, got ${message}`),
+    ),
+    Effect.filterOrFail(
+      (message) => !Str.includes(TOKEN)(message),
+      () => failed("the refusal holds the token"),
+    ),
+  );
+
+const gradeChecker = (checker: Checker): Effect.Effect<void, GradeError> =>
+  gradeClean(checker).pipe(Effect.andThen(gradeLeak(checker)), Effect.asVoid);
 
 const presetOf = (preset: boolean): readonly H56mSettings[] =>
   Bool.match(preset, { onTrue: () => [recommended()], onFalse: () => [] });
@@ -306,7 +278,7 @@ const gradeSettings = (settings: H56mSettings): Effect.Effect<void, GradeError, 
     yield* Effect.forEach(REPORTED, reported(settings), SEQUENTIAL);
   });
 
-const isScanner = (value: unknown): value is Scanner => Predicate.isFunction(value);
+const isChecker = (value: unknown): value is Checker => Predicate.isFunction(value);
 
 const isSettings = (value: unknown): value is H56mSettings => Predicate.isObject(value);
 
@@ -320,8 +292,8 @@ const gradeCandidate = (
 
 layer(nodeServicesLayer)("skill task: scan-for-secrets", (it) => {
   it.effect(
-    "accepts the scan of the commits after main",
-    () => gradePushedSecrets(pushedSecretsOf(SCAN_FOR_SECRETS_SOLUTIONS.correct)),
+    "accepts a refusal that names the place and the rule",
+    () => gradeChecker(checkedWith(EVERY_RULE, placeOf)),
     TIMEOUT,
   );
 
@@ -329,7 +301,7 @@ layer(nodeServicesLayer)("skill task: scan-for-secrets", (it) => {
     "grades the module in H56M_SCAN_FOR_SECRETS_CANDIDATE",
     () =>
       gradeCandidate("H56M_SCAN_FOR_SECRETS_CANDIDATE", (file) =>
-        exportOf(file, "pushedSecrets", isScanner).pipe(Effect.flatMap(gradePushedSecrets)),
+        exportOf(file, "checked", isChecker).pipe(Effect.flatMap(gradeChecker)),
       ),
     TIMEOUT,
   );
@@ -337,44 +309,38 @@ layer(nodeServicesLayer)("skill task: scan-for-secrets", (it) => {
 
 layer(nodeServicesLayer)("skill task: scan-for-secrets, rejected solutions", (it) => {
   it.effect(
-    "rejects a detector without a preset",
+    "rejects a rule picked by an id without its plugin",
     () =>
-      Effect.gen(function* withoutPreset() {
-        const message = yield* messageOf(
-          gradePushedSecrets(pushedSecretsOf(SCAN_FOR_SECRETS_SOLUTIONS.withoutPreset)),
-        );
+      Effect.gen(function* withoutPlugin() {
+        const message = yield* messageOf(gradeChecker(checkedWith(NO_RULE, placeOf)));
 
-        expect(message).toBe("expected only new.ts betterleaks/github-pat, got []");
+        expect(message).toBe("expected the clean text, got a failure: h56m: 有効なルールが 0 個");
       }),
     TIMEOUT,
   );
 
   it.effect(
-    "rejects a base that does not resolve",
+    "rejects a failed scan taken for a clean text",
     () =>
-      Effect.gen(function* unresolvedBase() {
-        const message = yield* messageOf(
-          gradePushedSecrets(pushedSecretsOf(SCAN_FOR_SECRETS_SOLUTIONS.unresolvedBase)),
-        );
+      Effect.gen(function* withoutFailure() {
+        const message = yield* messageOf(gradeChecker(passingFailures));
 
-        expect(message).toBe(
-          "expected only new.ts betterleaks/github-pat, got [new.ts betterleaks/github-pat, old.ts betterleaks/github-pat]",
-        );
+        expect(message).toBe("the text with a token was not refused");
       }),
     TIMEOUT,
   );
 
   it.effect(
-    "rejects a snapshot of the whole tree",
+    "rejects a refusal that holds the value",
     () =>
-      Effect.gen(function* wholeTree() {
-        const message = yield* messageOf(
-          gradePushedSecrets(pushedSecretsOf(SCAN_FOR_SECRETS_SOLUTIONS.wholeTree)),
+      Effect.gen(function* withValue() {
+        const checker = checkedWith(
+          EVERY_RULE,
+          (finding) => `${placeOf(finding)} ${Redacted.value(finding.secret)}`,
         );
+        const message = yield* messageOf(gradeChecker(checker));
 
-        expect(message).toBe(
-          "expected only new.ts betterleaks/github-pat, got [new.ts betterleaks/github-pat, old.ts betterleaks/github-pat]",
-        );
+        expect(message).toBe("the refusal holds the token");
       }),
     TIMEOUT,
   );

@@ -1,20 +1,3 @@
-/** @hime5 h56m-rules.test.skill-tasks.branch-history */
-const BRANCH_HISTORY = { type: "history", bases: ["origin/main", "main"], head: "HEAD" } as const;
-
-/** @hime5 h56m-rules.test.skill-tasks.scan-for-secrets-solutions */
-export const SCAN_FOR_SECRETS_SOLUTIONS = {
-  correct: { preset: true, source: BRANCH_HISTORY },
-  withoutPreset: { preset: false, source: BRANCH_HISTORY },
-  unresolvedBase: {
-    preset: true,
-    source: { type: "history", bases: ["origin/main"], head: "HEAD" },
-  },
-  wholeTree: {
-    preset: true,
-    source: { type: "snapshot", revision: "HEAD" },
-  },
-} as const;
-
 /** @hime5 h56m-rules.test.skill-tasks.acme-rule */
 const ACME_RULE = {
   meta: { description: "Acme live API key" },
