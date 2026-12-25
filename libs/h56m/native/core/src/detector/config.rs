@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 
 use anyhow::{Context, Result, bail};
+use rayon::prelude::*;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::Value;
 
-use crate::text;
+use crate::{pattern, text};
 
 const MAX_EXTEND_DEPTH: usize = 2;
 const DEFAULT_DECODE_DEPTH: usize = 5;
@@ -56,6 +57,8 @@ pub struct RuleConfig {
     pub keywords: Vec<String>,
     #[serde(default)]
     pub filter: String,
+    #[serde(default)]
+    pub prefilter: String,
     #[serde(default)]
     pub skip_report: bool,
     #[serde(default)]
@@ -144,22 +147,27 @@ fn resolve(mut raw: Raw, depth: usize) -> Result<Raw> {
     Ok(raw)
 }
 
+fn check_patterns(rule: &RuleConfig) -> Result<()> {
+    for pattern in [&rule.regex, &rule.path] {
+        if !pattern.is_empty() {
+            pattern::check(&text::go_regex(pattern))
+                .with_context(|| format!("{}: invalid regex {pattern:?}", rule.id))?;
+        }
+    }
+    Ok(())
+}
+
 fn validate(config: &Config) -> Result<()> {
     let ids: HashSet<&str> = config.rules.iter().map(|rule| rule.id.as_str()).collect();
-    for rule in &config.rules {
+    let checked: Vec<Result<()>> = config.rules.par_iter().map(check_patterns).collect();
+    for (rule, checked) in config.rules.iter().zip(checked) {
         if rule.regex.is_empty() && rule.path.is_empty() {
             bail!("{}: rule needs a regex or a path", rule.id);
         }
         if rule.regex.is_empty() && !rule.components.is_empty() {
             bail!("{}: path-only rules cannot declare components", rule.id);
         }
-        for pattern in [&rule.regex, &rule.path] {
-            if !pattern.is_empty() {
-                regex_syntax::Parser::new()
-                    .parse(&text::go_regex(pattern))
-                    .with_context(|| format!("{}: invalid regex {pattern:?}", rule.id))?;
-            }
-        }
+        checked?;
         for component in &rule.components {
             if component.id == rule.id || !ids.contains(component.id.as_str()) {
                 bail!("{}: unknown component rule {:?}", rule.id, component.id);

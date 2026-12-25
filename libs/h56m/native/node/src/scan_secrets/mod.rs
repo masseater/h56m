@@ -10,7 +10,7 @@ use vpa_lintframe::telemetry;
 const SERVICE: &str = "h56m";
 
 fn failed(error: impl std::fmt::Display) -> napi::Error {
-    napi::Error::from_reason(error.to_string())
+    napi::Error::from_reason(format!("{error:#}"))
 }
 
 fn to_value<T: serde::Serialize>(value: &T) -> Result<Value> {
@@ -28,6 +28,13 @@ pub struct DetectorInput {
 pub struct TextInput {
     pub path: String,
     pub text: String,
+    pub traceparent: Option<String>,
+}
+
+#[napi(object)]
+pub struct FilesInput {
+    pub root: String,
+    pub paths: Vec<String>,
     pub traceparent: Option<String>,
 }
 
@@ -72,6 +79,24 @@ impl SecretDetector {
         telemetry::adopt(&span, traceparent.as_deref());
         let _entered = span.enter();
         to_value(&self.detector.scan(&path, text.as_bytes()).map_err(failed)?)
+    }
+
+    #[napi]
+    pub fn scan_files(&self, input: FilesInput) -> Result<Value> {
+        let FilesInput {
+            root,
+            paths,
+            traceparent,
+        } = input;
+        let span = info_span!("h56m.files", "h56m.root" = root.as_str());
+        telemetry::adopt(&span, traceparent.as_deref());
+        let _entered = span.enter();
+        to_value(
+            &self
+                .detector
+                .scan_files(Path::new(&root), &paths)
+                .map_err(failed)?,
+        )
     }
 
     #[napi]

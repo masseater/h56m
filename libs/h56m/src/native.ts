@@ -19,6 +19,13 @@ export interface TextInput {
   readonly traceparent?: string;
 }
 
+/** @hime5 h56m.native.files-input */
+export interface FilesInput {
+  readonly root: string;
+  readonly paths: readonly string[];
+  readonly traceparent?: string;
+}
+
 /** @hime5 h56m.native.git-input */
 export interface GitInput {
   readonly root: string;
@@ -29,6 +36,7 @@ export interface GitInput {
 /** @hime5 h56m.native.native-detector */
 export interface NativeDetector {
   readonly scan: (input: TextInput) => unknown;
+  readonly scanFiles: (input: FilesInput) => unknown;
   readonly scanGit: (input: GitInput) => unknown;
 }
 
