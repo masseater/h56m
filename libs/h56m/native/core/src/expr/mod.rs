@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, HashMap};
 
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use aho_corasick::AhoCorasick;
 use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 
+use crate::detector::Matcher;
 use crate::text;
 
 #[derive(Debug, Clone)]
@@ -89,8 +90,58 @@ pub enum Op {
 }
 
 #[derive(Debug)]
+pub struct Shared<T> {
+    sources: Vec<String>,
+    built: OnceLock<Result<T, String>>,
+}
+
+impl<T> Shared<T> {
+    fn get(&self, build: impl FnOnce(&[String]) -> Result<T>) -> Result<&T> {
+        self.built
+            .get_or_init(|| build(&self.sources).map_err(|error| error.to_string()))
+            .as_ref()
+            .map_err(|error| anyhow!("{error}"))
+    }
+}
+
+type Interned<T> = HashMap<Vec<String>, Arc<Shared<T>>>;
+
+#[derive(Default)]
+pub struct Constants {
+    patterns: Interned<Matcher>,
+    terms: Interned<AhoCorasick>,
+}
+
+fn intern<T>(known: &mut Interned<T>, sources: Vec<String>) -> Arc<Shared<T>> {
+    Arc::clone(known.entry(sources.clone()).or_insert_with(|| {
+        Arc::new(Shared {
+            sources,
+            built: OnceLock::new(),
+        })
+    }))
+}
+
+fn literals(expr: &Expr) -> Option<Vec<String>> {
+    let texts = match expr {
+        Expr::Lit(value) => value.strings()?,
+        Expr::List(items) => items
+            .iter()
+            .map(|item| match item {
+                Expr::Lit(Value::Str(text)) => Some(&**text),
+                _ => None,
+            })
+            .collect::<Option<_>>()?,
+        _ => return None,
+    };
+    (!texts.is_empty()).then(|| texts.into_iter().map(str::to_owned).collect())
+}
+
+#[derive(Debug)]
 pub enum Expr {
     Lit(Value),
+    Field(String),
+    MatchesAny(Box<Self>, Arc<Shared<Matcher>>),
+    ContainsAny(Box<Self>, Arc<Shared<AhoCorasick>>),
     Var(String),
     Hash,
     List(Vec<Self>),
@@ -233,12 +284,13 @@ fn lex(source: &str) -> Result<Vec<Tok>> {
     Ok(out)
 }
 
-struct Parser {
+struct Parser<'c> {
     toks: Vec<Tok>,
     pos: usize,
+    constants: &'c mut Constants,
 }
 
-impl Parser {
+impl Parser<'_> {
     fn peek(&self) -> &Tok {
         &self.toks[self.pos]
     }
@@ -373,16 +425,31 @@ impl Parser {
                     expr = Expr::Slice(Box::new(expr), Some(Box::new(first)), end);
                 } else {
                     self.expect("]")?;
-                    expr = Expr::Index(Box::new(expr), Box::new(first));
+                    expr = indexed(expr, first);
                 }
             } else if self.eat(".") || self.eat("?.") {
                 let Tok::Ident(name) = self.next() else {
                     bail!("expected a field name");
                 };
-                expr = Expr::Index(Box::new(expr), Box::new(Expr::Lit(Value::string(&name))));
+                expr = indexed(expr, Expr::Lit(Value::string(&name)));
             } else {
                 return Ok(expr);
             }
+        }
+    }
+
+    fn called(&mut self, name: String, mut args: Vec<Expr>) -> Expr {
+        let sources = args.get(1).and_then(literals);
+        match (name.as_str(), sources) {
+            ("matchesAny", Some(sources)) if args.len() == 2 => Expr::MatchesAny(
+                Box::new(args.swap_remove(0)),
+                intern(&mut self.constants.patterns, sources),
+            ),
+            ("containsAny", Some(sources)) if args.len() == 2 => Expr::ContainsAny(
+                Box::new(args.swap_remove(0)),
+                intern(&mut self.constants.terms, sources),
+            ),
+            _ => Expr::Call(name, args),
         }
     }
 
@@ -416,7 +483,7 @@ impl Parser {
                             self.expect(",")?;
                         }
                     }
-                    Ok(Expr::Call(name, args))
+                    Ok(self.called(name, args))
                 }
                 _ => Ok(Expr::Var(name)),
             },
@@ -467,10 +534,20 @@ impl Parser {
     }
 }
 
-pub fn parse(source: &str) -> Result<Expr> {
+fn indexed(target: Expr, key: Expr) -> Expr {
+    match (target, key) {
+        (Expr::Var(name), Expr::Lit(Value::Str(key))) if name == "finding" => {
+            Expr::Field(key.to_string())
+        }
+        (target, key) => Expr::Index(Box::new(target), Box::new(key)),
+    }
+}
+
+pub fn parse(source: &str, constants: &mut Constants) -> Result<Expr> {
     let mut parser = Parser {
         toks: lex(source)?,
         pos: 0,
+        constants,
     };
     let expr = parser.sequence()?;
     if parser.peek() != &Tok::End {
@@ -484,19 +561,28 @@ static REGEXES: LazyLock<Mutex<HashMap<String, Arc<Regex>>>> =
 static TRIES: LazyLock<Mutex<HashMap<String, Arc<AhoCorasick>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+fn joined_pattern<S: AsRef<str>>(patterns: &[S]) -> String {
+    patterns
+        .iter()
+        .map(|p| format!("(?:{})", text::go_regex(p.as_ref())))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+fn lowered_terms<S: AsRef<str>>(terms: &[S]) -> Result<AhoCorasick> {
+    Ok(AhoCorasick::new(
+        terms.iter().map(|term| term.as_ref().to_lowercase()),
+    )?)
+}
+
 fn joined_regex(patterns: &[&str]) -> Result<Arc<Regex>> {
     let key = patterns.join("\0");
     let mut cache = REGEXES.lock().unwrap();
     if let Some(re) = cache.get(&key) {
         return Ok(Arc::clone(re));
     }
-    let joined = patterns
-        .iter()
-        .map(|p| format!("(?:{})", text::go_regex(p)))
-        .collect::<Vec<_>>()
-        .join("|");
     let re = Arc::new(
-        regex::RegexBuilder::new(&joined)
+        regex::RegexBuilder::new(&joined_pattern(patterns))
             .size_limit(1 << 28)
             .build()?,
     );
@@ -510,14 +596,18 @@ fn trie(terms: &[&str]) -> Result<Arc<AhoCorasick>> {
     if let Some(t) = cache.get(&key) {
         return Ok(Arc::clone(t));
     }
-    let lowered: Vec<String> = terms.iter().map(|t| t.to_lowercase()).collect();
-    let t = Arc::new(AhoCorasick::new(lowered)?);
+    let t = Arc::new(lowered_terms(terms)?);
     cache.insert(key, Arc::clone(&t));
     Ok(t)
 }
 
+pub trait Facts {
+    fn names(&self) -> &[&'static str];
+    fn get(&self, name: &str) -> Value;
+}
+
 pub struct Scope<'a> {
-    pub finding: &'a Value,
+    pub finding: &'a dyn Facts,
     pub attributes: &'a Value,
     pub confidence: std::cell::RefCell<Option<String>>,
 }
@@ -552,16 +642,66 @@ fn byte_slice(s: &str, start: i64, end: i64) -> Value {
     Value::string(s.get(a..b.max(a)).unwrap_or(""))
 }
 
+fn item(target: &Value, key: &Value) -> Result<Value> {
+    Ok(match (target, key) {
+        (Value::Map(map), Value::Str(k)) => map.get(&**k).cloned().unwrap_or(Value::Nil),
+        (Value::List(items), _) => {
+            let len = items.len() as i64;
+            let i = key.int()?;
+            let i = if i < 0 { len + i } else { i };
+            items.get(i as usize).cloned().unwrap_or(Value::Nil)
+        }
+        (Value::Str(s), _) => {
+            let i = key.int()?;
+            byte_slice(s, i, i + 1)
+        }
+        (Value::Nil, _) => Value::Nil,
+        _ => bail!("cannot index {target:?}"),
+    })
+}
+
+fn sliced(target: &Value, start: Option<i64>, end: Option<i64>) -> Result<Value> {
+    Ok(match target {
+        Value::Str(s) => byte_slice(s, start.unwrap_or(0), end.unwrap_or(s.len() as i64)),
+        Value::List(items) => {
+            let len = items.len() as i64;
+            let clamp = |i: i64| (if i < 0 { len + i } else { i }).clamp(0, len) as usize;
+            let (a, b) = (clamp(start.unwrap_or(0)), clamp(end.unwrap_or(len)));
+            Value::List(Arc::from(items.get(a..b).unwrap_or_default()))
+        }
+        _ => bail!("cannot slice {target:?}"),
+    })
+}
+
 impl Env<'_, '_> {
     fn eval(&mut self, expr: &Expr) -> Result<Value> {
         Ok(match expr {
             Expr::Lit(v) => v.clone(),
+            Expr::Field(name) => self.scope.finding.get(name),
+            Expr::MatchesAny(target, patterns) => {
+                let target = self.eval(target)?;
+                let matcher =
+                    patterns.get(|sources| Matcher::from_translated(&joined_pattern(sources)))?;
+                Value::Bool(any_string(&target, |s| matcher.is_match(s.as_bytes())))
+            }
+            Expr::ContainsAny(target, terms) => {
+                let target = self.eval(target)?;
+                let terms = terms.get(lowered_terms)?;
+                Value::Bool(any_string(&target, |s| terms.is_match(&s.to_lowercase())))
+            }
             Expr::Hash => self
                 .hash
                 .clone()
                 .ok_or_else(|| anyhow!("# outside a closure"))?,
             Expr::Var(name) => match name.as_str() {
-                "finding" => self.scope.finding.clone(),
+                "finding" => Value::Map(Arc::new(
+                    self.scope
+                        .finding
+                        .names()
+                        .iter()
+                        .map(|name| ((*name).to_owned(), self.scope.finding.get(name)))
+                        .collect(),
+                )),
                 "attributes" => self.scope.attributes.clone(),
                 _ => self
                     .vars
@@ -580,47 +720,13 @@ impl Env<'_, '_> {
                     .map(|(k, e)| Ok((k.clone(), self.eval(e)?)))
                     .collect::<Result<_>>()?,
             )),
-            Expr::Index(target, key) => {
-                let target = self.eval(target)?;
-                let key = self.eval(key)?;
-                match (&target, &key) {
-                    (Value::Map(map), Value::Str(k)) => {
-                        map.get(&**k).cloned().unwrap_or(Value::Nil)
-                    }
-                    (Value::List(items), _) => {
-                        let len = items.len() as i64;
-                        let i = key.int()?;
-                        let i = if i < 0 { len + i } else { i };
-                        items.get(i as usize).cloned().unwrap_or(Value::Nil)
-                    }
-                    (Value::Str(s), _) => {
-                        let i = key.int()?;
-                        byte_slice(s, i, i + 1)
-                    }
-                    (Value::Nil, _) => Value::Nil,
-                    _ => bail!("cannot index {target:?}"),
-                }
-            }
+            Expr::Index(target, key) => item(&self.eval(target)?, &self.eval(key)?)?,
             Expr::Slice(target, start, end) => {
                 let target = self.eval(target)?;
-                let start = start.as_ref().map(|e| self.eval(e)).transpose()?;
-                let end = end.as_ref().map(|e| self.eval(e)).transpose()?;
-                match &target {
-                    Value::Str(s) => byte_slice(
-                        s,
-                        start.map_or(Ok(0), |v| v.int())?,
-                        end.map_or(Ok(s.len() as i64), |v| v.int())?,
-                    ),
-                    Value::List(items) => {
-                        let len = items.len() as i64;
-                        let clamp =
-                            |i: i64| (if i < 0 { len + i } else { i }).clamp(0, len) as usize;
-                        let a = clamp(start.map_or(Ok(0), |v| v.int())?);
-                        let b = clamp(end.map_or(Ok(len), |v| v.int())?);
-                        Value::List(Arc::from(items.get(a..b).unwrap_or_default()))
-                    }
-                    _ => bail!("cannot slice {target:?}"),
-                }
+                let mut bound = |bound: &Option<Box<Expr>>| {
+                    bound.as_ref().map(|e| self.eval(e)?.int()).transpose()
+                };
+                sliced(&target, bound(start)?, bound(end)?)?
             }
             Expr::Not(e) => Value::Bool(!self.eval(e)?.truthy()?),
             Expr::Neg(e) => match self.eval(e)? {
@@ -906,23 +1012,36 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
-    use super::{Scope, Value, evaluate, parse};
+    use super::{Constants, Facts, Scope, Value, evaluate, parse};
+
+    struct Secret<'a>(&'a str);
+
+    impl Facts for Secret<'_> {
+        fn names(&self) -> &[&'static str] {
+            &["secret"]
+        }
+
+        fn get(&self, name: &str) -> Value {
+            if name == "secret" {
+                Value::string(self.0)
+            } else {
+                Value::Nil
+            }
+        }
+    }
 
     fn run(source: &str, secret: &str) -> (bool, Option<String>) {
-        let finding = Value::Map(Arc::new(BTreeMap::from([(
-            "secret".to_owned(),
-            Value::string(secret),
-        )])));
         let attributes = Value::Map(Arc::new(BTreeMap::from([(
             "path".to_owned(),
             Value::string("src/a.ts"),
         )])));
         let scope = Scope {
-            finding: &finding,
+            finding: &Secret(secret),
             attributes: &attributes,
             confidence: RefCell::new(None),
         };
-        let verdict = evaluate(&parse(source).unwrap(), &scope).unwrap();
+        let program = parse(source, &mut Constants::default()).unwrap();
+        let verdict = evaluate(&program, &scope).unwrap();
         (verdict, scope.confidence.take())
     }
 
@@ -964,7 +1083,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_syntax() {
-        assert!(parse("finding[").is_err());
-        assert!(parse("1 @ 2").is_err());
+        assert!(parse("finding[", &mut Constants::default()).is_err());
+        assert!(parse("1 @ 2", &mut Constants::default()).is_err());
     }
 }

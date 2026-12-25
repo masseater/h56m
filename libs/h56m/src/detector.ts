@@ -25,6 +25,12 @@ interface TextScan {
   readonly text: string;
 }
 
+/** @hime5 h56m.detector.files-scan */
+interface FilesScan {
+  readonly root: string;
+  readonly paths: readonly string[];
+}
+
 /** @hime5 h56m.detector.git-scan */
 interface GitScan {
   readonly root: string;
@@ -34,6 +40,7 @@ interface GitScan {
 /** @hime5 h56m.detector.detector */
 export interface Detector {
   readonly scanText: (scan: TextScan) => Effect.Effect<readonly Finding[], H56mError>;
+  readonly scanFiles: (scan: FilesScan) => Effect.Effect<readonly Finding[], H56mError>;
   readonly scanGit: (scan: GitScan) => Effect.Effect<readonly Finding[], H56mError>;
 }
 
@@ -70,6 +77,17 @@ const scannerOf = (detector: NativeDetector): Detector => ({
         run({ name: "h56m.text", files: ONE_FILE, call: () => detector.scan(input) }),
       ),
       Effect.withSpan("h56m.scan_text"),
+    ),
+  scanFiles: (scan) =>
+    withParent(scan).pipe(
+      Effect.flatMap((input) =>
+        run({
+          name: "h56m.files",
+          files: Arr.length(scan.paths),
+          call: () => detector.scanFiles(input),
+        }),
+      ),
+      Effect.withSpan("h56m.scan_files"),
     ),
   scanGit: (scan) =>
     withParent(scan).pipe(

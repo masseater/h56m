@@ -1,23 +1,16 @@
-use std::collections::HashSet;
-use std::io::Read;
-use std::sync::LazyLock;
+mod table;
+mod tokens;
+
+use std::borrow::Cow;
 
 use anyhow::Result;
 use base64::Engine;
-use tiktoken_rs::CoreBPE;
 
-static WORDS: LazyLock<HashSet<String>> = LazyLock::new(|| {
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(&include_bytes!("../../assets/words.txt.gz")[..])
-        .read_to_string(&mut text)
-        .expect("embedded word list");
-    text.lines()
-        .filter(|w| !w.is_empty())
-        .map(str::to_owned)
-        .collect()
-});
+use table::Table;
 
-static TOKENIZER: LazyLock<CoreBPE> = LazyLock::new(|| tiktoken_rs::cl100k_base().expect("cl100k"));
+static WORDS: Table = Table(include_bytes!(concat!(env!("OUT_DIR"), "/words.bin")));
+
+const LONGEST_WORD: usize = 14;
 
 pub fn entropy(s: &str) -> f64 {
     if s.is_empty() {
@@ -37,16 +30,16 @@ pub fn entropy(s: &str) -> f64 {
         .sum()
 }
 
-fn analyzed(secret: &str) -> String {
+fn analyzed(secret: &str) -> Cow<'_, str> {
     if secret.len() < 20 && secret.contains(['\n', '\r']) {
-        secret.replace(['\n', '\r'], "")
+        Cow::Owned(secret.replace(['\n', '\r'], ""))
     } else {
-        secret.to_owned()
+        Cow::Borrowed(secret)
     }
 }
 
 fn ratio_of(analyzed: &str) -> Option<f64> {
-    let tokens = TOKENIZER.encode_ordinary(analyzed).len();
+    let tokens = tokens::count(analyzed);
     (tokens > 0).then(|| analyzed.len() as f64 / tokens as f64)
 }
 
@@ -54,14 +47,12 @@ pub fn token_ratio(secret: &str) -> f64 {
     ratio_of(&analyzed(secret)).unwrap_or(0.0)
 }
 
-pub fn contains_word(text: &str, min_len: usize) -> bool {
+fn contains_word(text: &str, shortest: usize) -> bool {
     let text = text.to_lowercase();
-    let bytes = text.len();
-    if bytes < min_len {
-        return false;
-    }
-    (0..=bytes - min_len).any(|start| {
-        (start + min_len..=bytes).any(|end| text.get(start..end).is_some_and(|s| WORDS.contains(s)))
+    let text = text.as_bytes();
+    (0..text.len()).any(|start| {
+        (start + shortest..=text.len().min(start + LONGEST_WORD))
+            .any(|end| WORDS.get(&text[start..end]).is_some())
     })
 }
 
@@ -70,15 +61,10 @@ pub fn fails_token_efficiency(secret: &str) -> bool {
     let Some(ratio) = ratio_of(&analyzed) else {
         return false;
     };
-    if contains_word(&analyzed, 5) {
+    if ratio >= 2.5 || contains_word(&analyzed, 5) {
         return true;
     }
-    let threshold = if analyzed.len() < 12 && contains_word(&analyzed, 4) {
-        2.1
-    } else {
-        2.5
-    };
-    ratio >= threshold
+    ratio >= 2.1 && analyzed.len() < 12 && contains_word(&analyzed, 4)
 }
 
 pub fn from_base64(s: &str) -> Result<Vec<u8>> {

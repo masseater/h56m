@@ -1,20 +1,30 @@
 mod codec;
 mod config;
+mod keywords;
+mod literals;
+mod matcher;
+mod plan;
 mod scanner;
-mod span;
+mod syntax;
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
+use rayon::prelude::*;
 use serde_json::Value;
-use tracing::info_span;
+use tracing::{Span, info_span};
 
 use crate::finding::{Confidence, Finding, digest_of};
+pub use matcher::Matcher;
 use scanner::{Hit, Scanner};
 
 const ALLOW_MARKER: &[u8] = b"h56m:allow";
+const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
 
 static COMPILED: LazyLock<Mutex<HashMap<String, Arc<Scanner>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -66,43 +76,43 @@ fn allowed_inline(text: &[u8], finding: &Finding) -> bool {
 }
 
 struct Decoded<'a> {
+    bytes: &'a [u8],
     text: Cow<'a, str>,
-    original: Vec<(usize, usize)>,
+    original: OnceCell<Vec<(usize, usize)>>,
 }
 
 impl Decoded<'_> {
     fn new(bytes: &[u8]) -> Decoded<'_> {
-        if let Ok(text) = std::str::from_utf8(bytes) {
-            return Decoded {
-                text: Cow::Borrowed(text),
-                original: Vec::new(),
-            };
-        }
-        let mut text = String::with_capacity(bytes.len());
-        let mut original = Vec::new();
-        let mut at = 0;
-        for chunk in bytes.utf8_chunks() {
-            original.push((text.len(), at));
-            text.push_str(chunk.valid());
-            at += chunk.valid().len();
-            if !chunk.invalid().is_empty() {
-                original.push((text.len(), at));
-                text.push(char::REPLACEMENT_CHARACTER);
-                at += chunk.invalid().len();
-            }
-        }
         Decoded {
-            text: Cow::Owned(text),
-            original,
+            bytes,
+            text: String::from_utf8_lossy(bytes),
+            original: OnceCell::new(),
         }
     }
 
+    fn origins(&self) -> Vec<(usize, usize)> {
+        let mut origins = Vec::new();
+        let (mut text, mut at) = (0, 0);
+        for chunk in self.bytes.utf8_chunks() {
+            origins.push((text, at));
+            text += chunk.valid().len();
+            at += chunk.valid().len();
+            if !chunk.invalid().is_empty() {
+                origins.push((text, at));
+                text += char::REPLACEMENT_CHARACTER.len_utf8();
+                at += chunk.invalid().len();
+            }
+        }
+        origins
+    }
+
     fn offset(&self, offset: usize) -> usize {
-        if self.original.is_empty() {
+        if matches!(self.text, Cow::Borrowed(_)) {
             return offset;
         }
-        let index = self.original.partition_point(|(text, _)| *text <= offset);
-        let (text, bytes) = self.original[index.saturating_sub(1)];
+        let original = self.original.get_or_init(|| self.origins());
+        let index = original.partition_point(|(text, _)| *text <= offset);
+        let (text, bytes) = original[index.saturating_sub(1)];
         bytes + (offset - text)
     }
 }
@@ -123,13 +133,13 @@ impl Detector {
         })
     }
 
-    fn finding(text: &[u8], decoded: &Decoded<'_>, path: &str, hit: Hit) -> Finding {
+    fn finding(&self, text: &[u8], decoded: &Decoded<'_>, path: &str, hit: Hit) -> Finding {
         let start = decoded.offset(hit.start);
         let end = decoded.offset(hit.end);
         Finding {
-            rule: hit.rule_id,
-            description: hit.description,
-            confidence: confidence_of(&hit.confidence),
+            rule: self.scanner.id(&hit).to_owned(),
+            description: self.scanner.description(&hit).to_owned(),
+            confidence: confidence_of(self.scanner.confidence(&hit)),
             path: path.to_owned(),
             line: hit.start_line,
             column: utf16_column(text, start) + 1,
@@ -150,11 +160,34 @@ impl Detector {
             .scanner
             .scan(path, &decoded.text)?
             .into_iter()
-            .map(|hit| Self::finding(text, &decoded, path, hit))
+            .map(|hit| self.finding(text, &decoded, path, hit))
             .filter(|finding| !self.ignored.contains(&finding.digest))
             .filter(|finding| !allowed_inline(text, finding))
             .collect();
         findings.sort_by_key(|finding| (finding.start_offset, finding.end_offset));
+        Ok(findings)
+    }
+
+    pub fn scan_files(&self, root: &Path, paths: &[String]) -> Result<Vec<Finding>> {
+        let span = Span::current();
+        let found: Vec<Result<Vec<Finding>>> = paths
+            .par_iter()
+            .map(|path| {
+                let _entered =
+                    info_span!(parent: &span, "h56m.scan", "code.file.path" = path.as_str())
+                        .entered();
+                let file = root.join(path);
+                if !fs::symlink_metadata(&file).is_ok_and(|found| found.is_file()) {
+                    return Ok(Vec::new());
+                }
+                let bytes = fs::read(&file).with_context(|| format!("cannot read {path}"))?;
+                self.scan(path, bytes.strip_prefix(BYTE_ORDER_MARK).unwrap_or(&bytes))
+            })
+            .collect();
+        let mut findings = Vec::new();
+        for found in found {
+            findings.extend(found?);
+        }
         Ok(findings)
     }
 }

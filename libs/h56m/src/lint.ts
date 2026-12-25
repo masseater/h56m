@@ -78,7 +78,8 @@ const readIn =
     });
 
 const scanData = (
-  files: readonly ReadFile[],
+  root: string,
+  paths: readonly string[],
   rules: readonly DataRule[],
   settings: Own,
 ): Effect.Effect<readonly Finding[], ToolError> =>
@@ -97,10 +98,7 @@ const scanData = (
         filter: settings.filter ?? "",
         ignoredSecrets: settings.ignoredSecrets ?? [],
       }).pipe(
-        Effect.flatMap((detector) =>
-          Effect.forEach(files, (file) => detector.scanText(file), { concurrency: 1 }),
-        ),
-        Effect.map(Arr.flatten),
+        Effect.flatMap((detector) => detector.scanFiles({ root, paths })),
         Effect.mapBoth({ onFailure: toolFailed("h56m"), onSuccess: Arr.map(findingOf) }),
       );
     },
@@ -108,35 +106,29 @@ const scanData = (
 
 const scanNative = (
   root: string,
-  files: readonly ReadFile[],
+  paths: readonly string[],
   rules: readonly ActiveRule<NativeRule>[],
-): Effect.Effect<readonly Finding[], ToolError> =>
+): Effect.Effect<readonly Finding[], ToolError, ToolServices> =>
   Arr.match(rules, {
     onEmpty: () => Effect.succeed<readonly Finding[]>([]),
     onNonEmpty: () =>
-      encodeInput({ root, files, read: {} }).pipe(
+      Effect.forEach(paths, readIn(root), { concurrency: 1 }).pipe(
+        Effect.map(Arr.flatten),
+        Effect.flatMap((files) => encodeInput({ root, files, read: {} })),
         Effect.flatMap((input) => Effect.forEach(rules, checkNative(input), { concurrency: 1 })),
         Effect.map(Arr.flatten),
       ),
   });
 
-const scanGroup =
-  (root: string, settings: Own, group: LintGroup) =>
-  (files: readonly ReadFile[]): Effect.Effect<readonly Finding[], ToolError> => {
-    const data = pipe(group.rules, Arr.filter(isDataRule));
-    const native = pipe(group.rules, Arr.filter(isNativeActive));
-    return Effect.all([scanData(files, data, settings), scanNative(root, files, native)], {
+const lintGroup =
+  (root: string, settings: Own) =>
+  ({ files, rules }: LintGroup): Effect.Effect<readonly Finding[], ToolError, ToolServices> => {
+    const data = pipe(rules, Arr.filter(isDataRule));
+    const native = pipe(rules, Arr.filter(isNativeActive));
+    return Effect.all([scanData(root, files, data, settings), scanNative(root, files, native)], {
       concurrency: 1,
     }).pipe(Effect.map(Arr.flatten));
   };
-
-const lintGroup =
-  (root: string, settings: Own) =>
-  (group: LintGroup): Effect.Effect<readonly Finding[], ToolError, ToolServices> =>
-    Effect.forEach(group.files, readIn(root), { concurrency: 1 }).pipe(
-      Effect.map(Arr.flatten),
-      Effect.flatMap(scanGroup(root, settings, group)),
-    );
 
 /** @internal */
 export const lint = ({

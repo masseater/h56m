@@ -3,7 +3,7 @@ mod scan_secrets;
 use mimalloc::MiMalloc;
 
 pub use scan_secrets::{
-    DetectorInput, Flush, GitInput, SecretDetector, TextInput, flush_telemetry,
+    DetectorInput, FilesInput, Flush, GitInput, SecretDetector, TextInput, flush_telemetry,
 };
 
 #[global_allocator]

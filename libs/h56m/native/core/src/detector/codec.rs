@@ -1,9 +1,3 @@
-use std::rc::Rc;
-
-use base64::Engine;
-use base64::alphabet;
-use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Range {
     pub start: usize,
@@ -23,13 +17,10 @@ impl Range {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Segment {
-    predecessors: Vec<Rc<Self>>,
     encoded: Range,
     decoded: Range,
-    pub encodings: u8,
-    pub depth: usize,
 }
 
 const PERCENT: u8 = 1;
@@ -51,7 +42,9 @@ const fn is_hex(c: u8) -> bool {
 }
 
 const fn is_b64(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'/' | b'+' | b'-')
+    (c | 0x20).wrapping_sub(b'a') < 26
+        || c.wrapping_sub(b'0') < 10
+        || matches!(c, b'_' | b'/' | b'+' | b'-')
 }
 
 const fn is_space(c: u8) -> bool {
@@ -131,12 +124,69 @@ fn encoded_run(d: &[u8], start: usize) -> (usize, Option<(u8, Range)>) {
     (i, found)
 }
 
+const BLOCK: usize = 32;
+const SHORTEST_RUN: u32 = 16;
+
+fn is_quiet(block: &[u8; BLOCK], run: &mut u32) -> bool {
+    let mut marks = 0;
+    let mut flags = [0_u8; BLOCK];
+    for (flag, byte) in flags.iter_mut().zip(block) {
+        let byte = *byte;
+        marks |= u8::from(byte == b'%') | u8::from(byte == b'\\') | u8::from(byte == b'+');
+        let letter = u8::from((byte | 0x20).wrapping_sub(b'a') < 26);
+        let digit = u8::from(byte.wrapping_sub(b'0') < 10);
+        let sign = u8::from(byte == b'/') | u8::from(byte == b'-') | u8::from(byte == b'_');
+        *flag = 0_u8.wrapping_sub(letter | digit | sign);
+    }
+    if marks != 0 {
+        return false;
+    }
+    let (words, _) = flags.as_chunks::<8>();
+    for word in words {
+        let gaps = !u64::from_le_bytes(*word);
+        if gaps == 0 {
+            *run += 8;
+        } else {
+            if *run + gaps.trailing_zeros() / 8 >= SHORTEST_RUN {
+                return false;
+            }
+            *run = gaps.leading_zeros() / 8;
+        }
+        if *run >= SHORTEST_RUN {
+            return false;
+        }
+    }
+    true
+}
+
+fn skip_quiet(d: &[u8], from: usize) -> usize {
+    let mut run = 0;
+    let (blocks, _) = d[from..].as_chunks::<BLOCK>();
+    let quiet = blocks
+        .iter()
+        .take_while(|block| is_quiet(block, &mut run))
+        .count();
+    let mut at = from + quiet * BLOCK;
+    while at > from && is_b64(d[at - 1]) {
+        at -= 1;
+    }
+    at
+}
+
 fn find_matches(data: &str) -> Vec<(u8, Range)> {
     let d = data.as_bytes();
     let n = d.len();
     let mut all = Vec::new();
     let mut i = 0;
+    let mut gate = 0;
     while i < n {
+        if i >= gate {
+            i = skip_quiet(d, i);
+            gate = i + BLOCK + BLOCK / 2;
+            if i >= n {
+                break;
+            }
+        }
         let c = d[i];
         if c == b'%' && i + 2 < n && is_hex(d[i + 1]) && is_hex(d[i + 2]) {
             let start = i;
@@ -260,36 +310,42 @@ const fn possible_base64_prefix(v: &[u8]) -> bool {
     printable(a << 2 | b >> 4) && printable(b << 4 | c >> 2) && printable(c << 6 | d)
 }
 
-const fn engines() -> [GeneralPurpose; 4] {
-    let padded = GeneralPurposeConfig::new()
-        .with_decode_allow_trailing_bits(true)
-        .with_decode_padding_mode(DecodePaddingMode::RequireCanonical);
-    let raw = GeneralPurposeConfig::new()
-        .with_decode_allow_trailing_bits(true)
-        .with_decode_padding_mode(DecodePaddingMode::RequireNone);
-    [
-        GeneralPurpose::new(&alphabet::STANDARD, padded),
-        GeneralPurpose::new(&alphabet::URL_SAFE, raw),
-        GeneralPurpose::new(&alphabet::STANDARD, raw),
-        GeneralPurpose::new(&alphabet::URL_SAFE, padded),
-    ]
+const fn has_valid_padding(len: usize, padding: usize) -> bool {
+    match padding {
+        0 => len % 4 != 1,
+        1 | 2 => len.is_multiple_of(4),
+        _ => false,
+    }
 }
 
 fn decode_base64(v: &str) -> String {
-    if !v
-        .bytes()
-        .any(|c| c.is_ascii_digit() || matches!(c, b'+' | b'/' | b'-' | b'_'))
+    let digits = v.trim_end_matches('=').as_bytes();
+    let (mut standard, mut url, mut number) = (false, false, false);
+    for c in digits {
+        standard |= matches!(c, b'+' | b'/');
+        url |= matches!(c, b'-' | b'_');
+        number |= c.is_ascii_digit();
+    }
+    if standard && url
+        || !(standard || url || number)
+        || !has_valid_padding(v.len(), v.len() - digits.len())
     {
         return String::new();
     }
-    for engine in engines() {
-        if let Ok(out) = engine.decode(v)
-            && out.iter().all(|b| printable(*b))
-        {
-            return String::from_utf8(out).unwrap_or_default();
+    let mut out = String::with_capacity(digits.len() / 4 * 3 + 2);
+    for group in digits.chunks(4) {
+        let bits = group
+            .iter()
+            .fold(0_u32, |bits, c| bits << 6 | u32::from(b64_value(*c)))
+            << (6 * (4 - group.len()));
+        for byte in &bits.to_be_bytes()[1..group.len()] {
+            if !printable(*byte) {
+                return String::new();
+            }
+            out.push(*byte as char);
         }
     }
-    String::new()
+    out
 }
 
 fn decode_hex(v: &str) -> String {
@@ -414,54 +470,34 @@ fn decode_one(kind: u8, v: &str) -> String {
     }
 }
 
-pub fn decode(data: &str, predecessors: &[Rc<Segment>]) -> (String, Vec<Rc<Segment>>) {
-    let mut segments: Vec<Rc<Segment>> = Vec::new();
-    let mut values: Vec<String> = Vec::new();
-    let mut shift: isize = 0;
+pub fn decode(data: &str, out: &mut String) -> Vec<Segment> {
+    out.clear();
+    let mut segments = Vec::new();
+    let mut at = 0;
     for (kind, range) in find_matches(data) {
         let value = decode_one(kind, &data[range.start..range.end]);
         if value.is_empty() {
             continue;
         }
-        let start = (range.start as isize + shift) as usize;
-        let mut encodings = kind;
-        let mut depth = 1;
-        if let Some(first) = predecessors.first() {
-            depth = 1 + first.depth;
-            for p in predecessors {
-                if range.overlaps(p.decoded) {
-                    encodings |= p.encodings;
-                }
-            }
-        }
-        shift += value.len() as isize - (range.end - range.start) as isize;
-        segments.push(Rc::new(Segment {
-            predecessors: predecessors.to_vec(),
+        out.push_str(&data[at..range.start]);
+        let start = out.len();
+        out.push_str(&value);
+        segments.push(Segment {
             encoded: range,
             decoded: Range {
                 start,
-                end: start + value.len(),
+                end: out.len(),
             },
-            encodings,
-            depth,
-        }));
-        values.push(value);
+        });
+        at = range.end;
     }
-    if segments.is_empty() {
-        return (data.to_owned(), segments);
+    if !segments.is_empty() {
+        out.push_str(&data[at..]);
     }
-    let mut out = String::with_capacity(data.len());
-    let mut at = 0;
-    for (segment, value) in segments.iter().zip(&values) {
-        out.push_str(&data[at..segment.encoded.start]);
-        out.push_str(value);
-        at = segment.encoded.end;
-    }
-    out.push_str(&data[at..]);
-    (out, segments)
+    segments
 }
 
-fn encoded_offset(segments: &[Rc<Segment>], offset: usize, round_up: bool) -> usize {
+fn encoded_offset(segments: &[Segment], offset: usize, round_up: bool) -> usize {
     let after = segments.partition_point(|s| s.decoded.start < offset);
     let Some(previous) = after.checked_sub(1).map(|i| &segments[i]) else {
         return offset;
@@ -475,68 +511,32 @@ fn encoded_offset(segments: &[Rc<Segment>], offset: usize, round_up: bool) -> us
     }
 }
 
-fn encoded_range(segments: &[Rc<Segment>], decoded: Range) -> Range {
-    Range {
-        start: encoded_offset(segments, decoded.start, false),
-        end: encoded_offset(segments, decoded.end, decoded.end > decoded.start),
-    }
+pub fn overlapping(segments: &[Segment], range: Range) -> Option<Range> {
+    let first = segments.partition_point(|s| s.decoded.end < range.start);
+    let count = segments[first..].partition_point(|s| s.decoded.start <= range.end);
+    let last = (first + count).checked_sub(1).filter(|_| count > 0)?;
+    Some(segments[first].decoded.merge(segments[last].decoded))
 }
 
-pub fn to_original(segments: &[Rc<Segment>], decoded: Range) -> Range {
+pub fn to_original(levels: &[Vec<Segment>], decoded: Range) -> (Range, bool) {
     let mut range = decoded;
-    let mut pass = segments;
-    while let Some(first) = pass.first() {
-        range = encoded_range(pass, range);
-        pass = &first.predecessors;
+    let mut encoded = false;
+    for segments in levels.iter().rev() {
+        encoded |= overlapping(segments, range).is_some();
+        range = Range {
+            start: encoded_offset(segments, range.start, false),
+            end: encoded_offset(segments, range.end, range.end > range.start),
+        };
     }
-    range
+    (range, encoded)
 }
 
-pub fn decoded_earlier(segments: &[Rc<Segment>], decoded: Range) -> bool {
-    let mut range = decoded;
-    let mut pass = segments;
-    while let Some(first) = pass.first() {
-        if pass.iter().any(|s| s.decoded.overlaps(range)) {
-            return true;
-        }
-        range = encoded_range(pass, range);
-        pass = &first.predecessors;
-    }
-    false
-}
-
-pub fn overlapping(segments: &[Rc<Segment>], start: usize, end: usize) -> Vec<Rc<Segment>> {
-    let r = Range { start, end };
-    segments
-        .iter()
-        .filter(|s| s.decoded.overlaps(r))
-        .cloned()
-        .collect()
-}
-
-pub fn current_line(segments: &[Rc<Segment>], current: &str) -> String {
-    let b = current.as_bytes();
-    let mut decoded = segments[0].decoded;
-    for s in &segments[1..] {
-        decoded = decoded.merge(s.decoded);
-    }
-    let mut start = 0;
-    let mut end = b.len();
-    let mut i = decoded.start.min(b.len().saturating_sub(1)) as isize;
-    while i > -1 {
-        if b[i as usize] == b'\n' {
-            start = i as usize;
-            break;
-        }
-        i -= 1;
-    }
-    for (j, c) in b.iter().enumerate().skip(decoded.end) {
-        if *c == b'\n' {
-            end = j;
-            break;
-        }
-    }
-    String::from_utf8_lossy(&b[start..end]).into_owned()
+pub fn current_line(near: Range, current: &str) -> &str {
+    let bytes = current.as_bytes();
+    let from = near.start.min(bytes.len().saturating_sub(1));
+    let start = memchr::memrchr(b'\n', &bytes[..(from + 1).min(bytes.len())]).unwrap_or(0);
+    let end = memchr::memchr(b'\n', &bytes[near.end..]).map_or(bytes.len(), |i| near.end + i);
+    &current[start..end]
 }
 
 #[cfg(test)]
@@ -565,10 +565,10 @@ mod tests {
             .collect::<Vec<_>>()
             .concat();
         for encoded in [hex(SECRET), percent, unicode] {
-            let (decoded, segments) = decode(&format!("k: {encoded}\n"), &[]);
+            let mut decoded = String::new();
+            let segments = decode(&format!("k: {encoded}\n"), &mut decoded);
             assert_eq!(decoded, format!("k: {SECRET}\n"), "{encoded}");
             assert_eq!(segments.len(), 1);
-            assert_eq!(segments[0].depth, 1);
         }
     }
 
@@ -577,18 +577,17 @@ mod tests {
         let inner = base64_of(&format!("x={SECRET}"));
         let outer = base64_of(&inner);
         let text = format!("v: {outer}\n");
-        let (once, first) = decode(&text, &[]);
-        let (twice, second) = decode(&once, &first);
-        assert_eq!(second[0].depth, 2);
+        let (mut once, mut twice) = (String::new(), String::new());
+        let levels = [decode(&text, &mut once), decode(&once, &mut twice)];
         let start = twice.find(SECRET).unwrap();
-        let near: Vec<_> = second;
-        let original = to_original(
-            &near,
+        let (original, encoded) = to_original(
+            &levels,
             Range {
                 start,
                 end: start + SECRET.len(),
             },
         );
+        assert!(encoded);
         assert_eq!(
             original,
             Range {
@@ -600,9 +599,7 @@ mod tests {
 
     #[test]
     fn leaves_text_without_encodings_alone() {
-        let (decoded, segments) = decode("plain words only\n", &[]);
-        assert_eq!(decoded, "plain words only\n");
-        assert!(segments.is_empty());
+        assert!(decode("plain words only\n", &mut String::new()).is_empty());
     }
 
     fn base64_of(text: &str) -> String {
