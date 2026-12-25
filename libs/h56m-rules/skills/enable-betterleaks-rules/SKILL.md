@@ -22,7 +22,7 @@ export default defineConfig({
 });
 ```
 
-The setup works when `vp exec h56m` prints a finding for a file that holds a GitHub token, and exits with 0 for a clean repository.
+The setup works when `vp run h56m` prints a finding for a file that holds a GitHub token, and exits with 0 for a clean repository.
 
 ## Core Patterns
 
@@ -81,7 +81,7 @@ With no rule on, the run fails with `有効なルールが 0 個` rather than pa
 
 The rules are on when:
 
-1. `vp exec h56m` runs without an unknown rule id.
+1. `vp run h56m` runs without an unknown rule id.
 2. A file that holds a GitHub token is reported as `betterleaks/github-pat`.
 
 To tune what is reported, read <skill:@r_masseater/h56m#configure-secret-rules>. To scan from code, read <skill:@r_masseater/h56m#scan-for-secrets>.

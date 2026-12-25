@@ -33,6 +33,8 @@ const findings = await Effect.runPromise(program);
 
 The setup works when this prints one `betterleaks/github-pat` finding. `path` is what path filters and path rules see.
 
+`line` and `column` count from 1. `column` and `endColumn` count UTF-16 units, as the index of a JavaScript string does, and include the character at `endColumn`, so on one line `line.slice(column - 1, endColumn)` is the text the rule matched. That text is the value or holds it, such as `apiKey = "…"`; when `encoded` is `true`, it is the encoded text that the value was decoded from.
+
 ## Core Patterns
 
 ### Refuse a text that holds a secret
@@ -63,7 +65,15 @@ The plugin `practices` adds what no Betterleaks rule finds: a key in an `Authori
 
 ### Scan a repository with the commands
 
-`h56m` checks every file of the repository as it is now. `h56m commits origin/main..HEAD` checks the lines that the commits of the range add and the messages of those commits, for a pre-push hook or a CI job, and `h56m staged` the lines that the staged changes add, for a pre-commit hook. All three follow every setting of the `h56m` key of `vite.config.ts`, the `filter` of a preset and the rules written in Rust included.
+```sh
+vp run h56m
+vp run --no-cache h56m commits origin/main..HEAD
+vp run --no-cache h56m staged
+```
+
+They run the task `h56m` that <skill:@r_masseater/h56m#configure-secret-rules> sets up. Without `--no-cache`, `vp run` repeats its last answer for `commits` and `staged`, because it does not notice a new commit or a change of the index.
+
+`h56m` checks every file that Git does not ignore, as it is now. `h56m commits origin/main..HEAD` checks the lines that the commits of the range add and the messages of those commits, for a pre-push hook or a CI job, and `h56m staged` the lines that the staged changes add, for a pre-commit hook. All three follow every setting of the `h56m` key of `vite.config.ts`, the `filter` of a preset and the rules written in Rust included.
 
 A merge adds only the lines that none of its parents has, so merging `main` into a branch does not report what `main` already held. A secret that several commits add to the same path under the same rule is reported once.
 
