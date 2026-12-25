@@ -157,6 +157,6 @@ To tune which rules run, ignore a known value or exclude paths, read <skill:@r_m
 - [makeDetector, chosenIn, scanText and scanGit](../../src/detector.ts)
 - [what a finding holds and which commits a scan reads](../../src/finding.ts)
 - [the commits command](../../src/commits.ts)
-- [the tests of the detector](../../src/detector.test.ts)
+- [the tests of the detector](../../src/detector.boundary.test.ts)
 - [the Git sources](../../native/core/src/scan_git/mod.rs)
 - [the native error messages](../../native/node/src/scan_secrets/mod.rs)

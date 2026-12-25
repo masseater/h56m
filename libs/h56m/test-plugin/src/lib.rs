@@ -1,4 +1,8 @@
+use mimalloc::MiMalloc;
 use vpa_lintframe::{Context, Finding, Rule, plugin};
+
+#[global_allocator]
+static ALLOCATOR: MiMalloc = MiMalloc;
 
 const MARKER: &str = "h56m-test-secret-";
 

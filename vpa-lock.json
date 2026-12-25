@@ -1,4 +1,5 @@
 {
+  "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-x86_64-unknown-linux-gnu.tar.gz": "4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31",
   "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.166.0/otelcol_0.166.0_darwin_amd64.tar.gz": "4a396c877df9345c7d7e401d5a81fbc6321db45ee6d7ea1918af3ec027a9de61",
   "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.166.0/otelcol_0.166.0_darwin_arm64.tar.gz": "9109647af93b40ed737d21c7f7e00d82abbf1726d73a53f1ce65411006648c79",
   "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.166.0/otelcol_0.166.0_linux_amd64.tar.gz": "b2feb1185c156dc9def40d800afe58977bc2c85b2560274147a4f631f3e0deda",
@@ -10,5 +11,6 @@
   "https://github.com/open-telemetry/weaver/releases/download/v0.28.0/weaver-x86_64-apple-darwin.tar.xz": "40dd65d72b43bc97041b849203e450b322cd786629af8f926cfd2d05798d9ca4",
   "https://github.com/open-telemetry/weaver/releases/download/v0.28.0/weaver-x86_64-pc-windows-msvc.zip": "23204db0d97bee60a51bb4e9ee0c185ea3cc5f788ceb51b0ded2135d297ccf10",
   "https://github.com/open-telemetry/weaver/releases/download/v0.28.0/weaver-x86_64-unknown-linux-gnu.tar.xz": "9878e2d56ad82ae441b0b527377a4f6001ae19f4af362fb0a4d951884f59ab61",
-  "https://github.com/open-telemetry/weaver/releases/download/v0.29.0/weaver-x86_64-unknown-linux-gnu.tar.xz": "4d15f5cd47ff667b4a7b373c4c0ecfaeb1e8f4718a41e239ccae6a9833831da2"
+  "https://github.com/open-telemetry/weaver/releases/download/v0.29.0/weaver-x86_64-unknown-linux-gnu.tar.xz": "4d15f5cd47ff667b4a7b373c4c0ecfaeb1e8f4718a41e239ccae6a9833831da2",
+  "https://github.com/open-telemetry/weaver/releases/download/v0.30.0/weaver-x86_64-unknown-linux-gnu.tar.xz": "2df1261d2418029ca881d90eb1409a1d187d0f807b0b5f2ca8569c7ff5eb7791"
 }

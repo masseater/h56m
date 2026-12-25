@@ -8,24 +8,55 @@ repository = "https://github.com/masseater/h56m"
 rust-version = "1.100"
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
+ambiguous_negative_literals = "warn"
+elided_lifetimes_in_paths = "warn"
+explicit_outlives_requirements = "warn"
+macro_use_extern_crate = "warn"
+non_ascii_idents = "warn"
+redundant_imports = "warn"
+redundant_lifetimes = "warn"
+single_use_lifetimes = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+unit_bindings = "warn"
+unused_import_braces = "warn"
+unused_lifetimes = "warn"
+unused_qualifications = "warn"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
-missing_errors_doc = "allow"
-missing_panics_doc = "allow"
+nursery = { level = "warn", priority = -1 }
+allow_attributes = "warn"
+clone_on_ref_ptr = "warn"
+dbg_macro = "warn"
+get_unwrap = "warn"
+if_then_some_else_none = "warn"
+needless_raw_strings = "warn"
+rc_buffer = "warn"
+todo = "warn"
+unimplemented = "warn"
+unused_result_ok = "warn"
 cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
 cast_precision_loss = "allow"
 cast_sign_loss = "allow"
-cast_possible_wrap = "allow"
-similar_names = "allow"
+future_not_send = "allow"
+imprecise_flops = "allow"
 many_single_char_names = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
 needless_range_loop = "allow"
+option_if_let_else = "allow"
+significant_drop_tightening = "allow"
+similar_names = "allow"
+suboptimal_flops = "allow"
 
 [profile.dev]
 debug = 0
 incremental = false
 
 [profile.release]
-lto = "thin"
+codegen-units = 1
+lto = "fat"
 strip = "symbols"
