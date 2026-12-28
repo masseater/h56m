@@ -144,6 +144,15 @@ const rejectsInvalidRules = Effect.gen(function* rejectsInvalidRules() {
   expect(error).toBeInstanceOf(H56mError);
 });
 
+/** @hime5 h56m.test.detector.rejects-an-endless-depth */
+const rejectsAnEndlessDepth = Effect.gen(function* rejectsAnEndlessDepth() {
+  const error = yield* Effect.flip(
+    makeDetector({ rules: PRESET, maxDecodeDepth: Number.POSITIVE_INFINITY }),
+  );
+
+  expect(error).toBeInstanceOf(H56mError);
+});
+
 const picked = (id: string): readonly Chosen[] =>
   pipe(
     chosenIn("local", { rules: { "github-pat": GITHUB_RULE.rule } }),
@@ -199,6 +208,8 @@ layer(nodeServicesLayer)("building a detector", (it) => {
   it.effect("offers the scan of a text and no other", () => scansTextAlone, TIMEOUT);
 
   it.effect("rejects an invalid rule", () => rejectsInvalidRules, TIMEOUT);
+
+  it.effect("rejects a depth without an end", () => rejectsAnEndlessDepth, TIMEOUT);
 
   it.effect(
     "fails without a rule, also when an id lacks its plugin",
