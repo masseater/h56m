@@ -184,7 +184,7 @@ mod tests {
         let large = vec![b'x'; 16 * 1_024 * 1_024 + 1];
         let id = repository.objects.write_buf(Kind::Blob, &large).unwrap();
         let read = |options: gix::open::Options| {
-            let options = options.with_trust(Trust::Reduced);
+            let options = options.with_enforced_trust(Trust::Reduced);
             let repository = options.open(directory.path()).unwrap();
             repository.find_object(id).map(|object| object.data.len())
         };
