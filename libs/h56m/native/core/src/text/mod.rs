@@ -30,7 +30,7 @@ fn analyzed(secret: &[u8]) -> Cow<'_, [u8]> {
 
 fn ratio_of(analyzed: &[u8]) -> Option<f64> {
     let tokens = tokens::count(&decoded(analyzed));
-    (tokens > 0).then(|| analyzed.len() as f64 / tokens as f64)
+    (tokens > 0).then_some(analyzed.len() as f64 / tokens as f64)
 }
 
 pub fn token_ratio(secret: &[u8]) -> f64 {
