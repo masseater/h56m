@@ -1,23 +1,32 @@
 mod added;
+mod commits;
+mod contents;
+mod files;
+#[cfg(test)]
+mod objects;
+mod repository;
 
-use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::ops::Range;
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
-use anyhow::{Context, Result, bail};
-use gix::ObjectId;
-use gix::bstr::{BStr, BString};
+use anyhow::{Context, Result};
+use gix::bstr::ByteSlice;
 use gix::index::entry::{Mode, Stage};
-use gix::objs::Tree;
-use gix::objs::tree::Entry;
-use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
-use serde::{Deserialize, Serialize};
+use gix::{ObjectId, Repository, ThreadSafeRepository};
+use rayon::prelude::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
+use serde::Deserialize;
 use tracing::info_span;
 
 use crate::detector::{Detector, Part};
 use crate::finding::Finding;
+use commits::{Commits, Described, Step};
+use contents::{Added, Contents};
+use files::Version;
+use repository::{caught, commit_of, head_of, let_git_fetch};
+
+const LEAST_PER_JOB: usize = 8;
+const TREES_HELD: usize = 4 * 1_024 * 1_024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -26,342 +35,99 @@ pub enum GitSource {
     Staged,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct Version {
-    path: String,
-    blob: ObjectId,
-    parents: Vec<ObjectId>,
-}
-
 struct Change {
     version: Version,
     commit: Option<ObjectId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangedText {
     pub path: String,
     pub text: String,
     pub added: Vec<(usize, usize)>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     pub commit: String,
     pub text: String,
 }
 
 pub struct Changes {
-    repository: gix::ThreadSafeRepository,
+    repository: ThreadSafeRepository,
     all: Vec<Change>,
-    commits: Option<Vec<ObjectId>>,
+    commits: Option<Vec<Described>>,
 }
 
-type Parents = HashMap<ObjectId, Vec<ObjectId>>;
-
-const PATCH: [&str; 5] = ["-p", "--no-ext-diff", "--no-textconv", "--no-renames", "--"];
-const BYTE_ORDER_MARK: &[u8] = "\u{feff}".as_bytes();
-const BINARY_PROBE: usize = 8_000;
-const SHORT: usize = 12;
-
-fn commit_of(repository: &gix::Repository, revision: &str) -> Result<ObjectId> {
-    Ok(repository
-        .rev_parse_single(revision)
-        .with_context(|| format!("unknown revision {revision:?}"))?
-        .object()?
-        .peel_to_commit()
-        .with_context(|| format!("{revision:?} is not a commit"))?
-        .id)
-}
-
-fn tree_of(repository: &gix::Repository, commit: ObjectId) -> Result<ObjectId> {
-    Ok(repository.find_commit(commit)?.tree_id()?.detach())
-}
-
-fn joined(prefix: &str, name: &[u8]) -> String {
-    let name = String::from_utf8_lossy(name);
-    if prefix.is_empty() {
-        name.into_owned()
-    } else {
-        format!("{prefix}/{name}")
-    }
-}
-
-fn is_partial(repository: &gix::Repository) -> bool {
-    let config = repository.config_snapshot();
-    config.string("extensions.partialClone").is_some()
-        || config
-            .plumbing()
-            .sections_by_name("remote")
-            .into_iter()
-            .flatten()
-            .any(|remote| {
-                remote.contains_value_name("promisor")
-                    || remote.contains_value_name("partialCloneFilter")
-            })
-}
-
-fn let_git_fetch(repository: &gix::Repository, command: &[&str]) -> Result<()> {
-    if !is_partial(repository) {
-        return Ok(());
-    }
-    let output = Command::new("git")
-        .args(command)
-        .args(PATCH)
-        .current_dir(repository.workdir().unwrap_or_else(|| repository.git_dir()))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .and_then(std::process::Child::wait_with_output)
-        .context("git could not start")?;
-    if !output.status.success() {
-        bail!(
-            "git could not fetch the files that this partial clone lacks: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-    Ok(())
-}
-
-fn changed_blobs(
-    repository: &gix::Repository,
-    parents: &[ObjectId],
-    tree: ObjectId,
-    prefix: &str,
-    out: &mut Vec<Version>,
-) -> Result<()> {
-    if parents.contains(&tree) {
-        return Ok(());
-    }
-    let before = parents
-        .iter()
-        .map(|parent| decode_tree(repository, *parent))
+fn changed_by(shared: &ThreadSafeRepository, steps: &[Step]) -> Result<Vec<Vec<Version>>> {
+    let holding_trees = || {
+        let mut repository = shared.to_thread_local();
+        repository.object_cache_size_if_unset(TREES_HELD);
+        repository
+    };
+    let mut changed = steps
+        .par_iter()
+        .rev()
+        .with_min_len(LEAST_PER_JOB)
+        .map_init(holding_trees, |repository, step| {
+            files::changed(repository, step)
+        })
         .collect::<Result<Vec<_>>>()?;
-    for entry in repository.find_tree(tree)?.decode()?.entries {
-        let is_tree = entry.mode.is_tree();
-        if !is_tree && !entry.mode.is_blob() {
-            continue;
-        }
-        let parents: Vec<ObjectId> = before
-            .iter()
-            .filter_map(|tree| find_tree_entry(tree, entry.filename, is_tree))
-            .filter(|previous| is_tree || previous.mode.is_blob())
-            .map(|previous| previous.oid)
-            .collect();
-        let id = entry.oid.to_owned();
-        if parents.contains(&id) {
-            continue;
-        }
-        let path = joined(prefix, entry.filename);
-        if is_tree {
-            changed_blobs(repository, &parents, id, &path, out)?;
-        } else {
-            out.push(Version {
-                path,
-                blob: id,
-                parents,
-            });
-        }
-    }
-    Ok(())
+    changed.reverse();
+    Ok(changed)
 }
 
-fn range_of(
-    repository: &gix::Repository,
+fn first_seen(order: &[ObjectId], changed: Vec<Vec<Version>>) -> Vec<Change> {
+    let mut seen = HashSet::new();
+    let versions = changed.iter().flatten();
+    let is_first: Vec<bool> = versions.map(|version| seen.insert(version)).collect();
+    let changes = order.iter().zip(changed).flat_map(|(commit, versions)| {
+        versions.into_iter().map(|version| Change {
+            version,
+            commit: Some(*commit),
+        })
+    });
+    changes
+        .zip(is_first)
+        .filter_map(|(change, is_first)| is_first.then_some(change))
+        .collect()
+}
+
+fn let_git_fetch_history(
+    repository: &Repository,
     base: Option<ObjectId>,
     head: ObjectId,
-) -> Result<Parents> {
-    let shallow = repository.shallow_commits()?;
-    let mut range = Parents::new();
-    for info in repository.rev_walk([head]).with_hidden(base).all()? {
-        let commit = info?.id;
-        let parents: Vec<ObjectId> = repository
-            .find_commit(commit)?
-            .parent_ids()
-            .map(gix::Id::detach)
-            .collect();
-        let is_cut = shallow
-            .as_ref()
-            .is_some_and(|cut| cut.binary_search(&commit).is_ok());
-        if is_cut && !parents.is_empty() {
-            bail!(
-                "this shallow clone has no history before commit {}, so the lines that the commit \
-                 adds are unknown. Run git fetch --unshallow",
-                commit.to_hex_with_len(SHORT)
-            );
-        }
-        range.insert(commit, parents);
-    }
-    Ok(range)
-}
-
-fn oldest_first(head: ObjectId, range: &Parents) -> Vec<ObjectId> {
-    let mut children: HashMap<ObjectId, usize> = HashMap::new();
-    for parent in range.values().flatten() {
-        *children.entry(*parent).or_default() += 1;
-    }
-    let mut order = Vec::with_capacity(range.len());
-    let mut next = vec![head];
-    while let Some(commit) = next.pop() {
-        let Some(parents) = range.get(&commit) else {
-            continue;
-        };
-        order.push(commit);
-        for parent in parents {
-            let left = children.entry(*parent).or_default();
-            *left -= 1;
-            if *left == 0 {
-                next.push(*parent);
-            }
-        }
-    }
-    order.reverse();
-    order
+) -> Result<()> {
+    let head = head.to_string();
+    let base = base.map(|base| format!("^{base}"));
+    let mut log = vec!["-c", "log.showRoot=true", "log", "--format=", "-m", &head];
+    log.extend(base.as_deref());
+    let_git_fetch(repository, &log)
 }
 
 fn history(
-    shared: &gix::ThreadSafeRepository,
+    shared: &ThreadSafeRepository,
     base: Option<&str>,
     head: &str,
-) -> Result<(Vec<Change>, Vec<ObjectId>)> {
+) -> Result<(Vec<Change>, Vec<Described>)> {
     let repository = shared.to_thread_local();
     let head = commit_of(&repository, head)?;
     let base = base.and_then(|base| commit_of(&repository, base).ok());
-    let range = range_of(&repository, base, head)?;
-    let ends: Vec<String> = std::iter::once(head.to_string())
-        .chain(base.map(|base| format!("^{base}")))
-        .collect();
-    let mut log = vec!["-c", "log.showRoot=true", "log", "--format=", "-m"];
-    log.extend(ends.iter().map(String::as_str));
-    let_git_fetch(&repository, &log)?;
-    let commits = oldest_first(head, &range);
-    let changed = commits
-        .par_iter()
-        .map_init(
-            || shared.to_thread_local(),
-            |repository, commit| {
-                let parents = range[commit]
-                    .iter()
-                    .map(|parent| tree_of(repository, *parent))
-                    .collect::<Result<Vec<_>>>()?;
-                let tree = tree_of(repository, *commit)?;
-                let mut versions = Vec::new();
-                changed_blobs(repository, &parents, tree, "", &mut versions)?;
-                Ok(versions)
-            },
-        )
-        .collect::<Result<Vec<_>>>()?;
-    let mut seen = HashSet::new();
-    let mut changes = Vec::new();
-    for (commit, versions) in commits.iter().zip(changed) {
-        for version in versions {
-            if seen.insert(version.clone()) {
-                changes.push(Change {
-                    version,
-                    commit: Some(*commit),
-                });
-            }
-        }
-    }
-    Ok((changes, commits))
+    let shallow = repository.shallow_commits()?;
+    let cut: Vec<ObjectId> = shallow.iter().flat_map(|cut| cut.iter().copied()).collect();
+    let mut replacements = repository.objects.store_ref().replacements();
+    let may_circle = replacements.next().is_some();
+    let mut commits = Commits::new(&repository, &cut, may_circle);
+    let range = commits.range(base, head)?;
+    let order = commits.oldest_first(&range);
+    let_git_fetch_history(&repository, base, head)?;
+    let changed = changed_by(shared, &commits.steps(&order)?)?;
+    Ok((first_seen(&order, changed), commits.described(&order)))
 }
 
-fn compare_tree_entry(entry: &Entry, name: &[u8], is_tree: bool) -> Ordering {
-    let left = entry.filename.as_slice();
-    let common = left.len().min(name.len());
-    match left[..common].cmp(&name[..common]) {
-        Ordering::Equal => {
-            let next_left = left
-                .get(common)
-                .copied()
-                .or_else(|| entry.mode.is_tree().then_some(b'/'));
-            let next_right = name
-                .get(common)
-                .copied()
-                .or_else(|| is_tree.then_some(b'/'));
-            next_left.cmp(&next_right)
-        }
-        other => other,
-    }
-}
-
-fn find_tree_entry<'a>(tree: &'a Tree, name: &[u8], is_tree: bool) -> Option<&'a Entry> {
-    let index = tree
-        .entries
-        .binary_search_by(|entry| compare_tree_entry(entry, name, is_tree))
-        .ok()?;
-    tree.entries.get(index)
-}
-
-fn decode_tree(repository: &gix::Repository, id: ObjectId) -> Result<Tree> {
-    Ok(repository.find_tree(id)?.decode()?.into())
-}
-
-struct TreeCache<'a> {
-    repository: &'a gix::Repository,
-    trees: HashMap<BString, Option<Tree>>,
-}
-
-impl<'a> TreeCache<'a> {
-    fn new(repository: &'a gix::Repository, root_tree: ObjectId) -> Result<Self> {
-        let mut trees = HashMap::new();
-        trees.insert(
-            BString::default(),
-            Some(decode_tree(repository, root_tree)?),
-        );
-        Ok(Self { repository, trees })
-    }
-
-    fn ensure_dir(&mut self, dir: &BStr) -> Result<()> {
-        if self.trees.contains_key(dir) {
-            return Ok(());
-        }
-        let (parent_dir, segment) = match dir.iter().rposition(|byte| *byte == b'/') {
-            Some(slash) => (BStr::new(&dir[..slash]), &dir[slash + 1..]),
-            None => (BStr::new(b""), dir),
-        };
-        self.ensure_dir(parent_dir)?;
-        let child_oid = self
-            .trees
-            .get(parent_dir)
-            .and_then(Option::as_ref)
-            .and_then(|parent| find_tree_entry(parent, segment, true))
-            .filter(|entry| entry.mode.is_tree())
-            .map(|entry| entry.oid);
-        let loaded = child_oid
-            .map(|oid| decode_tree(self.repository, oid))
-            .transpose()?;
-        self.trees.insert(dir.to_owned(), loaded);
-        Ok(())
-    }
-
-    fn blob_oid(&mut self, path: &BStr) -> Result<Option<ObjectId>> {
-        let (parent_dir, name) = match path.iter().rposition(|byte| *byte == b'/') {
-            Some(slash) => (BStr::new(&path[..slash]), &path[slash + 1..]),
-            None => (BStr::new(b""), path),
-        };
-        self.ensure_dir(parent_dir)?;
-        Ok(self
-            .trees
-            .get(parent_dir)
-            .and_then(Option::as_ref)
-            .and_then(|parent| find_tree_entry(parent, name, false))
-            .filter(|entry| entry.mode.is_blob())
-            .map(|entry| entry.oid))
-    }
-}
-
-fn staged(repository: &gix::Repository) -> Result<Vec<Change>> {
-    let mut parents: Vec<ObjectId> = repository
-        .head()?
-        .try_into_peeled_id()?
-        .map(gix::Id::detach)
-        .into_iter()
-        .collect();
+fn staged(repository: &Repository) -> Result<Vec<Change>> {
+    let mut parents: Vec<ObjectId> = head_of(repository)?.into_iter().collect();
     let merging = repository.git_dir().join("MERGE_HEAD");
     if merging.exists() {
         for line in std::fs::read_to_string(&merging)?.lines() {
@@ -371,98 +137,44 @@ fn staged(repository: &gix::Repository) -> Result<Vec<Change>> {
     for parent in &parents {
         let_git_fetch(repository, &["diff", "--cached", &parent.to_string()])?;
     }
-    let mut trees = parents
+    let trees = parents
         .into_iter()
-        .map(|parent| TreeCache::new(repository, tree_of(repository, parent)?))
+        .map(|parent| Ok(repository.find_commit(parent)?.tree_id()?.detach()))
         .collect::<Result<Vec<_>>>()?;
     let index = repository.open_index()?;
-    let mut changes = Vec::new();
-    for entry in index.entries() {
-        if entry.stage() != Stage::Unconflicted
-            || !matches!(entry.mode, Mode::FILE | Mode::FILE_EXECUTABLE)
-        {
-            continue;
-        }
-        let path = entry.path(&index);
-        let parents: Vec<ObjectId> = trees
-            .iter_mut()
-            .filter_map(|trees| trees.blob_oid(path).transpose())
-            .collect::<Result<_>>()?;
-        if !parents.contains(&entry.id) {
-            changes.push(Change {
-                version: Version {
-                    path: path.to_string(),
-                    blob: entry.id,
-                    parents,
-                },
-                commit: None,
-            });
-        }
-    }
-    Ok(changes)
-}
-
-fn content(repository: &gix::Repository, blob: ObjectId) -> Result<Vec<u8>> {
-    let mut data = repository.find_object(blob)?.detach().data;
-    if data.starts_with(BYTE_ORDER_MARK) {
-        data.drain(..BYTE_ORDER_MARK.len());
-    }
-    Ok(data)
-}
-
-struct Added {
-    text: Vec<u8>,
-    ranges: Vec<Range<usize>>,
-}
-
-impl Added {
-    fn of(repository: &gix::Repository, version: &Version) -> Result<Self> {
-        let text = content(repository, version.blob)?;
-        let mut ranges: Vec<Range<usize>> = std::iter::once(0..text.len()).collect();
-        for parent in &version.parents {
-            let old = content(repository, *parent)?;
-            if !old[..old.len().min(BINARY_PROBE)].contains(&0) {
-                ranges = added::intersection(&ranges, &added::additions(&old, &text));
-            }
-        }
-        Ok(Self { text, ranges })
-    }
-
-    fn below_lines(&self) -> impl Iterator<Item = (Range<usize>, usize)> {
-        let (mut at, mut above) = (0, 0);
-        self.ranges.iter().map(move |range| {
-            above += added::newlines(&self.text[at..range.start]);
-            at = range.start;
-            (range.clone(), above)
+    let entries = index
+        .entries()
+        .iter()
+        .filter(|entry| {
+            entry.stage() == Stage::Unconflicted
+                && matches!(entry.mode, Mode::FILE | Mode::FILE_EXECUTABLE)
         })
-    }
-
-    fn lines(&self) -> Vec<(usize, usize)> {
-        self.below_lines()
-            .map(|(range, above)| {
-                let text = &self.text[range];
-                let text = text.strip_suffix(b"\n").unwrap_or(text);
-                (above + 1, above + 1 + added::newlines(text))
-            })
-            .collect()
-    }
+        .map(|entry| (entry.path(&index), entry.id));
+    let versions = files::staged(repository, &trees, entries)?;
+    let changes = versions.into_iter().map(|version| Change {
+        version,
+        commit: None,
+    });
+    Ok(changes.collect())
 }
 
 impl Changes {
     pub fn read(root: &Path, source: &GitSource) -> Result<Self> {
         let _span = info_span!("h56m.read_changes", "h56m.source" = ?source).entered();
-        let shared = gix::ThreadSafeRepository::open(root)?;
-        let (all, commits) = match source {
-            GitSource::History { base, head } => {
-                let (changes, commits) = history(&shared, base.as_deref(), head)?;
-                (changes, Some(commits))
-            }
-            GitSource::Staged => (staged(&shared.to_thread_local())?, None),
-        };
-        Ok(Self {
-            repository: shared,
-            all,
-            commits,
+        caught(|| {
+            let repository = repository::open(root)?;
+            let (all, commits) = match source {
+                GitSource::History { base, head } => {
+                    let (changes, commits) = history(&repository, base.as_deref(), head)?;
+                    (changes, Some(commits))
+                }
+                GitSource::Staged => (staged(&repository.to_thread_local())?, None),
+            };
+            Ok(Self {
+                repository,
+                all,
+                commits,
+            })
         })
     }
 
@@ -481,18 +193,25 @@ impl Changes {
 
     pub fn messages(&self) -> Result<Vec<Message>> {
         let _span = info_span!("h56m.commit_messages", "h56m.commits" = self.commits()).entered();
-        let repository = self.repository.to_thread_local();
-        self.commits
-            .iter()
-            .flatten()
-            .map(|commit| {
-                Ok(Message {
-                    commit: commit.to_string(),
-                    text: String::from_utf8_lossy(repository.find_commit(*commit)?.message_raw()?)
-                        .into_owned(),
-                })
+        let messages = self.commits.iter().flatten().map(|(commit, message)| {
+            let message = message.as_ref().context("object parsing failed")?;
+            Ok(Message {
+                commit: commit.to_string(),
+                text: message.to_str_lossy().into_owned(),
             })
-            .collect()
+        });
+        messages.collect()
+    }
+
+    fn reading_order(&self, paths: &HashSet<&str>) -> Vec<(usize, &Change)> {
+        let mut order: Vec<(usize, &Change)> = self
+            .all
+            .iter()
+            .enumerate()
+            .filter(|(_, change)| paths.contains(change.version.path.as_str()))
+            .collect();
+        order.sort_unstable_by_key(|(at, change)| (change.version.path.as_str(), Reverse(*at)));
+        order
     }
 
     fn each<T: Send>(
@@ -500,18 +219,21 @@ impl Changes {
         paths: &HashSet<&str>,
         read: impl Fn(&Change, &Added) -> Result<T> + Sync,
     ) -> Result<Vec<T>> {
-        let chosen: Vec<&Change> = self
-            .all
-            .iter()
-            .filter(|change| paths.contains(change.version.path.as_str()))
-            .collect();
-        chosen
-            .par_iter()
-            .map_init(
-                || self.repository.to_thread_local(),
-                |repository, change| read(change, &Added::of(repository, &change.version)?),
-            )
-            .collect()
+        let mut found = caught(|| {
+            self.reading_order(paths)
+                .par_iter()
+                .with_min_len(LEAST_PER_JOB)
+                .map_init(
+                    || Contents::new(self.repository.to_thread_local()),
+                    |contents, (at, change)| {
+                        let Version { blob, parents, .. } = &change.version;
+                        Ok((*at, read(change, &contents.added(*blob, parents)?)?))
+                    },
+                )
+                .collect::<Result<Vec<_>>>()
+        })?;
+        found.sort_unstable_by_key(|(at, _)| *at);
+        Ok(found.into_iter().map(|(_, read)| read).collect())
     }
 
     pub fn texts(&self, paths: &HashSet<&str>) -> Result<Vec<ChangedText>> {
@@ -519,7 +241,7 @@ impl Changes {
         let mut texts = self.each(paths, |change, added| {
             Ok(ChangedText {
                 path: change.version.path.clone(),
-                text: String::from_utf8_lossy(&added.text).into_owned(),
+                text: added.text.to_str_lossy().into_owned(),
                 added: added.lines(),
                 commit: change.commit.map(|commit| commit.to_string()),
             })
@@ -535,14 +257,12 @@ impl Detector {
         for (range, above) in added.below_lines() {
             let found = self.scan_part(Part {
                 path: &change.version.path,
-                text: &added.text[range.clone()],
+                text: &added.text[range],
                 file: &added.text,
             })?;
             findings.extend(found.into_iter().map(|finding| Finding {
                 line: finding.line + above,
                 end_line: finding.end_line + above,
-                start_offset: finding.start_offset + range.start,
-                end_offset: finding.end_offset + range.start,
                 commit: change.commit.map(|commit| commit.to_string()),
                 ..finding
             }));
@@ -867,6 +587,19 @@ mod tests {
     }
 
     #[test]
+    fn a_replacement_that_closes_a_circle_does_not_list_a_commit_twice() {
+        let (directory, base) = repository();
+        let root = directory.path();
+        let secret = commit(root, "a.ts", &format!("const a = \"{TOKEN}\";\n"));
+        let head = commit(root, "b.ts", "const b = 1;\n");
+        git(root, &["replace", &base, &head]);
+        let changes = Changes::read(root, &history(None)).unwrap();
+        let messages = changes.messages().unwrap();
+        let listed: Vec<&str> = messages.iter().map(|one| one.commit.as_str()).collect();
+        assert_eq!(listed, [&base, &secret, &head]);
+    }
+
+    #[test]
     fn a_shallow_clone_scans_only_commits_whose_parents_it_has() {
         let (origin, _) = repository();
         commit(origin.path(), "a.ts", &format!("const a = \"{TOKEN}\";\n"));
@@ -996,41 +729,6 @@ mod tests {
         assert_eq!(
             staged_paths(root),
             ["a/b/c/edit.ts", "foo/sub.ts", "new/deep/dir/added.ts"]
-        );
-    }
-
-    #[test]
-    fn head_tree_cache_expands_only_queried_parent_directories() {
-        let (directory, _) = repository();
-        let root = directory.path();
-        for relative in ["a/b/c/target.ts", "untouched/deep/nested/other.ts"] {
-            let full = root.join(relative);
-            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
-            std::fs::write(full, "const x = 1;\n").unwrap();
-        }
-        git(root, &["add", "."]);
-        git(root, &["commit", "-q", "-m", "nested"]);
-
-        let repo = gix::open(root).unwrap();
-        let head = super::commit_of(&repo, "HEAD").unwrap();
-        let root_tree = super::tree_of(&repo, head).unwrap();
-        let mut cache = super::TreeCache::new(&repo, root_tree).unwrap();
-
-        let target_oid = cache
-            .blob_oid(gix::bstr::BStr::new(b"a/b/c/target.ts"))
-            .unwrap();
-        assert!(target_oid.is_some());
-        assert!(cache.trees.contains_key(gix::bstr::BStr::new(b"a/b/c")));
-        assert!(!cache.trees.contains_key(gix::bstr::BStr::new(b"untouched")));
-        assert!(
-            !cache
-                .trees
-                .contains_key(gix::bstr::BStr::new(b"untouched/deep"))
-        );
-        assert!(
-            !cache
-                .trees
-                .contains_key(gix::bstr::BStr::new(b"untouched/deep/nested"))
         );
     }
 

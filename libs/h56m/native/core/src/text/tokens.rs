@@ -1,13 +1,15 @@
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::sync::LazyLock;
 
-use regex::Regex;
+use regex_syntax::hir::{Class, ClassUnicodeRange, Hir, HirKind};
 
 use super::table::Table;
 
 static RANKS: Table = Table(include_bytes!(concat!(env!("OUT_DIR"), "/ranks.bin")));
 
-static LETTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{L}$").expect("letters"));
-static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{N}$").expect("numbers"));
+static LETTERS: LazyLock<Vec<ClassUnicodeRange>> = LazyLock::new(|| ranges(r"\p{L}"));
+static NUMBERS: LazyLock<Vec<ClassUnicodeRange>> = LazyLock::new(|| ranges(r"\p{N}"));
 
 const NO_RANK: u32 = u32::MAX;
 const DIGITS: usize = 3;
@@ -20,6 +22,18 @@ enum Kind {
     Other,
 }
 
+fn ranges(class: &str) -> Vec<ClassUnicodeRange> {
+    match regex_syntax::parse(class).map(Hir::into_kind) {
+        Ok(HirKind::Class(Class::Unicode(class))) => class.ranges().to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+fn holds(ranges: &[ClassUnicodeRange], c: char) -> bool {
+    let place = ranges.partition_point(|range| range.end() < c);
+    ranges.get(place).is_some_and(|range| range.start() <= c)
+}
+
 fn kind_of(c: char) -> Kind {
     if c.is_ascii() {
         return match c {
@@ -29,11 +43,9 @@ fn kind_of(c: char) -> Kind {
             _ => Kind::Other,
         };
     }
-    let mut buffer = [0; 4];
-    let text: &str = c.encode_utf8(&mut buffer);
-    if LETTER.is_match(text) {
+    if holds(&LETTERS, c) {
         Kind::Letter
-    } else if NUMBER.is_match(text) {
+    } else if holds(&NUMBERS, c) {
         Kind::Number
     } else if c.is_whitespace() {
         Kind::Space
@@ -106,35 +118,79 @@ fn piece_len(text: &str) -> usize {
     spaces(text)
 }
 
-fn merged(piece: &[u8]) -> usize {
-    let rank = |start: usize, end: usize| RANKS.get(&piece[start..end]).unwrap_or(NO_RANK);
-    if piece.len() == 1 || rank(0, piece.len()) != NO_RANK {
-        return 1;
+#[derive(Clone, Copy)]
+struct Part {
+    before: usize,
+    end: usize,
+    rank: u32,
+}
+
+#[derive(Default)]
+struct Merge {
+    parts: Vec<Part>,
+    lowest: BinaryHeap<Reverse<(u32, usize)>>,
+}
+
+impl Merge {
+    fn rank(&mut self, piece: &[u8], start: usize) {
+        let end = self.parts[start].end;
+        let rank = self
+            .parts
+            .get(end)
+            .and_then(|next| RANKS.get(&piece[start..next.end]))
+            .unwrap_or(NO_RANK);
+        self.parts[start].rank = rank;
+        if rank != NO_RANK {
+            self.lowest.push(Reverse((rank, start)));
+        }
     }
-    let mut cuts: Vec<usize> = (0..=piece.len()).collect();
-    let mut ranks: Vec<u32> = cuts.windows(3).map(|cut| rank(cut[0], cut[2])).collect();
-    while let Some((at, lowest)) = ranks.iter().copied().enumerate().min_by_key(|(_, r)| *r) {
-        if lowest == NO_RANK {
-            break;
+
+    fn count(&mut self, piece: &[u8]) -> usize {
+        if piece.len() == 1 || RANKS.get(piece).is_some() {
+            return 1;
         }
-        cuts.remove(at + 1);
-        ranks.remove(at);
-        if at < ranks.len() {
-            ranks[at] = rank(cuts[at], cuts[at + 2]);
+        self.parts.clear();
+        self.parts.extend((0..piece.len()).map(|start| Part {
+            before: start.saturating_sub(1),
+            end: start + 1,
+            rank: NO_RANK,
+        }));
+        for start in 0..piece.len() {
+            self.rank(piece, start);
         }
-        if at > 0 {
-            ranks[at - 1] = rank(cuts[at - 1], cuts[at + 1]);
+        let mut tokens = piece.len();
+        while let Some(Reverse((rank, start))) = self.lowest.pop() {
+            let Part {
+                before,
+                end: middle,
+                rank: current,
+            } = self.parts[start];
+            if current != rank {
+                continue;
+            }
+            let end = self.parts[middle].end;
+            self.parts[start].end = end;
+            self.parts[middle].rank = NO_RANK;
+            if let Some(next) = self.parts.get_mut(end) {
+                next.before = start;
+            }
+            self.rank(piece, start);
+            if start > 0 {
+                self.rank(piece, before);
+            }
+            tokens -= 1;
         }
+        tokens
     }
-    cuts.len() - 1
 }
 
 pub fn count(text: &str) -> usize {
+    let mut merge = Merge::default();
     let mut rest = text;
     let mut tokens = 0;
     while !rest.is_empty() {
         let (piece, after) = rest.split_at(piece_len(rest));
-        tokens += merged(piece.as_bytes());
+        tokens += merge.count(piece.as_bytes());
         rest = after;
     }
     tokens
@@ -147,6 +203,7 @@ mod tests {
     use tiktoken_rs::CoreBPE;
 
     use super::count;
+    use crate::random::Pcg;
 
     static OFFICIAL: LazyLock<CoreBPE> =
         LazyLock::new(|| tiktoken_rs::cl100k_base().expect("cl100k"));
@@ -177,6 +234,17 @@ mod tests {
                 OFFICIAL.encode_ordinary(&text).len(),
                 "{text:?}"
             );
+        }
+    }
+
+    #[test]
+    fn counts_the_tokens_of_a_long_run_of_letters() {
+        let mut random = Pcg(3);
+        for length in [64, 500, 3_000] {
+            let text = (0..length)
+                .map(|_| random.pick(&["a", "b", "e", "s", "t", "Q"]))
+                .collect::<String>();
+            assert_eq!(count(&text), OFFICIAL.encode_ordinary(&text).len());
         }
     }
 

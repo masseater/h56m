@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use anyhow::Result;
 use regex_syntax::hir::{Class, Hir, HirKind};
 
@@ -11,15 +9,60 @@ const MAX_PATHS: usize = 24;
 const MAX_PREFIX: u64 = 400;
 const MAX_WORDS: usize = 96;
 const MAX_COST: u64 = 400_000;
-const LITERAL: usize = 4;
+pub const LITERAL: usize = 4;
 
-type Ranges = Vec<(u32, u32)>;
+const LONG_S: u32 = 0x17f;
+const KELVIN: u32 = 0x212a;
+const UPPER: u128 = ((1 << 26) - 1) << b'A';
+
+#[derive(Debug)]
+struct Set {
+    letters: u128,
+    widest: u32,
+    bytes: u8,
+    breaks: bool,
+}
+
+impl Set {
+    fn new(ranges: impl IntoIterator<Item = (u32, u32)>) -> Self {
+        let mut set = Self {
+            letters: 0,
+            widest: 0,
+            bytes: 1,
+            breaks: false,
+        };
+        for (start, end) in ranges {
+            set.bytes = encoded_len(end);
+            set.breaks |= start <= 10 && 10 <= end;
+            if end < 0x80 {
+                set.widest = set.widest.max(end - start);
+                set.letters |= u128::MAX << start & u128::MAX >> (127 - end);
+            } else if start != end || !matches!(end, LONG_S | KELVIN) {
+                set.widest = u32::MAX;
+            }
+        }
+        let upper = set.letters & UPPER;
+        set.letters = set.letters ^ upper | upper << (b'a' - b'A');
+        set
+    }
+
+    const fn count(&self) -> usize {
+        self.letters.count_ones() as usize
+    }
+
+    fn letters(&self) -> impl Iterator<Item = u8> {
+        let mut left = self.letters;
+        std::iter::from_fn(move || {
+            let letter = left.trailing_zeros() as u8;
+            left &= left.checked_sub(1)?;
+            Some(letter)
+        })
+    }
+}
 
 #[derive(Debug)]
 enum Node {
-    Empty,
-    Set(Ranges),
-    Capture(Box<Self>),
+    Set(Set),
     Repeat(Box<Self>, u32, Option<u32>),
     Concat(Vec<Self>),
     Alt(Vec<Self>),
@@ -27,29 +70,27 @@ enum Node {
 
 fn convert(hir: &Hir) -> Node {
     match hir.kind() {
-        HirKind::Empty | HirKind::Look(_) => Node::Empty,
+        HirKind::Empty | HirKind::Look(_) => Node::Concat(Vec::new()),
         HirKind::Literal(literal) => Node::Concat(
             String::from_utf8_lossy(&literal.0)
                 .chars()
-                .map(|c| Node::Set(vec![(c as u32, c as u32)]))
+                .map(|c| Node::Set(Set::new([(c as u32, c as u32)])))
                 .collect(),
         ),
-        HirKind::Class(Class::Unicode(set)) => Node::Set(
+        HirKind::Class(Class::Unicode(set)) => Node::Set(Set::new(
             set.ranges()
                 .iter()
-                .map(|range| (range.start() as u32, range.end() as u32))
-                .collect(),
-        ),
-        HirKind::Class(Class::Bytes(set)) => Node::Set(
+                .map(|range| (range.start() as u32, range.end() as u32)),
+        )),
+        HirKind::Class(Class::Bytes(set)) => Node::Set(Set::new(
             set.ranges()
                 .iter()
-                .map(|range| (u32::from(range.start()), u32::from(range.end())))
-                .collect(),
-        ),
+                .map(|range| (u32::from(range.start()), u32::from(range.end()))),
+        )),
         HirKind::Repetition(found) => {
             Node::Repeat(Box::new(convert(&found.sub)), found.min, found.max)
         }
-        HirKind::Capture(found) => Node::Capture(Box::new(convert(&found.sub))),
+        HirKind::Capture(found) => convert(&found.sub),
         HirKind::Concat(subs) => Node::Concat(subs.iter().map(convert).collect()),
         HirKind::Alternation(subs) => Node::Alt(subs.iter().map(convert).collect()),
     }
@@ -102,7 +143,7 @@ impl Extent {
     }
 }
 
-const fn encoded_len(c: u32) -> u64 {
+const fn encoded_len(c: u32) -> u8 {
     match c {
         0..0x80 => 1,
         0x80..0x800 => 2,
@@ -113,14 +154,10 @@ const fn encoded_len(c: u32) -> u64 {
 
 fn extent(node: &Node) -> Extent {
     match node {
-        Node::Empty => ZERO,
-        Node::Set(ranges) => Extent {
-            bytes: Some(ranges.last().map_or(1, |(_, end)| encoded_len(*end))),
-            lines: Some(u64::from(
-                ranges.iter().any(|(start, end)| *start <= 10 && 10 <= *end),
-            )),
+        Node::Set(set) => Extent {
+            bytes: Some(u64::from(set.bytes)),
+            lines: Some(u64::from(set.breaks)),
         },
-        Node::Capture(sub) => extent(sub),
         Node::Repeat(sub, _, max) => {
             let sub = extent(sub);
             Extent {
@@ -137,61 +174,51 @@ fn extent_of(nodes: &[Node]) -> Extent {
     nodes.iter().map(extent).fold(ZERO, Extent::then)
 }
 
-fn letters(ranges: &Ranges, span: u32) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    for (start, end) in ranges {
-        if start == end && matches!(start, 0x17f | 0x212a) {
-            continue;
-        }
-        if *end >= 0x80 || end - start > span {
-            return None;
-        }
-        for c in *start..=*end {
-            let c = (c as u8).to_ascii_lowercase();
-            if !out.contains(&c) {
-                out.push(c);
-            }
-        }
-    }
-    Some(out)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Back {
     pub word: usize,
     pub back: usize,
 }
 
+#[derive(Clone, Copy)]
+struct Prefix {
+    last: usize,
+    len: usize,
+    extent: Extent,
+}
+
+struct Letter {
+    letter: u8,
+    before: Prefix,
+}
+
 struct Lead<'a> {
     words: &'a [String],
+    letters: Vec<Letter>,
     done: Vec<Back>,
+    deepest: Extent,
 }
 
 impl Lead<'_> {
-    fn step(&mut self, node: &Node, input: Vec<Vec<u8>>) -> Option<Vec<Vec<u8>>> {
+    fn step(&mut self, node: &Node, input: Vec<Prefix>) -> Option<Vec<Prefix>> {
         if input.is_empty() {
             return Some(input);
         }
         match node {
-            Node::Empty => Some(input),
-            Node::Set(ranges) => {
-                let letters = letters(ranges, 16)?;
-                if letters.len() > 16 || letters.len() * input.len() > 512 {
+            Node::Set(set) => {
+                if set.widest > 16 || set.count() > 16 || set.count() * input.len() > 512 {
                     return None;
                 }
-                let mut out = Vec::new();
-                for prefix in &input {
-                    for letter in &letters {
-                        let mut text = prefix.clone();
-                        text.push(*letter);
-                        if !self.finish(&text) {
-                            out.push(text);
-                        }
-                    }
+                let mut out = Vec::with_capacity(set.count() * input.len());
+                let extent = extent(node);
+                for prefix in input {
+                    out.extend(
+                        set.letters()
+                            .filter_map(|letter| self.longer(prefix, letter, extent)),
+                    );
                 }
                 Some(out)
             }
-            Node::Capture(sub) => self.step(sub, input),
             Node::Concat(subs) => subs
                 .iter()
                 .try_fold(input, |input, sub| self.step(sub, input)),
@@ -210,7 +237,7 @@ impl Lead<'_> {
                     return None;
                 }
                 if *min == 0 {
-                    out.extend(current.iter().cloned());
+                    out.extend_from_slice(&current);
                 }
                 for count in 1..=optional.unwrap_or(*min) {
                     if current.is_empty() {
@@ -218,7 +245,7 @@ impl Lead<'_> {
                     }
                     current = self.step(sub, current)?;
                     if optional.is_some() && count >= *min {
-                        out.extend(current.iter().cloned());
+                        out.extend_from_slice(&current);
                     }
                 }
                 if optional.is_none() && !current.is_empty() {
@@ -229,34 +256,52 @@ impl Lead<'_> {
         }
     }
 
-    fn finish(&mut self, text: &[u8]) -> bool {
+    fn longer(&mut self, before: Prefix, letter: u8, extent: Extent) -> Option<Prefix> {
+        let longer = Prefix {
+            last: self.letters.len(),
+            len: before.len + 1,
+            extent: before.extent.then(extent),
+        };
+        self.letters.push(Letter { letter, before });
         let mut any = false;
         for (word, keyword) in self.words.iter().enumerate() {
-            if text.ends_with(keyword.as_bytes()) {
+            if let Some(before) = self.without(longer, keyword.as_bytes()) {
                 any = true;
-                let found = Back {
-                    word,
-                    back: text.len() - keyword.len(),
-                };
+                self.deepest = self.deepest.or(before.extent);
+                let back = before.len;
+                let found = Back { word, back };
                 if !self.done.contains(&found) {
                     self.done.push(found);
                 }
             }
         }
-        any
+        (!any).then_some(longer)
+    }
+
+    fn without(&self, prefix: Prefix, word: &[u8]) -> Option<Prefix> {
+        word.iter().rev().try_fold(prefix, |prefix, wanted| {
+            let last = self.letters.get(prefix.last)?;
+            (prefix.len > 0 && last.letter == *wanted).then_some(last.before)
+        })
     }
 }
 
-fn lead(nodes: &[Node], words: &[String]) -> Option<Vec<Back>> {
+fn lead(nodes: &[Node], words: &[String]) -> Option<(Vec<Back>, Extent)> {
     let mut lead = Lead {
         words,
+        letters: Vec::new(),
         done: Vec::new(),
+        deepest: ZERO,
     };
-    let mut current = vec![Vec::new()];
+    let mut current = vec![Prefix {
+        last: 0,
+        len: 0,
+        extent: ZERO,
+    }];
     for node in nodes {
         current = lead.step(node, current)?;
         if current.is_empty() {
-            return Some(lead.done);
+            return Some((lead.done, lead.deepest));
         }
     }
     None
@@ -264,7 +309,6 @@ fn lead(nodes: &[Node], words: &[String]) -> Option<Vec<Back>> {
 
 fn window(node: &Node, words: &[String]) -> Option<(Extent, Extent)> {
     match node {
-        Node::Capture(sub) => window(sub, words),
         Node::Alt(subs) => {
             let mut all = (ZERO, ZERO);
             for sub in subs {
@@ -284,12 +328,8 @@ fn window(node: &Node, words: &[String]) -> Option<(Extent, Extent)> {
         Node::Concat(subs) => {
             let mut before = ZERO;
             for (i, sub) in subs.iter().enumerate() {
-                if let Some(done) = lead(&subs[i..], words) {
-                    let deep = done.iter().map(|found| found.back as u64).max();
-                    let start = before.then(Extent {
-                        bytes: deep.or(Some(0)),
-                        lines: Some(0),
-                    });
+                if let Some((_, deepest)) = lead(&subs[i..], words) {
+                    let start = before.then(deepest);
                     let after = extent_of(&subs[i..]);
                     if start.bounded() && after.bounded() {
                         return Some((start, after));
@@ -309,24 +349,15 @@ fn window(node: &Node, words: &[String]) -> Option<(Extent, Extent)> {
             }
             None
         }
-        Node::Empty | Node::Set(_) => {
-            let done = lead(std::slice::from_ref(node), words)?;
-            let deep = done.iter().map(|found| found.back as u64).max();
-            Some((
-                Extent {
-                    bytes: deep.or(Some(0)),
-                    lines: Some(0),
-                },
-                extent(node),
-            ))
+        Node::Set(_) => {
+            let (_, deepest) = lead(std::slice::from_ref(node), words)?;
+            Some((deepest, extent(node)))
         }
     }
 }
 
 fn flatten<'a>(node: &'a Node, out: &mut Vec<&'a Node>) {
     match node {
-        Node::Empty => {}
-        Node::Capture(sub) => flatten(sub, out),
         Node::Concat(subs) => {
             for sub in subs {
                 flatten(sub, out);
@@ -358,9 +389,7 @@ fn is_fixed(node: &Node) -> bool {
 
 fn fixed_len(node: &Node) -> Option<u64> {
     match node {
-        Node::Empty => Some(0),
-        Node::Set(ranges) => ranges.iter().all(|(_, end)| *end < 0x80).then_some(1),
-        Node::Capture(sub) => fixed_len(sub),
+        Node::Set(set) => (set.bytes == 1).then_some(1),
         Node::Repeat(sub, min, max) => (Some(*min) == *max)
             .then(|| fixed_len(sub))
             .flatten()
@@ -375,13 +404,38 @@ fn fixed_len(node: &Node) -> Option<u64> {
     }
 }
 
-fn grow(node: &Node, input: Vec<Vec<u8>>) -> (Vec<Vec<u8>>, bool) {
-    if input.iter().all(|text| text.len() >= LITERAL) {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Word {
+    letters: [u8; LITERAL],
+    len: usize,
+}
+
+impl Word {
+    const EMPTY: Self = Self {
+        letters: [0; LITERAL],
+        len: 0,
+    };
+
+    fn bytes(&self) -> &[u8] {
+        &self.letters[..self.len]
+    }
+
+    const fn is_whole(self) -> bool {
+        self.len == LITERAL
+    }
+
+    const fn longer(mut self, letter: u8) -> Self {
+        self.letters[self.len] = letter;
+        self.len += 1;
+        self
+    }
+}
+
+fn grow(node: &Node, input: Vec<Word>) -> (Vec<Word>, bool) {
+    if input.iter().all(|word| word.is_whole()) {
         return (input, true);
     }
     match node {
-        Node::Empty => (input, true),
-        Node::Capture(sub) => grow(sub, input),
         Node::Concat(subs) => {
             let mut current = input;
             for sub in subs {
@@ -394,16 +448,12 @@ fn grow(node: &Node, input: Vec<Vec<u8>>) -> (Vec<Vec<u8>>, bool) {
             (current, true)
         }
         Node::Alt(subs) => {
-            let mut out: Vec<Vec<u8>> = Vec::new();
+            let mut out: Vec<Word> = Vec::new();
             let mut whole = true;
             for sub in subs {
                 let (next, all) = grow(sub, input.clone());
                 whole &= all;
-                for text in next {
-                    if !out.contains(&text) {
-                        out.push(text);
-                    }
-                }
+                add_new(&mut out, &next);
             }
             if out.len() > MAX_WORDS / 2 {
                 (input, false)
@@ -416,15 +466,8 @@ fn grow(node: &Node, input: Vec<Vec<u8>>) -> (Vec<Vec<u8>>, bool) {
                 return (input, false);
             }
             let (mut out, whole) = grow(sub, input.clone());
-            if !whole {
-                return (input, false);
-            }
-            for text in &input {
-                if !out.contains(text) {
-                    out.push(text.clone());
-                }
-            }
-            if out.len() > MAX_WORDS / 2 {
+            add_new(&mut out, &input);
+            if !whole || out.len() > MAX_WORDS / 2 {
                 (input, false)
             } else {
                 (out, true)
@@ -438,23 +481,16 @@ fn grow(node: &Node, input: Vec<Vec<u8>>) -> (Vec<Vec<u8>>, bool) {
                 (next, whole && *max == Some(1))
             }
         }
-        Node::Set(ranges) => {
-            let Some(letters) = letters(ranges, 10) else {
-                return (input, false);
-            };
-            if letters.len() * input.len() > MAX_WORDS / 2 {
+        Node::Set(set) => {
+            if set.widest > 10 || set.count() * input.len() > MAX_WORDS / 2 {
                 return (input, false);
             }
-            let mut out = Vec::new();
-            for text in input {
-                if text.len() >= LITERAL {
-                    out.push(text);
-                    continue;
-                }
-                for letter in &letters {
-                    let mut text = text.clone();
-                    text.push(*letter);
-                    out.push(text);
+            let mut out = Vec::with_capacity(set.count() * input.len());
+            for word in input {
+                if word.is_whole() {
+                    out.push(word);
+                } else {
+                    out.extend(set.letters().map(|letter| word.longer(letter)));
                 }
             }
             (out, true)
@@ -462,32 +498,36 @@ fn grow(node: &Node, input: Vec<Vec<u8>>) -> (Vec<Vec<u8>>, bool) {
     }
 }
 
+fn add_new(words: &mut Vec<Word>, more: &[Word]) {
+    for word in more {
+        if !words.contains(word) {
+            words.push(*word);
+        }
+    }
+}
+
 fn rare_first(node: &Node) -> Option<[u8; 4]> {
-    let Node::Set(ranges) = node else {
+    let Node::Set(set) = node else {
         return None;
     };
-    let mut bytes = Vec::new();
-    for (start, end) in ranges {
-        if *end >= 0x80 || end - start > 3 {
-            return None;
-        }
-        bytes.extend((*start..=*end).map(|c| c as u8));
-    }
-    let common = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'"' | b'.');
-    if bytes.is_empty() || bytes.len() > 4 || bytes.iter().any(common) {
+    let common = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'"' | b'.');
+    if set.bytes > 1 || set.widest > 3 || set.count() > 4 || set.letters().any(common) {
         return None;
     }
-    let mut out = [bytes[0]; 4];
-    out[..bytes.len()].copy_from_slice(&bytes);
+    let mut out = [set.letters().next()?; 4];
+    for (place, letter) in out.iter_mut().zip(set.letters()) {
+        *place = letter;
+    }
     Some(out)
 }
 
-fn cost(words: &[Vec<u8>]) -> Option<u64> {
+fn cost(words: &[Word]) -> Option<u64> {
     words
         .iter()
         .map(|word| {
-            (word.len() >= 2).then(|| {
-                word.iter()
+            (word.len >= 2).then(|| {
+                word.bytes()
+                    .iter()
                     .fold(1 << 24, |cost, byte| cost * weight(*byte) / 400)
                     + 1
             })
@@ -501,11 +541,11 @@ pub enum Origin {
     Within(usize, [u8; 4]),
 }
 
-fn anchor(path: &[&Node]) -> Option<(Vec<Vec<u8>>, Origin)> {
+fn anchor(path: &[&Node]) -> Option<(Vec<Word>, Origin)> {
     let first = path.first().and_then(|node| rare_first(node));
     let mut before = Some(0);
     let mut exact = true;
-    let mut best: Option<(u64, Vec<Vec<u8>>, Origin)> = None;
+    let mut best: Option<(u64, Vec<Word>, Origin)> = None;
     for i in 0..path.len() {
         let Some(back) = before.filter(|back| *back <= MAX_PREFIX) else {
             break;
@@ -516,7 +556,7 @@ fn anchor(path: &[&Node]) -> Option<(Vec<Vec<u8>>, Origin)> {
             first.map(|first| Origin::Within(back as usize, first))
         };
         if let Some(origin) = origin {
-            let mut words = vec![Vec::new()];
+            let mut words = vec![Word::EMPTY];
             for node in &path[i..] {
                 let (next, whole) = grow(node, words);
                 words = next;
@@ -538,9 +578,33 @@ fn anchor(path: &[&Node]) -> Option<(Vec<Vec<u8>>, Origin)> {
 }
 
 pub struct Anchors {
-    pub literals: Literals,
-    pub origins: Vec<Vec<Origin>>,
+    literals: Literals,
+    origins: Vec<Vec<Origin>>,
     pub reach: usize,
+}
+
+pub struct Chunk<'a> {
+    pub text: &'a [u8],
+    pub at: usize,
+    pub lowered: &'a [u8],
+}
+
+impl Anchors {
+    pub fn starts(&self, chunk: &Chunk<'_>, starts: &mut Vec<usize>) {
+        let Chunk { text, at, lowered } = chunk;
+        self.literals.each(lowered, |id, found| {
+            let found = at + found;
+            for origin in &self.origins[id] {
+                match origin {
+                    Origin::Exactly(back) => starts.extend(found.checked_sub(*back)),
+                    Origin::Within(back, first) => starts.extend(
+                        (found.saturating_sub(*back)..found)
+                            .filter(|start| first.contains(&text[*start])),
+                    ),
+                }
+            }
+        });
+    }
 }
 
 fn anchors(node: &Node) -> Result<Option<Anchors>> {
@@ -551,7 +615,7 @@ fn anchors(node: &Node) -> Result<Option<Anchors>> {
     if all.len() > MAX_PATHS {
         return Ok(None);
     }
-    let mut found: Vec<(Vec<u8>, Origin)> = Vec::new();
+    let mut found: Vec<(Word, Origin)> = Vec::new();
     for path in &all {
         let Some((words, origin)) = anchor(path) else {
             return Ok(None);
@@ -561,28 +625,21 @@ fn anchors(node: &Node) -> Result<Option<Anchors>> {
     if found.is_empty() || found.len() > MAX_WORDS {
         return Ok(None);
     }
-    found.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut words: Vec<(String, usize)> = Vec::new();
+    found.sort_by_key(|(word, _)| *word);
+    let mut words: Vec<(&[u8], usize)> = Vec::new();
     let mut origins: Vec<Vec<Origin>> = Vec::new();
-    let mut ids = HashMap::new();
-    for (word, _) in &found {
-        let word = String::from_utf8_lossy(word).into_owned();
-        if words
-            .last()
-            .is_none_or(|(shorter, _)| !word.starts_with(shorter.as_str()))
-        {
-            ids.insert(word.clone(), words.len());
-            words.push((word, origins.len()));
-            origins.push(Vec::new());
-        }
-    }
     for (word, origin) in &found {
-        let word = String::from_utf8_lossy(word);
-        let id = (1..=word.len()).find_map(|len| ids.get(&word[..len]));
-        if let Some(id) = id
-            && !origins[*id].contains(origin)
-        {
-            origins[*id].push(*origin);
+        let word = word.bytes();
+        match (words.last(), origins.last_mut()) {
+            (Some((shorter, _)), Some(known)) if word.starts_with(shorter) => {
+                if !known.contains(origin) {
+                    known.push(*origin);
+                }
+            }
+            _ => {
+                words.push((word, origins.len()));
+                origins.push(vec![*origin]);
+            }
         }
     }
     let reach = origins
@@ -611,7 +668,7 @@ impl Plan {
     pub fn new(hir: &Hir, keywords: &[String]) -> Result<Self> {
         let node = convert(hir);
         let usable = !keywords.is_empty() && keywords.iter().all(|word| !word.is_empty());
-        if usable && let Some(starts) = lead(std::slice::from_ref(&node), keywords) {
+        if usable && let Some((starts, _)) = lead(std::slice::from_ref(&node), keywords) {
             return Ok(Self::Starts(starts));
         }
         if let Some(anchors) = anchors(&node)? {
@@ -626,8 +683,9 @@ impl Plan {
 
 #[cfg(test)]
 mod tests {
-    use super::{Back, Extent, Origin, Plan};
+    use super::{Back, Extent, Origin, Plan, Set};
     use crate::pattern::parse;
+    use crate::random::Pcg;
 
     fn plan(pattern: &str, keywords: &[&str]) -> Plan {
         let keywords: Vec<String> = keywords.iter().map(|word| (*word).to_owned()).collect();
@@ -643,6 +701,32 @@ mod tests {
             }
             _ => panic!("{pattern} has no literal of its own"),
         }
+    }
+
+    #[test]
+    fn a_class_holds_the_lower_case_letters_of_its_range() {
+        let mut random = Pcg(2);
+        for _ in 0..2_000 {
+            let start = random.below(0x80) as u8;
+            let end = start + random.below(0x80 - usize::from(start)) as u8;
+            let set = Set::new([(u32::from(start), u32::from(end))]);
+            let mut letters = (start..=end)
+                .map(|letter| letter.to_ascii_lowercase())
+                .collect::<Vec<_>>();
+            letters.sort_unstable();
+            letters.dedup();
+            assert_eq!(set.letters().collect::<Vec<_>>(), letters);
+            assert_eq!(set.widest, u32::from(end - start));
+            assert_eq!(set.breaks, (start..=end).contains(&b'\n'));
+        }
+    }
+
+    #[test]
+    fn a_keyword_in_any_case_keeps_its_place_beside_the_kelvin_sign_and_the_long_s() {
+        let Plan::Starts(starts) = plan("(?i)[xy]key_s([a-z]{4})", &["key_s"]) else {
+            panic!("the keyword has a fixed place");
+        };
+        assert_eq!(starts, [Back { word: 0, back: 1 }]);
     }
 
     #[test]

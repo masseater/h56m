@@ -1,18 +1,16 @@
 use std::fmt::Write;
+use std::sync::Arc;
 
-use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Confidence {
     Low,
     Medium,
     High,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
     pub rule: String,
     pub description: String,
@@ -22,14 +20,9 @@ pub struct Finding {
     pub column: usize,
     pub end_line: usize,
     pub end_column: usize,
-    #[serde(skip)]
-    pub start_offset: usize,
-    #[serde(skip)]
-    pub end_offset: usize,
-    pub excerpt: String,
+    pub excerpt: Arc<str>,
     pub secret: String,
     pub digest: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
     pub encoded: bool,
 }

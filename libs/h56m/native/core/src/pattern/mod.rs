@@ -1,7 +1,13 @@
+mod automaton;
+mod compiler;
 mod go;
+mod groups;
 mod matcher;
+mod reader;
 mod syntax;
 
-pub use go::translated;
-pub use matcher::{Groups, Matcher};
-pub use syntax::{check, parse};
+pub use groups::Groups;
+pub use matcher::Matcher;
+#[cfg(test)]
+pub use syntax::parse;
+pub use syntax::read;

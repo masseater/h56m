@@ -471,6 +471,46 @@ mod tests {
     }
 
     #[test]
+    fn a_named_constant_gives_the_same_answer() {
+        let finding = facts("aB3-x", None);
+        for (filter, expected) in [
+            (
+                "let list = [\"q\", \"b3\"]; containsAny(finding.secret, list)",
+                "Ok(true)",
+            ),
+            (
+                "let list = [\"^q\", \"x$\"]; matchesAny(finding.secret, list)",
+                "Ok(true)",
+            ),
+            (
+                "let sign = \"^b\"; let same = sign; finding.secret matches same",
+                "Ok(false)",
+            ),
+            (
+                "let sign = \"[0-9]\"; findMatch(finding.secret, sign) == \"3\"",
+                "Ok(true)",
+            ),
+            (
+                "let sign = \"(\"; finding.secret matches sign",
+                "Err(a regex of the filter cannot be compiled)",
+            ),
+            (
+                "let list = [\"\"]; containsAny(finding.secret, list)",
+                "Err(containsAny cannot look for \"\")",
+            ),
+            (
+                "let list = []; containsAny(finding.secret, list)",
+                "Ok(false)",
+            ),
+        ] {
+            for folds in [false, true] {
+                let (answer, _) = answered(filter, &finding, folds).unwrap();
+                assert_eq!(format!("{answer:?}"), expected, "{filter}");
+            }
+        }
+    }
+
+    #[test]
     fn a_failure_never_repeats_the_secret() {
         for filter in [
             "int(finding.secret) > 0",

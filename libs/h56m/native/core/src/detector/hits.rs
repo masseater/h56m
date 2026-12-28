@@ -1,0 +1,54 @@
+use std::ptr;
+use std::rc::Rc;
+use std::sync::Arc;
+
+#[derive(Debug)]
+pub struct Near {
+    pub hits: Rc<[Hit]>,
+    pub range: std::ops::Range<usize>,
+}
+
+#[derive(Debug)]
+pub struct Hit {
+    pub rule: usize,
+    pub secret: Arc<[u8]>,
+    pub start: usize,
+    pub end: usize,
+    pub start_line: usize,
+    pub end_line: usize,
+    pub level: Option<String>,
+    pub encoded: bool,
+    pub decoded: bool,
+    pub components: Vec<Near>,
+}
+
+impl Hit {
+    pub const fn found(rule: usize, secret: Arc<[u8]>, start: usize, end: usize) -> Self {
+        Self {
+            rule,
+            secret,
+            start,
+            end,
+            start_line: 1,
+            end_line: 1,
+            level: None,
+            encoded: false,
+            decoded: false,
+            components: Vec::new(),
+        }
+    }
+}
+
+pub fn attached(hits: &[Hit]) -> impl Iterator<Item = &Hit> {
+    let mut near: Vec<&Near> = hits.iter().flat_map(|hit| &hit.components).collect();
+    near.sort_unstable_by_key(|near| (near.hits.as_ptr(), near.range.start));
+    let mut known = (ptr::null(), 0);
+    near.into_iter().flat_map(move |Near { hits, range }| {
+        if known.0 != hits.as_ptr() {
+            known = (hits.as_ptr(), 0);
+        }
+        let start = range.start.max(known.1);
+        known.1 = range.end.max(start);
+        &hits[start..known.1]
+    })
+}

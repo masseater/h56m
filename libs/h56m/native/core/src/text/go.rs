@@ -80,7 +80,12 @@ fn upper_rune(rune: char) -> char {
 }
 
 pub fn lower(text: &[u8]) -> String {
-    decoded(text).chars().map(lower_rune).collect()
+    let text = decoded(text);
+    if text.is_ascii() {
+        text.to_ascii_lowercase()
+    } else {
+        text.chars().map(lower_rune).collect()
+    }
 }
 
 pub fn upper(text: &[u8]) -> String {

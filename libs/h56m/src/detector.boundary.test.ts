@@ -2,7 +2,7 @@ import { inspect } from "node:util";
 
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
-import { Array as Arr, Effect, Record as Rec, Redacted, Schema, pipe } from "effect";
+import { Array as Arr, Effect, Record as Rec, Redacted, Schema, String as Str, pipe } from "effect";
 import { expect } from "vite-plus/test";
 
 import { H56mError } from "#/errors.ts";
@@ -96,6 +96,16 @@ const findsNothingInPlainText = Effect.gen(function* findsNothingInPlainText() {
   const found = yield* scanned("const answer = 42;\n");
 
   expect(found).toStrictEqual([]);
+});
+
+/** @hime5 h56m.test.detector.many */
+const MANY = 84_000;
+
+/** @hime5 h56m.test.detector.returns-every-finding */
+const returnsEveryFinding = Effect.gen(function* returnsEveryFinding() {
+  const found = yield* scanned(Str.repeat(MANY)(ASSIGNED));
+
+  expect(found).toHaveLength(MANY);
 });
 
 /** @hime5 h56m.test.detector.adds-configured-rules */
@@ -194,6 +204,8 @@ layer(nodeServicesLayer)("scanning text", (it) => {
   it.effect("hides the value when a finding is printed", () => hidesTheValue, TIMEOUT);
 
   it.effect("finds nothing in plain text", () => findsNothingInPlainText, TIMEOUT);
+
+  it.effect("returns every finding of a text with very many", () => returnsEveryFinding, TIMEOUT);
 
   it.effect("scans with every rule it is given", () => addsConfiguredRules, TIMEOUT);
 

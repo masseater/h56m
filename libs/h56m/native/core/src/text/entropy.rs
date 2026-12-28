@@ -65,17 +65,24 @@ pub fn entropy(text: &[u8]) -> f64 {
 }
 
 pub fn letter_entropy(text: &str) -> f64 {
-    let mut places = HashMap::new();
-    let mut counts: Vec<u32> = Vec::new();
+    let mut narrow = [0_u32; 128];
+    let mut wide = HashMap::new();
+    let mut order = Vec::new();
     for letter in text.chars() {
-        let place = *places.entry(letter).or_insert(counts.len());
-        if place == counts.len() {
-            counts.push(0);
+        let count = match narrow.get_mut(letter as usize) {
+            Some(count) => count,
+            None => wide.entry(letter).or_insert(0),
+        };
+        if *count == 0 {
+            order.push(letter);
         }
-        counts[place] += 1;
+        *count += 1;
     }
     let one = 1.0 / text.len() as f64;
-    summed(counts.into_iter().map(|count| f64::from(count) * one))
+    let counts = order
+        .iter()
+        .filter_map(|letter| narrow.get(*letter as usize).or_else(|| wide.get(letter)));
+    summed(counts.map(|count| f64::from(*count) * one))
 }
 
 #[cfg(test)]

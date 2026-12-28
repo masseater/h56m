@@ -37,13 +37,26 @@ pub fn token_ratio(secret: &[u8]) -> f64 {
     ratio_of(&analyzed(secret)).unwrap_or(0.0)
 }
 
+fn starts_with_word(letters: &[u8], shortest: usize) -> bool {
+    let mut hash = table::EMPTY;
+    letters
+        .iter()
+        .take(LONGEST_WORD)
+        .zip(1..)
+        .any(|(letter, end)| {
+            hash = table::mixed(hash, *letter);
+            end >= shortest && WORDS.find(&letters[..end], table::folded(hash)).is_some()
+        })
+}
+
 fn contains_word(text: &[u8], shortest: usize) -> bool {
-    let text = lower(text);
-    let text = text.as_bytes();
-    (0..text.len()).any(|start| {
-        (start + shortest..=text.len().min(start + LONGEST_WORD))
-            .any(|end| WORDS.get(&text[start..end]).is_some())
-    })
+    lower(text)
+        .as_bytes()
+        .split(|byte| !byte.is_ascii_lowercase())
+        .any(|letters| {
+            (shortest..=letters.len())
+                .any(|end| starts_with_word(&letters[end - shortest..], shortest))
+        })
 }
 
 pub fn fails_token_efficiency(secret: &[u8]) -> bool {
@@ -55,4 +68,39 @@ pub fn fails_token_efficiency(secret: &[u8]) -> bool {
         return true;
     }
     ratio >= 2.1 && analyzed.len() < 12 && contains_word(&analyzed, 4)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LONGEST_WORD, WORDS, contains_word, fails_token_efficiency};
+    use crate::random::Pcg;
+
+    #[test]
+    fn finds_the_words_that_every_slice_of_the_text_holds() {
+        const PIECES: [&str; 14] = [
+            "house", "Tree", "secr", "et", "a", "Q", "z", "7", "-", "ord", "wOr", "\u{212a}", "é",
+            "ing",
+        ];
+        let mut random = Pcg(11);
+        for _ in 0..5_000 {
+            let text = (0..random.below(6))
+                .map(|_| random.pick(&PIECES))
+                .collect::<String>();
+            let lower = text.to_lowercase();
+            for shortest in [4, 5] {
+                let plain = (0..lower.len()).any(|start| {
+                    (start + shortest..=lower.len().min(start + LONGEST_WORD))
+                        .any(|end| WORDS.get(&lower.as_bytes()[start..end]).is_some())
+                });
+                assert_eq!(contains_word(text.as_bytes(), shortest), plain, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_word_fails_and_random_letters_pass() {
+        assert!(fails_token_efficiency(b"7Qx-House-9zK"));
+        assert!(!fails_token_efficiency(b"7Qx9zKq2Vb8Jw"));
+        assert!(!fails_token_efficiency(b""));
+    }
 }
