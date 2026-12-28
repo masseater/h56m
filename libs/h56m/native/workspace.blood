@@ -1,4 +1,0 @@
-Workspace {
-    members: ["blood"]
-    toolchain: "0.0.25"
-}

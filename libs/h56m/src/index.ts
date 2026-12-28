@@ -13,6 +13,7 @@ const H56M: ReturnType<typeof defineTool<"h56m", Frame["settings"]["Type"], unkn
   module: import.meta.url,
   settings: linter.settings,
   check: linter.check,
+  rules: linter.rules,
   commands: {
     commits: {
       description:

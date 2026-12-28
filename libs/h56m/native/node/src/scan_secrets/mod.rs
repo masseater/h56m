@@ -1,8 +1,9 @@
 use std::fmt::Display;
 use std::path::Path;
+use std::sync::Arc;
 
 use h56m_core::{Changes, Confidence, Detector, GitSource};
-use napi::bindgen_prelude::Result;
+use napi::{Env, JsString, Result};
 use napi_derive::napi;
 use serde_json::Value;
 use tracing::info_span;
@@ -51,7 +52,7 @@ pub struct PathsInput {
 }
 
 #[napi(object, object_from_js = false)]
-pub struct Finding {
+pub struct Finding<'env> {
     pub column: u32,
     pub commit: Option<String>,
     pub confidence: &'static str,
@@ -60,14 +61,15 @@ pub struct Finding {
     pub encoded: bool,
     pub end_column: u32,
     pub end_line: u32,
+    pub excerpt: JsString<'env>,
     pub line: u32,
     pub path: String,
     pub rule: String,
     pub secret: String,
 }
 
-impl From<h56m_core::Finding> for Finding {
-    fn from(found: h56m_core::Finding) -> Self {
+impl<'env> Finding<'env> {
+    fn new(found: h56m_core::Finding, excerpt: JsString<'env>) -> Self {
         Self {
             column: number(found.column),
             commit: found.commit,
@@ -81,12 +83,33 @@ impl From<h56m_core::Finding> for Finding {
             encoded: found.encoded,
             end_column: number(found.end_column),
             end_line: number(found.end_line),
+            excerpt,
             line: number(found.line),
             path: found.path,
             rule: found.rule,
             secret: found.secret,
         }
     }
+}
+
+fn shown<E: Display>(
+    env: &Env,
+    found: std::result::Result<Vec<h56m_core::Finding>, E>,
+) -> Result<Vec<Finding<'_>>> {
+    let mut last: Option<(Arc<str>, JsString<'_>)> = None;
+    let mut shown = Vec::new();
+    for finding in found.map_err(failed)? {
+        let excerpt = match &last {
+            Some((text, excerpt)) if Arc::ptr_eq(text, &finding.excerpt) => *excerpt,
+            _ => {
+                let excerpt = env.create_string(&finding.excerpt)?;
+                last = Some((Arc::clone(&finding.excerpt), excerpt));
+                excerpt
+            }
+        };
+        shown.push(Finding::new(finding, excerpt));
+    }
+    Ok(shown)
 }
 
 #[napi(object, object_from_js = false)]
@@ -185,24 +208,33 @@ impl SecretDetector {
     }
 
     #[napi]
-    pub fn scan(&self, input: TextInput) -> Result<Vec<Finding>> {
+    pub fn scan<'env>(&self, env: &'env Env, input: TextInput) -> Result<Vec<Finding<'env>>> {
         let TextInput { path, text } = input;
         let _entered = info_span!("h56m.scan", "code.file.path" = path.as_str()).entered();
-        each(self.detector.scan(&path, text.as_bytes()))
+        shown(env, self.detector.scan(&path, text.as_bytes()))
     }
 
     #[napi]
-    pub fn scan_files(&self, input: FilesInput) -> Result<Vec<Finding>> {
+    pub fn scan_files<'env>(
+        &self,
+        env: &'env Env,
+        input: FilesInput,
+    ) -> Result<Vec<Finding<'env>>> {
         let FilesInput { root, paths } = input;
         let _entered = info_span!("h56m.files", "h56m.root" = root.as_str()).entered();
-        each(self.detector.scan_files(Path::new(&root), &paths))
+        shown(env, self.detector.scan_files(Path::new(&root), &paths))
     }
 
     #[napi]
-    pub fn scan_changes(&self, from: &GitChanges, input: PathsInput) -> Result<Vec<Finding>> {
+    pub fn scan_changes<'env>(
+        &self,
+        env: &'env Env,
+        from: &GitChanges,
+        input: PathsInput,
+    ) -> Result<Vec<Finding<'env>>> {
         let PathsInput { paths } = input;
         let _entered = info_span!("h56m.changes.scan").entered();
         let paths = paths.iter().map(String::as_str).collect();
-        each(self.detector.scan_changes(&from.changes, &paths))
+        shown(env, self.detector.scan_changes(&from.changes, &paths))
     }
 }

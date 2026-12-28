@@ -1,4 +1,5 @@
 use std::fmt::Write;
+use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 
@@ -19,6 +20,7 @@ pub struct Finding {
     pub column: usize,
     pub end_line: usize,
     pub end_column: usize,
+    pub excerpt: Arc<str>,
     pub secret: String,
     pub digest: String,
     pub commit: Option<String>,

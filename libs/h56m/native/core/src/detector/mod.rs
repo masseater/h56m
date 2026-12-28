@@ -1,7 +1,9 @@
 mod codec;
 mod config;
+mod excerpt;
 mod facts;
 mod hits;
+mod judge;
 mod keywords;
 mod lines;
 mod literals;
@@ -24,6 +26,7 @@ use tracing::{Span, info_span};
 
 use crate::finding::{Confidence, Finding, digest_of};
 use config::Config;
+use excerpt::Excerpts;
 use hits::Hit;
 use lines::{Columns, Lines};
 use scanner::Scanner;
@@ -131,6 +134,7 @@ impl Detector {
             column: before_start + 1,
             end_line: hit.end_line,
             end_column: before_end,
+            excerpt: Arc::default(),
             digest,
             secret: String::from_utf8_lossy(&hit.secret).into_owned(),
             commit: None,
@@ -155,10 +159,15 @@ impl Detector {
         hits.sort_by_key(|hit| (hit.start, hit.end));
         let lines = Lines::new(&text);
         let mut columns = Columns::new(&lines);
-        let findings = hits
+        let (hits, mut findings): (Vec<&Hit>, Vec<Finding>) = hits
             .iter()
-            .filter_map(|hit| self.finding(part, &mut columns, hit));
-        Ok(findings.collect())
+            .filter_map(|hit| Some((hit, self.finding(part, &mut columns, hit)?)))
+            .unzip();
+        let mut excerpts = Excerpts::new(&text, &hits)?;
+        for (finding, hit) in findings.iter_mut().zip(&hits) {
+            finding.excerpt = excerpts.of(hit);
+        }
+        Ok(findings)
     }
 
     fn scan_each(
@@ -266,6 +275,62 @@ mod tests {
             })
             .collect();
         assert_eq!(positions, [(2, 6, 2, 45), (3, 5, 3, 44)]);
+    }
+
+    #[test]
+    fn the_excerpt_hides_every_secret_of_the_line_and_keeps_its_columns() {
+        let text = format!("a\r\nあ = [\"{TOKEN}\", \"{TOKEN}\"] # end\r\n");
+        let found = found(&detector(&defaults()), "a.ts", &text);
+        let hidden = "*".repeat(TOKEN.len());
+        let line = format!("あ = [\"{hidden}\", \"{hidden}\"] # end");
+        assert_eq!(
+            found.iter().map(|one| &*one.excerpt).collect::<Vec<_>>(),
+            [&line, &line]
+        );
+        let shown: String = line
+            .chars()
+            .skip(found[0].column - 1)
+            .take(TOKEN.len())
+            .collect();
+        assert_eq!(shown, hidden);
+    }
+
+    #[test]
+    fn the_excerpt_hides_a_secret_that_another_line_reveals() {
+        let config = json!({ "rules": [{ "id": "word", "regex": "word=([a-z]+)" }] });
+        let found = found(&detector(&config), "a.ts", "word=ab abab\nword=ba x\n");
+        let excerpts: Vec<_> = found.iter().map(|one| &*one.excerpt).collect();
+        assert_eq!(excerpts, ["word=** ****", "word=** x"]);
+    }
+
+    #[test]
+    fn the_excerpt_hides_the_first_line_of_a_secret_with_several_lines() {
+        let config = json!({ "rules": [
+            { "id": "block", "description": "Block", "regex": "BEGIN[a-z\\n]+END" }
+        ] });
+        let found = found(&detector(&config), "a.ts", "key: BEGINabc\ndef\nEND\n");
+        assert_eq!(&*found[0].excerpt, "key: ********");
+    }
+
+    #[test]
+    fn the_excerpt_hides_the_encoded_text() {
+        let encoded = concat!(
+            "a2V5OiBnaHBf",
+            "NEZxOHNMbTJadDlXbjZSYjFZYzNYdjdIazVQZDBKYThRZTJU"
+        );
+        let found = found(&detector(&defaults()), "a.ts", &format!("x {encoded} y\n"));
+        let excerpt = &found[0].excerpt;
+        assert!(excerpt.starts_with("x ") && excerpt.ends_with(" y"));
+        assert!(!excerpt.contains(&encoded[encoded.len() - 40..]));
+    }
+
+    #[test]
+    fn a_file_found_by_its_name_shows_none_of_its_text() {
+        let config = json!({ "rules": [
+            { "id": "key-file", "description": "Key file", "path": "\\.p12$" }
+        ] });
+        let found = found(&detector(&config), "a.p12", "content\n");
+        assert_eq!(&*found[0].excerpt, "");
     }
 
     #[test]
@@ -637,12 +702,15 @@ mod tests {
     fn a_component_found_only_in_a_deeper_encoding_stays_hidden() {
         let config = json!({ "rules": [
             { "id": "pair", "regex": "pair", "components": [{ "id": "near", "within": "80C" }] },
-            { "id": "near", "regex": "near[0-9]{4}" }
+            { "id": "near", "regex": "near[0-9]{12}" }
         ] });
         let encode = |text: &str| base64::engine::general_purpose::STANDARD.encode(text);
-        let (once, twice) = (encode("near1234"), encode(&encode("near1234")));
+        let (once, twice) = (
+            encode("near123456789012"),
+            encode(&encode("near123456789012")),
+        );
         let gap = " ".repeat(100);
-        let text = format!("pair {once} {twice}{gap}pair near1234 {twice}");
+        let text = format!("pair {once} {twice}{gap}pair near123456789012 {twice}");
         assert_eq!(rules(&detector(&config), &text), ["pair", "pair"]);
     }
 
