@@ -29,10 +29,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: masseater/ecosystems/.github/shared-actions/setup@4d39213865b4f9b6960db907a304d5fcd7863e8e
+      - id: setup
+        uses: masseater/ecosystems/.github/shared-actions/setup@4d39213865b4f9b6960db907a304d5fcd7863e8e
         with:
           cache: "false"
           toolchain: tools
       - run: vp run -r native:release
-      - run: vp run -r blood-test
-      - run: vp run -r test
+      - run: vp run -r native
+        working-directory: ${{ steps.setup.outputs.root }}
+      - run: vp run -r build
+        working-directory: ${{ steps.setup.outputs.root }}
+      - run: vp test run
+        working-directory: ${{ steps.setup.outputs.root }}
