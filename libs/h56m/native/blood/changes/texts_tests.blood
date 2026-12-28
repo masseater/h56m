@@ -1,0 +1,113 @@
+namespace h56m.changes
+
+test "a byte order mark is not part of the text" {
+    provide { std.sys.SystemFs, std.os.Libc, std.sys.SystemEnv, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let directory = std.test.TempDir.new()?
+        defer closed(move directory)
+        let root = directory.path()
+        let _old = begin(root)?
+        let base = commit(root, "marked", b"\xef\xbb\xbfone\n")?
+        let _head = commit(root, "marked", b"\xef\xbb\xbfone\ntwo\n")?
+        let found = records(root, after(base))?
+        assert found.len() == 1
+        assert found[0].text == "one\ntwo\n"
+        assert additions_in(root, after(base))? == "marked 2-2"
+    }
+}
+
+test "a text in place of a binary file is new as a whole" {
+    provide { std.sys.SystemFs, std.os.Libc, std.sys.SystemEnv, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let directory = std.test.TempDir.new()?
+        defer closed(move directory)
+        let root = directory.path()
+        let _old = begin(root)?
+        let base = commit(root, "file", b"one\n\x00\n")?
+        let _head = commit(root, "file", b"one\ntwo\n")?
+        assert additions_in(root, after(base))? == "file 1-2"
+    }
+}
+
+test "text that is not UTF-8 is replaced and keeps its lines" {
+    provide { std.sys.SystemFs, std.os.Libc, std.sys.SystemEnv, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let directory = std.test.TempDir.new()?
+        defer closed(move directory)
+        let root = directory.path()
+        let base = begin(root)?
+        let _head = commit(root, "latin", b"caf\xe9\n\"\\\t\x01\n\xf0\x9f\x98")?
+        let found = records(root, after(base))?
+        assert found[0].text == "caf\u{fffd}\n\"\\\t\u{1}\n\u{fffd}"
+        assert additions_in(root, after(base))? == "latin 1-3"
+    }
+}
+
+test "a file whose last line gains its line end adds that line" {
+    provide { std.sys.SystemFs, std.os.Libc, std.sys.SystemEnv, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let directory = std.test.TempDir.new()?
+        defer closed(move directory)
+        let root = directory.path()
+        let _old = begin(root)?
+        let base = commit(root, "file", "one\ntwo")?
+        let head = commit(root, "file", "one\ntwo\n")?
+        assert additions_in(root, after(base))? == "file 2-2"
+        let _shorter = commit(root, "file", "one\n")?
+        assert additions_in(root, after(head))? == ""
+        let _empty = commit(root, "nothing", "")?
+        assert additions_in(root, after("HEAD~1"))? == "nothing 1-1"
+    }
+}
+
+test "many commits of many files keep their order" {
+    provide { std.sys.SystemFs, std.os.Libc, std.sys.SystemEnv, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let directory = std.test.TempDir.new()?
+        defer closed(move directory)
+        let root = directory.path()
+        let base = begin(root)?
+        let expected = std.bytes.Bytes.new()
+        for number in 0..40u64 {
+            for file in 0..3u64 {
+                put(root, "d$file/file", "step ${number * 3 + file}\n")?
+                if expected.len() > 0 { expected.push_str(", ") }
+                expected.push_str("d$file/file 1-1")
+            }
+            let _head = commit_all(root, "step $number")?
+        }
+        assert additions_in(root, after(base))? == lossy(expected)
+        let found = records(root, after(base))?
+        for index in 0..found.len() { assert found[index].text == "step $index\n" }
+        let changes = Changes.read(root, after(base))?
+        let chosen = std.json.decode_bytes<Vec<TextRecord>>(one_array(changes.texts(["d1/file", "none", "d1/file"])?))?
+        assert chosen.len() == 40
+        for index in 0..chosen.len() { assert chosen[index].text == "step ${index * 3 + 1}\n" }
+    }
+}
+
+test "the values that an answer hands over are counted" {
+    provide { std.sys.SystemFs, std.os.Libc, std.sys.SystemEnv, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let directory = std.test.TempDir.new()?
+        defer closed(move directory)
+        let root = directory.path()
+        let _old = begin(root)?
+        let base = commit(root, "file", "one\ntwo\n")?
+        let _both_ends = commit(root, "file", "zero\none\ntwo\nthree\n")?
+        let _other = commit(root, "other", "one\n")?
+        put(root, "file", "zero\none\ntwo\nthree\nfour\n")?
+        let _added = git(root, ["add", "file"])?
+        let history = Changes.read(root, after(base))?
+        assert history.texts(history.paths())?.value_count() == 1 + 5 + 3 * 2 + 5 + 3
+        assert history.message_value_count() == 1 + 3 * 2
+        let staged = Changes.read(root, STAGED)?
+        assert staged.texts(staged.paths())?.value_count() == 1 + 4 + 3
+        assert staged.message_value_count() == 1
+    }
+}
+
+test "texts are split into arrays that keep the order" {
+    let written = std.bytes.Bytes.from_vec(std.bytes.of_str("{1}{22}{333}{4}"))
+    let pieces: Vec<Piece> = [Piece { change: 3, start: 0, end: 3 }, Piece { change: 0, start: 3, end: 7 }, Piece { change: 1, start: 7, end: 12 }, Piece { change: 5, start: 12, end: 15 }]
+    provide { std.tasks.PoolTasks } {
+        let texts = Texts.of([Fragment { out: move written, pieces: move pieces, values: 20, failure: .None }], 7, 9)
+        let found: Vec<str> = []
+        for number in 0..texts.count() { found.push(lossy(texts.array(number))) }
+        assert found == ["[{22}]", "[{333}]", "[{1},{4}]"]
+    }
+}

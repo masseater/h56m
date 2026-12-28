@@ -1,0 +1,456 @@
+namespace h56m.pattern
+
+priv fn hex_text(bytes: [u8], mut out: std.bytes.Bytes) {
+    let digits: str = "0123456789abcdef"
+    for byte in bytes {
+        std.bytes.Bytes.push_byte(mut out, digits.byte((byte >> 4).to_u64()))
+        std.bytes.Bytes.push_byte(mut out, digits.byte((byte & 15).to_u64()))
+    }
+}
+
+priv fn written_all(parts: Vec<Node>, opening: str, mut out: std.bytes.Bytes) {
+    std.bytes.Bytes.push_str(mut out, opening)
+    for part in parts {
+        written_tree(part, mut out)
+        std.bytes.Bytes.push_str(mut out, " ")
+    }
+    std.bytes.Bytes.push_str(mut out, ")")
+}
+
+priv fn written_tree(tree: Node, mut out: std.bytes.Bytes) {
+    match tree {
+        .Empty => std.bytes.Bytes.push_str(mut out, "E"),
+        .Literal { bytes } => {
+            std.bytes.Bytes.push_str(mut out, "L")
+            hex_text(bytes.view_of(), mut out)
+        },
+        .Class { spans } => {
+            std.bytes.Bytes.push_str(mut out, "C")
+            for span in spans {
+                let text = "${span.low}-${span.high},"
+                std.bytes.Bytes.push_str(mut out, text)
+            }
+            std.bytes.Bytes.push_str(mut out, ";")
+        },
+        .Look { look } => {
+            let text: str = match look {
+                .TextStart => "K0",
+                .TextEnd => "K1",
+                .LineStart => "K2",
+                .LineEnd => "K3",
+                .Word => "K4",
+                .NotWord => "K5",
+            }
+            std.bytes.Bytes.push_str(mut out, text)
+        },
+        .Repeat { min, max, greedy, node: inner } => {
+            let most: str = match max {
+                .Some(value) => "$value",
+                .None => "-",
+            }
+            let flag: u64 = if greedy { 1 } else { 0 }
+            let text = "R$min,$most,$flag("
+            std.bytes.Bytes.push_str(mut out, text)
+            written_tree(inner, mut out)
+            std.bytes.Bytes.push_str(mut out, ")")
+        },
+        .Group { index, name, node: inner } => {
+            let text = "G$index,"
+            std.bytes.Bytes.push_str(mut out, text)
+            match name {
+                .Some(label) => hex_text(label, mut out),
+                .None => std.bytes.Bytes.push_str(mut out, "-"),
+            }
+            std.bytes.Bytes.push_str(mut out, "(")
+            written_tree(inner, mut out)
+            std.bytes.Bytes.push_str(mut out, ")")
+        },
+        .Concat { nodes } => written_all(nodes, "S(", mut out),
+        .Either { nodes } => written_all(nodes, "A(", mut out),
+    }
+}
+
+priv fn digest(bytes: [u8]) -> u64 {
+    let hash: u64 = 0xcbf29ce484222325
+    for byte in bytes {
+        hash = (hash ^ byte.to_u64()).wrapping_mul(0x100000001b3)
+    }
+    hash
+}
+
+priv fn summary(tree: Node) -> str {
+    let out = std.bytes.Bytes.with_capacity(256)
+    written_tree(tree, mut out)
+    let bytes: [u8] = out
+    if bytes.len() > 160 {
+        return "#${bytes.len()}:${digest(bytes)}"
+    }
+    std.text.from_utf8_lossy(bytes)
+}
+
+priv fn expect_rust_syntax(pattern: str, expected: str) {
+    let text: Vec<u8> = []
+    let bytes: [u8] = pattern
+    for byte in bytes { text.push(byte) }
+    let result: Result<h56m.pattern.syntax.Parsed, h56m.Refused> = try h56m.pattern.syntax.parsed(text, false)
+    match result {
+        .Ok(found_tree) => assert summary(found_tree.node) == expected,
+        .Err(refused) => assert refused.message == "",
+    }
+}
+
+priv fn expect_go_syntax(pattern: str, expected: str) {
+    let result: Result<Node, h56m.Refused> = try parse(pattern)
+    match result {
+        .Ok(tree) => assert summary(tree) == expected,
+        .Err(refused) => assert refused.message == "",
+    }
+}
+
+priv fn refusal_of(pattern: str) -> str {
+    let result: Result<Node, h56m.Refused> = try parse(pattern)
+    match result {
+        .Ok(tree) => summary(tree),
+        .Err(refused) => refused.message.clone(),
+    }
+}
+
+priv fn expect_refusal(pattern: str, expected: str) {
+    assert refusal_of(pattern) == expected
+}
+
+priv fn expect_refusal_digest(pattern: str, expected: u64) {
+    let message = refusal_of(pattern)
+    assert digest(message) == expected
+}
+
+priv fn put(mut into: Vec<u64>, value: u64) {
+    for known in into {
+        if known == value { return }
+    }
+    into.push(value)
+}
+
+priv fn ascii_word_byte(text: [u8], at: u64) -> bool {
+    if at >= text.len() { return false }
+    let b = text[at]
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+priv fn scalar_at(text: [u8], at: u64) -> (u32, u64) {
+    let lead = text[at]
+    let size: u64 = if lead < 0xC0 { 1 } else if lead < 0xE0 { 2 } else if lead < 0xF0 { 3 } else { 4 }
+    if size == 1 { return (lead.to_u32(), 1) }
+    let value = lead.to_u32() & (0x7F >> size.to_u32())
+    for i in 1..size { value = (value << 6) | (text[at + i].to_u32() & 0x3F) }
+    (value, size)
+}
+
+priv fn reached(tree: Node, text: [u8], from: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    match tree {
+        .Empty => {
+            for at in from { put(mut out, at) }
+        },
+        .Literal { bytes } => {
+            for at in from {
+                let end = at + bytes.len()
+                if end <= text.len() && std.slice.eq(text[at..end], bytes.view_of()) { put(mut out, end) }
+            }
+        },
+        .Class { spans } => {
+            for at in from {
+                if at >= text.len() { continue }
+                let (c, size) = scalar_at(text, at)
+                for span in spans {
+                    if c >= span.low && c <= span.high { put(mut out, at + size) }
+                }
+            }
+        },
+        .Look { look } => {
+            for at in from {
+                let border = (at > 0 && ascii_word_byte(text, at - 1)) != ascii_word_byte(text, at)
+                let holds = match look {
+                    .TextStart => at == 0,
+                    .TextEnd => at == text.len(),
+                    .LineStart => at == 0 || text[at - 1] == '\n',
+                    .LineEnd => at == text.len() || text[at] == '\n',
+                    .Word => border,
+                    .NotWord => !border,
+                }
+                if holds { put(mut out, at) }
+            }
+        },
+        .Repeat { min, max, node: inner, .. } => {
+            let current = from.clone()
+            let taken: u64 = 0
+            let most: u64 = match max {
+                .Some(limit) => limit.to_u64(),
+                .None => min.to_u64() + text.len() + 1,
+            }
+            loop {
+                if taken >= min.to_u64() {
+                    for at in current { put(mut out, at) }
+                }
+                if taken >= most || current.is_empty() { break }
+                current = reached(inner, text, current)
+                taken += 1
+            }
+        },
+        .Group { node: inner, .. } => return reached(inner, text, from),
+        .Concat { nodes } => {
+            let current = from.clone()
+            for part in nodes { current = reached(part, text, current) }
+            return move current
+        },
+        .Either { nodes } => {
+            for part in nodes {
+                for at in reached(part, text, from) { put(mut out, at) }
+            }
+        },
+    }
+    move out
+}
+
+priv fn matches(pattern: str, text: [u8]) -> bool {
+    let result: Result<Node, h56m.Refused> = try parse(pattern)
+    match result {
+        .Ok(tree) => {
+            let ends = reached(tree, text, [0u64])
+            for end in ends {
+                if end == text.len() { return true }
+            }
+            false
+        },
+        .Err(refused) => {
+            assert refused.message == ""
+            false
+        },
+    }
+}
+
+priv fn expect_members(pattern: str, members: str, others: str) {
+    for c in members.chars() {
+        let one: str = ""
+        std.text.push_char(mut one, c)
+        assert matches(pattern, one)
+    }
+    for c in others.chars() {
+        let one: str = ""
+        std.text.push_char(mut one, c)
+        assert !matches(pattern, one)
+    }
+}
+
+test "reads unicode classes and code points" {
+    assert matches("\\p{L}+", "aé字")
+    assert matches("\\p{Greek}\\pL", "λx")
+    assert matches("\\P{L}\\PL", "1-")
+    assert matches("[\\p{L}\\d]{3}", "é1a")
+    assert matches("[\\pL-z]+", "a-z")
+    assert matches("\\x{61}\\x62[\\x{63}-\\x{65}]", "abd")
+    assert !matches("\\p{L}", "p{L}")
+    assert !matches("\\x{61}", "x{61}")
+}
+
+test "a class has no operators and no inner classes" {
+    expect_members("[a&&b]", "a&b", "c")
+    expect_members("[a~~b]", "a~b", "c")
+    expect_members("[+--]", "+,-", "*.")
+    expect_members("[--/]", "-./", ",0")
+    expect_members("[a[b]", "a[b", "c]")
+    expect_members("[[a-c]", "[abc", "d]")
+    expect_members("[]a]", "]a", "b[")
+    expect_members("[^]a]", "b[", "]a")
+    expect_members("[\\s-x]", " \t-x", "a0")
+    expect_members("[\\w-.]", "a_-.", "/ ")
+    expect_members("[\\d--/]", "7-./", ",a")
+    expect_members("[\\<\\>]", "<>", "\\")
+    expect_members("[[:alpha:]-0]", "a-0", "1")
+    expect_members("[a-]", "a-", "b")
+    expect_members("[^^]", "a", "^")
+}
+
+test "only a complete count repeats" {
+    assert matches("a{2}", "aa")
+    assert matches("a{0,1}", "a")
+    assert matches("a{2,}", "aaa")
+    assert matches("a{,2}", "a{,2}")
+    assert matches("a{02}", "a{02}")
+    assert matches("a{2,01}", "a{2,01}")
+    assert matches("a{x}", "a{x}")
+    assert matches("a{2", "a{2")
+    assert matches("\\bfoo\\b{start}", "foo{start}")
+}
+
+test "the short classes and borders are ascii" {
+    assert !matches("\\d", "٣")
+    assert !matches("\\w", "é")
+    let tab_up: Vec<u8> = [11u8]
+    assert !matches("\\s", tab_up.view_of())
+    assert matches("é\\bfoo", "éfoo")
+    assert matches("\\<a\\>", "<a>")
+}
+
+test "refuses a class name that does not exist" {
+    assert refusal_of("[[:alhpa:]]") == "unknown character class [:alhpa:]"
+}
+
+test "a check reports the syntax error" {
+    assert refused_as_rust_syntax("[a-z]+") == ""
+    assert refused_as_rust_syntax("[a-z").contains("unclosed")
+    for refused in ["\\pY", "[a\\pY]", "(?-u:[^a])", "(?-u)\\xff"] {
+        assert refused_as_rust_syntax(refused) != ""
+    }
+    for fine in ["\\pL", "(?-u:\\b)a", "(?-u:a)"] {
+        assert refused_as_rust_syntax(fine) == ""
+    }
+}
+
+priv fn refused_as_rust_syntax(pattern: str) -> str {
+    let text: Vec<u8> = []
+    let bytes: [u8] = pattern
+    for byte in bytes { text.push(byte) }
+    let result: Result<h56m.pattern.syntax.Parsed, h56m.Refused> = try h56m.pattern.syntax.parsed(text, false)
+    match result {
+        .Ok(found_tree) => "",
+        .Err(refused) => refused.message.clone(),
+    }
+}
+
+test "without_groups removes groups and joins what they held apart" {
+    let result: Result<Node, h56m.Refused> = try parse("(a)(?:b)(c)|(d)")
+    match result {
+        .Ok(tree) => assert summary(without_groups(tree)) == "A(L616263 L64 )",
+        .Err(refused) => assert refused.message == "",
+    }
+}
+
+test "multi-line anchors of the R flag are refused" {
+    assert refusal_of("(?mR)^a") == "multi-line anchors of the R flag are not supported"
+}
+
+test "very deep nesting is refused without a trap" {
+    let pattern = "${std.text.repeat("(", 20000)}a${std.text.repeat(")", 20000)}"
+    assert refusal_of(pattern).contains("nested parentheses")
+}
+
+test "matches the official translation" {
+    expect_rust_syntax("(?i)[\\w.-]{0,50}?(?:adobe)(?:[ \\t\\w.-]{0,20})[\\s'\\x22]{0,3}(?:=|>|:{1,3}=)([a-f0-9]{32})(?:[\\x60'\\x22\\s;]|\\\\[nr]|$$)", "#18736:1538994788026358258")
+    expect_rust_syntax("(?i:key)[^\\n]*(?-i:End)k", "S(C75-75,107-107,8490-8490,; C69-69,101-101,; C89-89,121-121,; R0,-,1(C0-9,11-1114111,;) L456e646b )")
+    expect_rust_syntax("(?s).+(?m)^x$$", "S(R1,-,1(C0-1114111,;) K2 L78 K3 )")
+    expect_rust_syntax("(?s:.)(?m:^y$$)z$$", "S(C0-1114111,; K2 L79 K3 L7a K1 )")
+    expect_rust_syntax("[^\\W_k-s]{2,}", "#9143:1615232239057939774")
+    expect_rust_syntax("[[:alpha:]&&[^a-m]]", "C65-90,110-122,;")
+    expect_rust_syntax("\\p{Greek}+|[\\pN]", "#2029:9328209780459373981")
+    expect_rust_syntax("(?U)a+b+?", "S(R1,-,0(L61) R1,-,1(L62) )")
+    expect_rust_syntax("(?P<name>sk)-é\\x{1F600}", "S(G1,6e616d65(L736b) L2dc3a9f09f9880 )")
+    expect_rust_syntax("(?i)[^k]ſé", "S(C0-74,76-106,108-8489,8491-1114111,; C83-83,115-115,383-383,; C201-201,233-233,; )")
+    expect_rust_syntax("-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY", "S(L2d2d2d2d2d424547494e R0,100,1(C32-32,45-45,48-57,65-90,95-95,;) L50524956415445204b4559 )")
+    expect_rust_syntax("a{3}b{2,}c*d+e?|()", "A(S(R3,3,1(L61) R2,-,1(L62) R0,-,1(L63) R1,-,1(L64) R0,1,1(L65) ) G1,-(E) )")
+}
+
+test "matches the official translation of the Go form" {
+    expect_go_syntax("(?i)[\\w.-]{0,50}?(?:adobe)(?:[ \\t\\w.-]{0,20})[\\s'\\x22]{0,3}(?:=|>|:{1,3}=)([a-f0-9]{32})(?:[\\x60'\\x22\\s;]|\\\\[nr]|$$)", "#416:352525562629738738")
+    expect_go_syntax("\\b((?:A3T[A-Z0-9]|AKIA|ASIA)[A-Z2-7]{16})\\b", "S(K4 G1,-(S(A(S(L413354 C48-57,65-90,; ) L414b4941 L41534941 ) R16,16,1(C50-55,65-90,;) )) K4 )")
+    expect_go_syntax("(?i:key)[^\\n]*(?-i:End)k", "S(C75-75,107-107,8490-8490,; C69-69,101-101,; C89-89,121-121,; R0,-,1(C0-9,11-1114111,;) L456e646b )")
+    expect_go_syntax("(?s).+(?m)^x$$", "S(R1,-,1(C0-1114111,;) K2 L78 K3 )")
+    expect_go_syntax("(?s:.)(?m:^y$$)z$$", "S(C0-1114111,; K2 L79 K3 L7a K1 )")
+    expect_go_syntax("[^\\W_k-s]{2,}", "R2,-,1(C48-57,65-90,97-106,116-122,;)")
+    expect_go_syntax("[[:alpha:]&&[^a-m]]", "S(C38-38,65-91,94-94,97-122,; L5d )")
+    expect_go_syntax("\\p{Greek}+|[\\pN]", "#2029:9328209780459373981")
+    expect_go_syntax("(?U)a+b+?", "S(R1,-,0(L61) R1,-,1(L62) )")
+    expect_go_syntax("(?P<name>sk)-é\\x{1F600}", "S(G1,6e616d65(L736b) L2dc3a9f09f9880 )")
+    expect_go_syntax("(?i)[^k]ſé", "S(C0-74,76-106,108-8489,8491-1114111,; C83-83,115-115,383-383,; C201-201,233-233,; )")
+    expect_go_syntax("\\Bfoo\\B|^$$", "A(S(K5 L666f6f K5 ) S(K0 K1 ) )")
+    expect_go_syntax("-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY", "S(L2d2d2d2d2d424547494e R0,100,1(C32-32,45-45,48-57,65-90,95-95,;) L50524956415445204b4559 )")
+    expect_go_syntax("a{3}b{2,}c*d+e?|()", "A(S(R3,3,1(L61) R2,-,1(L62) R0,-,1(L63) R1,-,1(L64) R0,1,1(L65) ) G1,-(E) )")
+}
+
+test "a refusal carries the message of the Rust version" {
+    expect_refusal("[a-z", "regex parse error:\n    [a-z\n    ^\nerror: unclosed character class")
+    expect_refusal("x\n(y\n", "regex parse error:\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n1: x\n2: (y\n   ^\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\nerror: unclosed group")
+    expect_refusal("(?P<n>a)(?P<n>b)", "regex parse error:\n    (?P<n>a)(?P<n>b)\n        ^       ^\nerror: duplicate capture group name")
+    expect_refusal("(?i\n-i)", "regex parse error:\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n1: (?i\n2: -i)\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\non line 1 (column 4) through line 2 (column 0)\nerror: unrecognized flag")
+    expect_refusal("(?-u)\\xff", "regex parse error:\n    (?-u)\\xff\n         ^^^^\nerror: pattern can match invalid UTF-8")
+    expect_refusal("[a\\pY]", "regex parse error:\n    [a\\pY]\n      ^^^\nerror: Unicode property not found")
+    expect_refusal("(?-u:[^a])", "regex parse error:\n    (?-u:[^a])\n         ^^^^\nerror: pattern can match invalid UTF-8")
+    expect_refusal("\\pY", "regex parse error:\n    \\pY\n    ^^^\nerror: Unicode property not found")
+    expect_refusal("a{5,2}", "regex parse error:\n    a{5,2}\n     ^^^^^\nerror: invalid repetition count range, the start must be <= the end")
+    expect_refusal("(?=a)", "regex parse error:\n    (?=a)\n    ^^^\nerror: look-around, including look-ahead and look-behind, is not supported")
+    expect_refusal("[[:alhpa:]]", "unknown character class [:alhpa:]")
+    expect_refusal("a\n**\n[(?:a(?:a(?:a", "regex parse error:\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n1: a\n2: **\n3: [(?:a(?:a(?:a\n   ^\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\nerror: unclosed character class")
+    expect_refusal("[\\b]", "regex parse error:\n    [\\b]\n     ^^\nerror: invalid escape sequence found in character class")
+    expect_refusal("\\1", "regex parse error:\n    \\1\n    ^^\nerror: backreferences are not supported")
+    expect_refusal("*a", "regex parse error:\n    *a\n    ^\nerror: repetition operator missing expression")
+    expect_refusal("(?i)*", "regex parse error:\n    (?i)*\n        ^\nerror: repetition operator missing expression")
+    expect_refusal("é[z-a]", "regex parse error:\n    é[z-a]\n      ^^^\nerror: invalid character class range, the start must be <= the end")
+}
+
+test "regression: the nest limit points at the first node too deep 0" {
+    expect_refusal_digest("(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))", 8130304380966857621)
+}
+
+test "regression: the nest limit points at the first node too deep 1" {
+    expect_refusal_digest("ab\n(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|(?:x|a))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))", 10180298011610346940)
+}
+
+test "regression: a negation across the surrogates keeps the range of the Rust version" {
+    expect_go_syntax("[^\\x{d7ff}#\\x{e000}]", "C0-34,36-55294,55295-57344,57345-1114111,;")
+}
+
+test "regression: the category Other spans the surrogates" {
+    expect_go_syntax("\\p{c}", "#8634:12610929975951696349")
+}
+
+test "regression: a folded byte literal of the direct translation has the Kelvin sign" {
+    expect_go_syntax("(?i-u)ks+?", "S(C75-75,107-107,8490-8490,; R1,-,0(C83-83,115-115,383-383,;) )")
+}
+
+test "regression: the official translation folds bytes without the Kelvin sign" {
+    expect_go_syntax("(?i-u)ks+?(?U)", "S(C75-75,107-107,; R1,-,0(C83-83,115-115,;) )")
+}
+
+test "regression: a negated folded set across the surrogates" {
+    expect_go_syntax("(?i)[^^\\x{d7ff}k\\x00\\x{e000}]", "C1-74,76-93,95-106,108-8489,8491-55294,55295-57344,57345-1114111,;")
+}
+
+test "regression: folded letters outside ASCII" {
+    expect_go_syntax("(?i)é|ſ|k", "C75-75,83-83,107-107,115-115,201-201,233-233,383-383,8490-8490,;")
+}
+
+test "regression: the x flag skips space and comments" {
+    expect_go_syntax("(?x) a [ b - d ] #c\n {2}", "S(L61 R2,2,1(C98-100,;) )")
+}
+
+test "regression: a common prefix is taken out of an alternation" {
+    expect_go_syntax("abc|abd", "A(L616263 L616264 )")
+}
+
+test "regression: classes after a common prefix become one class" {
+    expect_go_syntax("ab[0-9]|ab[a-z]", "S(L6162 C48-57,97-122,; )")
+}
+
+test "regression: an alternation of characters becomes one class" {
+    expect_go_syntax("a|b|[c-e]", "A(L61 L62 C99-101,; )")
+}
+
+test "regression: a repetition of a border is at most one" {
+    expect_go_syntax("(?:\\b){3,}", "K4")
+}
+
+test "regression: a repetition of nothing drops its operand" {
+    expect_go_syntax("(?:x*){0}y", "L79")
+}
+
+test "regression: an empty class matches nothing" {
+    expect_go_syntax("[^\\s\\S]", "C;")
+}
+
+test "regression: the Kelvin sign folds to k" {
+    expect_go_syntax("(?i)\\x{212a}", "C75-75,107-107,8490-8490,;")
+}
+
+test "regression: a group name may hold brackets" {
+    expect_go_syntax("(?<a.b[0]>x)", "G1,612e625b305d(L78)")
+}

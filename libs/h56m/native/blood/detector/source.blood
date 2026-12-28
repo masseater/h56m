@@ -1,0 +1,97 @@
+namespace h56m.detector
+
+pub struct Part { path: view str, text: [u8], file: [u8] }
+
+struct Source { parts: [Part], root: view str, paths: [str] }
+
+struct Job {
+    at: u64
+    bytes: std.bytes.Bytes
+    replaced: std.bytes.Bytes
+    is_replaced: bool
+    skipped: Vec<bool>
+    texts: Vec<std.bytes.Bytes>
+    levels: Vec<Vec<Segment>>
+    clues: Vec<Clue>
+    is_hunted: bool
+    is_settled: bool
+    findings: Vec<Finding>
+    refusal: Option<str>
+}
+
+fn Source.count(source: Source) -> u64 { if source.parts.len() > 0 { source.parts.len() } else { source.paths.len() } }
+
+fn Source.path(source: Source, at: u64) -> view str from { source } {
+    if source.parts.len() > 0 { source.parts[at].path } else { source.paths[at] }
+}
+
+fn Job.new() -> Job {
+    Job { at: 0, bytes: std.bytes.Bytes.new(), replaced: std.bytes.Bytes.new(), is_replaced: false, skipped: [], texts: [], levels: [], clues: [], is_hunted: false, is_settled: false, findings: [], refusal: .None }
+}
+
+fn Job.clear(mut job: Job, at: u64) {
+    job.at = at
+    job.bytes.clear()
+    job.is_replaced = false
+    job.skipped.clear()
+    job.texts.clear()
+    job.levels.clear()
+    job.clues.clear()
+    job.is_hunted = false
+    job.is_settled = false
+    job.findings.clear()
+    job.refusal = .None
+}
+
+priv fn joined(root: str, path: str) -> str {
+    if root.is_empty() || path.starts_with("/") {
+        path.clone()
+    } else if root.ends_with("/") {
+        "$root$path"
+    } else {
+        "$root/$path"
+    }
+}
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    let found: Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.stat(path)
+    match found {
+        .Ok(stat) => stat.kind == .File,
+        .Err(_) => false,
+    }
+}
+
+fn Job.load(mut job: Job, source: Source) -> bool needs { std.sys.Fs } {
+    if source.parts.len() == 0 {
+        let path = joined(source.root, source.paths[job.at])
+        if !is_file(path) { return false }
+        let read: Result<(), std.sys.IoError> = try std.sys.Fs.read_into(path, mut job.bytes)
+        if read is .Err(bad) {
+            job.refusal = .Some("cannot read ${source.paths[job.at]}: ${io_reason(bad.kind)}")
+            return false
+        }
+    }
+    if !std.bytes.is_valid_utf8(job.given(source)) {
+        let replaced = std.mem.replace(mut job.replaced, std.bytes.Bytes.new())
+        replace_broken(job.given(source), mut replaced)
+        job.replaced = move replaced
+        job.is_replaced = true
+    }
+    true
+}
+
+fn Job.given(job: Job, source: Source) -> [u8] from { job, source } {
+    if source.parts.len() > 0 { return source.parts[job.at].text }
+    let bytes = job.bytes.view_of()
+    if bytes.starts_with(b"\xEF\xBB\xBF") { bytes[3..] } else { bytes }
+}
+
+fn Job.file(job: Job, source: Source) -> [u8] from { job, source } {
+    if source.parts.len() > 0 { source.parts[job.at].file } else { job.given(source) }
+}
+
+fn Job.raw(job: Job, source: Source) -> [u8] from { job, source } { if job.is_replaced { job.replaced.view_of() } else { job.given(source) } }
+
+fn Job.text(job: Job, source: Source, depth: u64) -> [u8] from { job, source } {
+    if depth == 0 { job.raw(source) } else { job.texts[depth - 1].view_of() }
+}

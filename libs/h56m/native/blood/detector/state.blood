@@ -1,0 +1,120 @@
+namespace h56m.detector
+
+struct Built { is_built: bool, matchers: Vec<h56m.pattern.Matcher>, refusal: str }
+
+struct State {
+    trees: Vec<Vec<h56m.pattern.Node>>
+    built: Vec<Built>
+    pool: h56m.expr.Pool
+    ready_filters: Vec<bool>
+    is_gated: bool
+    tables: h56m.text.Tables
+    has_tables: bool
+}
+
+struct Lack { rules: Vec<u32>, filters: Vec<u32> }
+
+priv struct Made { rule: u32, entry: u32, built: Vec<Built>, entries: Vec<h56m.expr.Entry> }
+
+const NO_ID: u32 = 0xFFFF_FFFF
+
+@derive(Copy)
+priv struct Order { rule: u32, entry: u32 }
+
+fn Lack.new() -> Lack { Lack { rules: [], filters: [] } }
+
+fn Lack.is_empty(lack: Lack) -> bool { lack.rules.is_empty() && lack.filters.is_empty() }
+
+fn State.new(move trees: Vec<Vec<h56m.pattern.Node>>, move pool: h56m.expr.Pool, filter_count: u64) -> State {
+    let built: Vec<Built> = Vec.with_capacity(trees.len())
+    for _ in 0..trees.len() { built.push(Built { is_built: false, matchers: [], refusal: "" }) }
+    State {
+        trees: move trees
+        built: move built
+        pool: move pool
+        ready_filters: Vec.filled(filter_count, false)
+        is_gated: false
+        tables: h56m.text.Tables { ranks: [], words: [] }
+        has_tables: false
+    }
+}
+
+fn State.matcher(state: State, rule: u64) -> view h56m.pattern.Matcher from { state } fails { h56m.Refused } {
+    if state.built[rule].matchers.len() == 0 { fail h56m.Refused { message: state.built[rule].refusal.clone() } }
+    state.built[rule].matchers[0]
+}
+
+priv fn Built.of(id: str, trees: [h56m.pattern.Node]) -> Built {
+    let out = Built { is_built: true, matchers: [], refusal: "" }
+    if trees.len() == 0 { return out }
+    let made: Result<h56m.pattern.Matcher, h56m.Refused> = try h56m.pattern.Matcher.new(trees[0])
+    match move made {
+        .Ok(matcher) => out.matchers.push(move matcher),
+        .Err(refused) => { out.refusal = "$id: ${refused.message}" },
+    }
+    out
+}
+
+priv fn State.made(state: State, rules: Rules, order: Order) -> Made {
+    let out = Made { rule: order.rule, entry: order.entry, built: [], entries: [] }
+    if order.rule != NO_ID { out.built.push(Built.of(rules.all[order.rule.to_u64()].id, state.trees[order.rule.to_u64()])) }
+    if order.entry != NO_ID { out.entries.push(state.pool.made(order.entry)) }
+    out
+}
+
+priv fn State.build(mut state: State, rules: Rules, orders: [Order]) needs { std.tasks.Tasks } {
+    let ready: Vec<Made> = std.tasks.par_map_dynamic(orders, 1, { order => state.made(rules, order) })
+    for made in move ready {
+        for built in move std.mem.replace(mut made.built, []) {
+            state.built[made.rule.to_u64()] = move built
+            state.trees[made.rule.to_u64()] = []
+        }
+        for entry in move std.mem.replace(mut made.entries, []) { state.pool.put(made.entry, move entry) }
+    }
+}
+
+priv fn State.missing(state: State, programs: [h56m.expr.Program], wanted: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for program in wanted {
+        for entry in programs[program.to_u64()].entries() {
+            if !state.pool.is_built(entry) { out.push(entry) }
+        }
+    }
+    out.sort_unstable()
+    out.dedup()
+    out
+}
+
+priv fn does_weigh(programs: [h56m.expr.Program], wanted: [u32]) -> bool {
+    for program in wanted {
+        if programs[program.to_u64()].weighs() { return true }
+    }
+    false
+}
+
+priv fn State.load_tables(mut state: State) needs { h56m.text.TableData } {
+    if state.has_tables { return }
+    state.tables = h56m.text.Tables.load()
+    state.has_tables = true
+}
+
+fn State.open_gates(mut state: State, rules: Rules) needs { h56m.text.TableData, std.tasks.Tasks } {
+    if state.is_gated { return }
+    let all: Vec<u32> = [at.to_u32() for at in 0..rules.gate_programs.len()]
+    let orders: Vec<Order> = [Order { rule: NO_ID, entry } for entry in state.missing(rules.gate_programs, all)]
+    state.build(rules, orders)
+    if does_weigh(rules.gate_programs, all) { state.load_tables() }
+    state.is_gated = true
+}
+
+fn State.supply(mut state: State, rules: Rules, mut lack: Lack) needs { h56m.text.TableData, std.tasks.Tasks } {
+    lack.rules.sort_unstable()
+    lack.rules.dedup()
+    lack.filters.sort_unstable()
+    lack.filters.dedup()
+    let orders: Vec<Order> = [Order { rule, entry: NO_ID } for rule in lack.rules]
+    for entry in state.missing(rules.filter_programs, lack.filters) { orders.push(Order { rule: NO_ID, entry }) }
+    state.build(rules, orders)
+    if does_weigh(rules.filter_programs, lack.filters) { state.load_tables() }
+    for filter in lack.filters { state.ready_filters[filter.to_u64()] = true }
+}

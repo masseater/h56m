@@ -1,0 +1,11 @@
+namespace h56m.text
+
+test "the tables are embedded" {
+    provide { TableData } {
+        let none: [u8; 0] = []
+        assert TableData.ranks(mut none) == 1692410
+        assert TableData.words(mut none) == 788184
+        let out = std.bytes.Bytes.zeroed(788184)
+        assert TableData.words(mut out.slice_mut(0, 788184)) == 788184
+    }
+}

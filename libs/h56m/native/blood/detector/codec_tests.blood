@@ -1,0 +1,69 @@
+namespace h56m.detector
+
+priv fn secret() -> str { std.text.join(["sk", "_live_", "abcdefghijklmnop"], "") }
+
+priv fn hex(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for byte in std.bytes.of_str(text) {
+        out.push_hex(byte.to_u64(), 2, .Lower)
+    }
+    out.into_str_lossy()
+}
+
+priv fn escaped(text: str, lead: str, width: u64, case: std.enc.Case) -> str {
+    let out = std.bytes.Bytes.new()
+    for byte in std.bytes.of_str(text) {
+        out.push_str(lead)
+        out.push_hex(byte.to_u64(), width, case)
+    }
+    out.into_str_lossy()
+}
+
+priv fn base64_of(text: str) -> str { std.enc.base64_str(text, .Standard) }
+
+test "decodes each encoding once per pass" {
+    let plain = secret()
+    let percent = escaped(plain, "%", 2, .Upper)
+    let unicode = escaped(plain, "\\u", 4, .Lower)
+    for encoded in [hex(plain), percent, unicode] {
+        let decoded = std.bytes.Bytes.new()
+        let segments = decode("k: ${encoded}\n", mut decoded)
+        assert std.bytes.eq(decoded.view_of(), "k: ${plain}\n")
+        assert segments.len() == 1
+    }
+}
+
+test "maps a nested match back to the original bytes" {
+    let plain = secret()
+    let inner = base64_of("x=${plain}")
+    let outer = base64_of(inner)
+    let text = "v: ${outer}\n"
+    let once = std.bytes.Bytes.new()
+    let twice = std.bytes.Bytes.new()
+    let first = decode(text, mut once)
+    let second = decode(std.text.from_utf8_lossy(once.view_of()), mut twice)
+    let levels: Vec<Vec<Segment>> = []
+    levels.push(first)
+    levels.push(second)
+    let start = std.bytes.find(twice.view_of(), 0, twice.len(), plain)
+    let (original, encoded) = to_original(levels, Range { start, end: start + plain.len() })
+    assert encoded
+    assert original == Range { start: 3, end: 3 + outer.len() }
+}
+
+test "leaves text without encodings alone" {
+    let out = std.bytes.Bytes.new()
+    assert decode("plain words only\n", mut out).len() == 0
+    assert out.len() == 0
+}
+
+test "finds an encoded value behind a quiet stretch of any length" {
+    let value = hex(secret())
+    let out = std.bytes.Bytes.new()
+    for padding in 0..100 {
+        let lead = std.text.repeat(" ab", padding)
+        let segments = decode("${lead} ${value}\n", mut out)
+        assert segments.len() == 1
+        assert segments[0].original == Range { start: lead.len() + 1, end: lead.len() + 1 + value.len() }
+    }
+}

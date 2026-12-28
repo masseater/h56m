@@ -1,0 +1,82 @@
+namespace h56m.changes
+
+fn merge_heads(repository: Repository) -> Vec<str> needs { std.sys.Fs } fails { h56m.Refused } {
+    let path = repository.git_dir.join_str("MERGE_HEAD")
+    if !exists(path) { return [] }
+    let bytes = std.bytes.Bytes.new()
+    try { std.sys.Fs.read_into_os(path, mut bytes)? } catch { std.sys.IoError { kind, .. } => fail refused(io_text(kind)) }
+    if !std.bytes.is_valid_utf8(bytes) { fail refused("stream did not contain valid UTF-8") }
+    let lines: Vec<str> = []
+    let text = bytes.view_of()
+    let at: u64 = 0
+    while at < text.len {
+        let end = std.bytes.find_byte(text, at, text.len, '\n')
+        let line = text[at..end]
+        if line.len > 0 && line[line.len - 1] == '\r' { line = line[0..line.len - 1] }
+        lines.push(lossy(line))
+        at = end + 1
+    }
+    lines
+}
+
+fn Resolver.peel_head(mut resolver: Resolver, objects: Objects, head: Peeled) -> Id needs { std.sys.Fs } fails { h56m.Refused } {
+    let at = head.id
+    loop {
+        let kind = resolver.kind_of(objects, at) catch {
+            h56m.Refused { message } => {
+                if head.is_detached { fail refused(message) }
+                let place = "object_id=\"${at.to_hex()}\", reference=${quoted_bytes(head.reference.name)}"
+                if message == missing(at).message { fail refused("Could not peel reference to an object: object could not be found, $place") }
+                fail refused("Could not peel reference to an object, $place: $message")
+            }
+        }
+        if kind != .Tag { return at }
+        let .Some(next) = header_id(resolver.data, b"object ") else {
+            if head.is_detached { fail undecodable() }
+            fail refused("Could not decode tag ${at.to_hex()} as referred to by ${quoted_bytes(head.reference.name)}: ${undecodable().message}")
+        }
+        at = next
+    }
+}
+
+fn read_bases(repository: Repository) -> Vec<Id> needs { std.sys.Fs } fails { h56m.Refused } {
+    let maps = map_packs(repository.store)
+    defer close_all(move maps)
+    let objects = view_objects(repository.store, maps)
+    let resolver = Resolver.new(Boundary { cut: [] })
+    let ids: Vec<Id> = []
+    if repository.references.head()? is .Some(head) { ids.push(resolver.peel_head(objects, head)?) }
+    let heads = merge_heads(repository)?
+    if heads.len() > 0 { resolver.boundary = repository.boundary()? }
+    for line in heads { ids.push(resolver.commit_of(repository, objects, line)?) }
+    ids
+}
+
+fn open_tree(repository: Repository, objects: Objects, mut resolver: Resolver, mut trees: Trees, commit: Id) -> Snapshot needs { std.sys.Fs } fails { h56m.Refused } {
+    let kind = resolver.kind_of(objects, commit)?
+    if kind != .Commit { fail refused("Object named ${commit.to_hex()} was supposed to be of kind commit, but was kind ${kind_name(kind)}.") }
+    Snapshot.open(mut trees, objects, resolver.peel(repository, objects, commit, .Some(.Tree))?)?
+}
+
+fn staged(repository: Repository) -> Changes needs { std.sys.Fs, std.sys.Process } fails { h56m.Refused } {
+    let bases = read_bases(repository)?
+    for commit in bases { let_git_fetch(repository, ["diff", "--cached", commit.to_hex()])? }
+    let maps = map_packs(repository.store)
+    defer close_all(move maps)
+    let objects = view_objects(repository.store, maps)
+    let resolver = Resolver.new(Boundary { cut: [] })
+    let trees = Trees.new()
+    let snapshots: Vec<Snapshot> = []
+    for commit in bases { snapshots.push(open_tree(repository, objects, mut resolver, mut trees, commit)?) }
+    let index = read_index(repository.index, repository.settings.is_on("index", "skiphash", false))?
+    let collected = Collected.new()
+    let parents: Vec<Id> = []
+    for entry in index.entries {
+        if !entry.is_file() { continue }
+        let path = index.path_of(entry)
+        parents.clear()
+        for at in 0..snapshots.len() { if snapshots[at].find(mut trees, objects, path)? is .Some(id) { parents.push(id) } }
+        if !parents.contains(entry.id) { collected.add(path, entry.id, parents, NO_COMMIT) }
+    }
+    collected.into_changes(repository.store, .None)
+}

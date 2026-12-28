@@ -1,0 +1,204 @@
+namespace h56m.pattern.limit
+
+pub const MOST: u64 = 268435456
+
+priv const ENOUGH: u64 = 536870912
+
+priv const STATE: u64 = 32
+
+priv const RANGE: u64 = 8
+
+priv const LINK: u64 = 4
+
+priv const MOST_FOR_SPAN: u64 = 4000
+
+priv const MOST_FOR_BYTE: u64 = 76
+
+pub fn checked(node: h56m.pattern.Node) fails { h56m.Refused } {
+    if weight(node, false) <= MOST || weight(node, true) <= MOST { return }
+    fail h56m.Refused { message: "heap usage during NFA compilation exceeded limit of $MOST" }
+}
+
+pub fn weight(node: h56m.pattern.Node, exact: bool) -> u64 {
+    let prefix = if begins_text(node) { STATE } else { 3 * STATE + 2 * RANGE }
+    let compact = !h56m.pattern.automaton.contains_not_word(node)
+    prefix + 3 * STATE + weight_of(node, compact, exact)
+}
+
+priv fn weight_of(node: h56m.pattern.Node, compact: bool, exact: bool) -> u64 {
+    let found = match node {
+        .Empty => STATE,
+        .Literal { bytes } => STATE * bytes.len(),
+        .Class { spans } => class_weight(spans.view_of(), compact, exact),
+        .Look { .. } => STATE,
+        .Group { node: inner, .. } => 2 * STATE + weight_of(inner, compact, exact),
+        .Concat { nodes } => {
+            let sum: u64 = 0
+            for part in nodes { sum = std.num.min(sum + weight_of(part, compact, exact), ENOUGH) }
+            sum
+        },
+        .Either { nodes } => {
+            if nodes.len() > 1 && nodes.all({ part => part is .Literal { .. } }) {
+                literals_weight(nodes.view_of(), exact)
+            } else {
+                let sum = if nodes.len() > 1 { 2 * STATE + LINK * nodes.len() } else { 0 }
+                for part in nodes { sum = std.num.min(sum + weight_of(part, compact, exact), ENOUGH) }
+                sum
+            }
+        },
+        .Repeat { min, max, node: inner, .. } => {
+            let one = weight_of(inner, compact, exact)
+            let link = STATE + 2 * LINK
+            match max {
+                .None => {
+                    if min > 0 {
+                        min.to_u64() * one + link
+                    } else if shortest(inner) == LONGER {
+                        one + link
+                    } else {
+                        one + 2 * link + STATE
+                    }
+                },
+                .Some(most) => {
+                    let sure = if min == 0 { STATE } else { min.to_u64() * one }
+                    if min == 0 && most == 1 { STATE + link + one } else if most == min { sure } else { sure + STATE + (most - min).to_u64() * (one + link) }
+                },
+            }
+        },
+    }
+    std.num.min(found, ENOUGH)
+}
+
+priv fn class_weight(spans: [h56m.pattern.Span], compact: bool, exact: bool) -> u64 {
+    if spans.len() == 0 { return 2 * STATE }
+    let last = spans[spans.len() - 1]
+    if last.high < 0x80 { return 2 * STATE + RANGE * spans.len() }
+    if compact && last.low <= 0x80 && last.high == 0x10FFFF {
+        let ranges: u64 = 1
+        for span in spans {
+            if span.low < 0x80 { ranges += 1 }
+        }
+        return 5 * STATE + (ranges + 2) * RANGE
+    }
+    STATE + if exact { h56m.pattern.automaton.wide_weight(spans) } else { MOST_FOR_SPAN * spans.len() }
+}
+
+priv const NEVER: u8 = 0
+
+priv const NOTHING: u8 = 1
+
+priv const LONGER: u8 = 2
+
+priv fn shortest(node: h56m.pattern.Node) -> u8 {
+    match node {
+        .Empty => NOTHING,
+        .Literal { bytes } => if bytes.is_empty() { NOTHING } else { LONGER },
+        .Class { spans } => if spans.is_empty() { NEVER } else { LONGER },
+        .Look { .. } => NOTHING,
+        .Repeat { min, node: inner, .. } => {
+            let one = shortest(inner)
+            if min == 0 && one == LONGER { NOTHING } else { one }
+        },
+        .Group { node: inner, .. } => shortest(inner),
+        .Concat { nodes } => {
+            let found = NOTHING
+            for part in nodes {
+                let one = shortest(part)
+                if one == NEVER { return NEVER }
+                if one == LONGER { found = LONGER }
+            }
+            found
+        },
+        .Either { nodes } => {
+            let found = LONGER
+            for part in nodes {
+                let one = shortest(part)
+                if one == NEVER { return NEVER }
+                if one == NOTHING { found = NOTHING }
+            }
+            found
+        },
+    }
+}
+
+priv fn begins_text(node: h56m.pattern.Node) -> bool {
+    match node {
+        .Look { look } => look == h56m.pattern.Look.TextStart,
+        .Repeat { min, node: inner, .. } => min > 0 && begins_text(inner),
+        .Group { node: inner, .. } => begins_text(inner),
+        .Concat { nodes } => {
+            for part in nodes {
+                if begins_text(part) { return true }
+                if !always_empty(part) { return false }
+            }
+            false
+        },
+        .Either { nodes } => !nodes.is_empty() && nodes.all({ part => begins_text(part) }),
+        _ => false,
+    }
+}
+
+priv fn always_empty(node: h56m.pattern.Node) -> bool {
+    match node {
+        .Empty => true,
+        .Look { .. } => true,
+        .Literal { bytes } => bytes.is_empty(),
+        .Class { .. } => false,
+        .Repeat { max, node: inner, .. } => max is .Some(0) || always_empty(inner),
+        .Group { node: inner, .. } => always_empty(inner),
+        .Concat { nodes } => nodes.all({ part => always_empty(part) }),
+        .Either { nodes } => nodes.all({ part => always_empty(part) }),
+    }
+}
+
+priv struct Branch { bytes: Vec<u8>, targets: Vec<u64>, open: u64, chunks: Vec<u64> }
+
+priv fn literals_weight(nodes: [h56m.pattern.Node], exact: bool) -> u64 {
+    let sum = 2 * STATE
+    let branches: Vec<Branch> = [Branch { bytes: [], targets: [], open: 0, chunks: [] }]
+    for node in nodes {
+        if node is .Literal { bytes } {
+            if exact { insert(mut branches, bytes.view_of()) } else { sum += MOST_FOR_BYTE * bytes.len() + LINK }
+        }
+    }
+    if !exact { return sum }
+    sum = STATE
+    for i in 0..branches.len() {
+        if i > 0 && branches[i].bytes.is_empty() { continue }
+        let links = branches[i].chunks.len()
+        for size in branches[i].chunks {
+            if size > 0 { links += 1 }
+            sum += chunk_weight(size)
+        }
+        let size = branches[i].bytes.len() - branches[i].open
+        if size > 0 { links += 1 }
+        sum += chunk_weight(size) + STATE + LINK * links
+    }
+    sum
+}
+
+priv fn chunk_weight(size: u64) -> u64 {
+    if size == 0 { return 0 }
+    if size == 1 { STATE } else { STATE + RANGE * size }
+}
+
+priv fn insert(mut branches: Vec<Branch>, bytes: [u8]) {
+    let at: u64 = 0
+    for byte in bytes {
+        let next: u64 = 0
+        for i in branches[at].open..branches[at].bytes.len() {
+            if branches[at].bytes[i] == byte { next = branches[at].targets[i] }
+        }
+        if next == 0 {
+            next = branches.len()
+            branches.push(Branch { bytes: [], targets: [], open: 0, chunks: [] })
+            branches[at].bytes.push(byte)
+            branches[at].targets.push(next)
+        }
+        at = next
+    }
+    if branches[at].bytes.is_empty() && !branches[at].chunks.is_empty() { return }
+    let size = branches[at].bytes.len() - branches[at].open
+    branches[at].chunks.push(size)
+    branches[at].open += size
+}
