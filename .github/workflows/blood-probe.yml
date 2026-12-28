@@ -16,11 +16,8 @@ jobs:
       matrix:
         include:
           - runner: windows-latest
-            file: win32-x64-msvc
           - runner: macos-latest
-            file: darwin-arm64
           - runner: ubuntu-latest
-            file: linux-x64-gnu
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
@@ -37,6 +34,4 @@ jobs:
           cache: "false"
           toolchain: tools
       - run: vp run -r native:release
-      - run: vp exec node "./libs/h56m/native/release/h56m.$FILE.node"
-        env:
-          FILE: ${{ matrix.file }}
+      - run: vp exec node ./libs/h56m/native/h56m.probe.node

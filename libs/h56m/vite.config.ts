@@ -20,8 +20,9 @@ export default defineConfig({
         cache: { ...lockedCache(), output: ["native/*.node"] },
       },
       "native:release": {
-        command: "build-addon --crate native/blood/package.blood --profile release",
-        cache: { ...lockedCache(), output: ["native/release/*.node"] },
+        command: "blood pkg fetch && blood build --emit cdylib --release -o ../h56m.probe.node",
+        cwd: "native/blood",
+        cache: false,
       },
       test: { ...addonTest(), dependsOn: [...addonTest().dependsOn, "blood-test"] },
     },
