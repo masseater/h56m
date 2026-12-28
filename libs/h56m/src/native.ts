@@ -9,39 +9,29 @@ import type { H56mError } from "#/errors.ts";
 export interface DetectorInput {
   readonly config: Omit<EngineConfig, "ignoredSecrets">;
   readonly ignored: readonly string[];
-  readonly traceparent?: string;
 }
 
 /** @hime5 h56m.native.text-input */
 export interface TextInput {
   readonly path: string;
   readonly text: string;
-  readonly traceparent?: string;
 }
 
 /** @hime5 h56m.native.files-input */
 export interface FilesInput {
   readonly root: string;
   readonly paths: readonly string[];
-  readonly traceparent?: string;
 }
 
 /** @hime5 h56m.native.git-input */
 export interface GitInput {
   readonly root: string;
   readonly source: unknown;
-  readonly traceparent?: string;
 }
 
 /** @hime5 h56m.native.paths-input */
 export interface PathsInput {
   readonly paths: readonly string[];
-  readonly traceparent?: string;
-}
-
-/** @hime5 h56m.native.messages-input */
-export interface MessagesInput {
-  readonly traceparent?: string;
 }
 
 /** @hime5 h56m.native.native-changes */
@@ -49,7 +39,7 @@ export interface NativeChanges {
   readonly paths: () => readonly string[];
   readonly commits: () => number | null;
   readonly texts: (input: PathsInput) => unknown;
-  readonly messages: (input: MessagesInput) => unknown;
+  readonly messages: () => unknown;
 }
 
 /** @hime5 h56m.native.native-detector */
@@ -63,10 +53,11 @@ export interface NativeDetector {
 export interface Native {
   readonly SecretDetector: new (input: DetectorInput) => NativeDetector;
   readonly GitChanges: new (input: GitInput) => NativeChanges;
-  readonly flushTelemetry: () => Promise<void>;
+  readonly startSpans: () => void;
+  readonly takeSpans: () => string;
 }
 
-const isNative = exposes<Native>(["SecretDetector", "GitChanges", "flushTelemetry"]);
+const isNative = exposes<Native>(["SecretDetector", "GitChanges", "startSpans", "takeSpans"]);
 
 /** @hime5 h56m.native.addon */
 export const native: Effect.Effect<Native, H56mError> = loadAddon({

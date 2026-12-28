@@ -9,7 +9,6 @@ import type { Finding } from "#/finding.ts";
 import { native } from "#/native.ts";
 import type { NativeChanges, NativeDetector } from "#/native.ts";
 import type { Plugin } from "#/settings.ts";
-import { withParent } from "#/traced.ts";
 
 /** @hime5 h56m.detector.one-file */
 const ONE_FILE = 1;
@@ -64,48 +63,34 @@ const run = ({ name, files, call }: NativeScan): Effect.Effect<readonly Finding[
 
 const scannerOf = (detector: NativeDetector): Detector => ({
   scanText: (scan) =>
-    withParent(scan).pipe(
-      Effect.flatMap((input) =>
-        run({ name: "h56m.text", files: ONE_FILE, call: () => detector.scan(input) }),
-      ),
+    run({ name: "h56m.text", files: ONE_FILE, call: () => detector.scan(scan) }).pipe(
       Effect.withSpan("h56m.scan_text"),
     ),
   scanFiles: (scan) =>
-    withParent(scan).pipe(
-      Effect.flatMap((input) =>
-        run({
-          name: "h56m.files",
-          files: Arr.length(scan.paths),
-          call: () => detector.scanFiles(input),
-        }),
-      ),
-      Effect.withSpan("h56m.scan_files"),
-    ),
+    run({
+      name: "h56m.files",
+      files: Arr.length(scan.paths),
+      call: () => detector.scanFiles(scan),
+    }).pipe(Effect.withSpan("h56m.scan_files")),
   scanChanges: ({ changes, paths }) =>
-    withParent({ paths }).pipe(
-      Effect.flatMap((input) =>
-        run({
-          name: "h56m.changes",
-          files: Arr.length(paths),
-          call: () => detector.scanChanges(changes, input),
-        }),
-      ),
-      Effect.withSpan("h56m.scan_changes"),
-    ),
+    run({
+      name: "h56m.changes",
+      files: Arr.length(paths),
+      call: () => detector.scanChanges(changes, { paths }),
+    }).pipe(Effect.withSpan("h56m.scan_changes")),
 });
 
-export const detectorOf = Effect.fn(function* detectorOf(config: EngineConfig) {
-  const { ignoredSecrets = [], ...rest } = config;
-  const input = yield* withParent({ config: rest, ignored: ignoredSecrets });
-  const detector = yield* callAddon({
+export const detectorOf = ({
+  ignoredSecrets = [],
+  ...config
+}: EngineConfig): Effect.Effect<Detector, H56mError> =>
+  callAddon({
     addon: native,
     name: "h56m",
     files: WHOLE_REPOSITORY,
-    call: (addon) => new addon.SecretDetector(input),
+    call: (addon) => new addon.SecretDetector({ config, ignored: ignoredSecrets }),
     failWith: failedWith,
-  });
-  return scannerOf(detector);
-});
+  }).pipe(Effect.map(scannerOf));
 
 /** @hime5 h56m.detector.detector-config */
 interface DetectorConfig {

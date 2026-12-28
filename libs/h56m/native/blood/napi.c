@@ -1,3 +1,7 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -12,7 +16,6 @@
 typedef struct napi_env__ *napi_env;
 typedef struct napi_value__ *napi_value;
 typedef struct napi_callback_info__ *napi_callback_info;
-typedef struct napi_deferred__ *napi_deferred;
 typedef int napi_status;
 typedef napi_value (*napi_callback)(napi_env, napi_callback_info);
 typedef void (*napi_finalize)(napi_env, void *, void *);
@@ -41,7 +44,7 @@ extern void h56m_changes_drop(uint64_t changes);
 extern uint8_t h56m_changes_paths(uint64_t changes, uint64_t target);
 extern uint8_t h56m_changes_commits(uint64_t changes, uint64_t target);
 extern uint8_t h56m_changes_texts(uint64_t changes, const uint8_t *input, size_t length, uint64_t target);
-extern uint8_t h56m_changes_messages(uint64_t changes, const uint8_t *input, size_t length, uint64_t target);
+extern uint8_t h56m_changes_messages(uint64_t changes, uint64_t target);
 extern const char *blood_last_trap_msg(void);
 
 typedef uint8_t (*asked)(uint64_t, const uint8_t *, size_t, uint64_t);
@@ -61,8 +64,6 @@ static struct {
   napi_status (*set_named_property)(napi_env, napi_value, const char *, napi_value);
   napi_status (*call_function)(napi_env, napi_value, napi_value, size_t, const napi_value *, napi_value *);
   napi_status (*run_script)(napi_env, napi_value, napi_value *);
-  napi_status (*create_promise)(napi_env, napi_deferred *, napi_value *);
-  napi_status (*resolve_deferred)(napi_env, napi_deferred, napi_value);
   napi_status (*create_array)(napi_env, napi_value *);
   napi_status (*set_element)(napi_env, napi_value, uint32_t, napi_value);
   napi_status (*create_string_utf8)(napi_env, const char *, size_t, napi_value *);
@@ -90,8 +91,19 @@ struct input {
 
 #ifdef _WIN32
 static void *symbol(const char *name) { return (void *)GetProcAddress(GetModuleHandleA(NULL), name); }
+
+static int pinned(void) {
+  HMODULE itself;
+  return GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCSTR)&node,
+                            &itself) != 0;
+}
 #else
 static void *symbol(const char *name) { return dlsym(RTLD_DEFAULT, name); }
+
+static int pinned(void) {
+  Dl_info itself;
+  return dladdr(&node, &itself) != 0 && dlopen(itself.dli_fname, RTLD_NOW | RTLD_NODELETE) != NULL;
+}
 #endif
 
 uint8_t h56m_sha256(const uint8_t *bytes, size_t length, uint8_t *digest, size_t digest_length) {
@@ -417,16 +429,16 @@ static napi_value scan_changes(napi_env env, napi_callback_info info) {
   return settled(&answer, status);
 }
 
-static napi_value flush_telemetry(napi_env env, napi_callback_info info) {
+static napi_value start_spans(napi_env env, napi_callback_info info) {
+  (void)env;
   (void)info;
-  napi_deferred deferred;
-  napi_value promise;
-  napi_value undefined;
-  if (node.create_promise(env, &deferred, &promise) != NAPI_OK || node.get_undefined(env, &undefined) != NAPI_OK ||
-      node.resolve_deferred(env, deferred, undefined) != NAPI_OK) {
-    return NULL;
-  }
-  return promise;
+  return NULL;
+}
+
+static napi_value take_spans(napi_env env, napi_callback_info info) {
+  (void)info;
+  napi_value none;
+  return node.create_string_utf8(env, "[]", 2, &none) == NAPI_OK ? none : NULL;
 }
 
 #define METHOD(name, callback, data) \
@@ -437,6 +449,12 @@ static int defined(napi_env env, napi_value exports, const char *name, napi_call
   napi_value class;
   return node.define_class(env, name, (size_t)-1, constructor, NULL, count, methods, &class) == NAPI_OK &&
          node.set_named_property(env, exports, name, class) == NAPI_OK;
+}
+
+static int offered(napi_env env, napi_value exports, const char *name, napi_callback call) {
+  napi_value function;
+  return node.create_function(env, name, (size_t)-1, call, NULL, &function) == NAPI_OK &&
+         node.set_named_property(env, exports, name, function) == NAPI_OK;
 }
 
 static int resolved(void) {
@@ -454,8 +472,6 @@ static int resolved(void) {
       {"napi_set_named_property", (void **)&node.set_named_property},
       {"napi_call_function", (void **)&node.call_function},
       {"napi_run_script", (void **)&node.run_script},
-      {"napi_create_promise", (void **)&node.create_promise},
-      {"napi_resolve_deferred", (void **)&node.resolve_deferred},
       {"napi_create_array", (void **)&node.create_array},
       {"napi_set_element", (void **)&node.set_element},
       {"napi_create_string_utf8", (void **)&node.create_string_utf8},
@@ -477,7 +493,6 @@ static int resolved(void) {
 uint64_t h56m_napi_init(uint64_t env_bits, uint64_t exports_bits) {
   napi_env env = (napi_env)(uintptr_t)env_bits;
   napi_value exports = (napi_value)(uintptr_t)exports_bits;
-  napi_value flush;
   const napi_property_descriptor detects[] = {
       METHOD("scan", ask, h56m_detector_scan),
       METHOD("scanFiles", ask, h56m_detector_scan_files),
@@ -487,12 +502,11 @@ uint64_t h56m_napi_init(uint64_t env_bits, uint64_t exports_bits) {
       METHOD("paths", tell, h56m_changes_paths),
       METHOD("commits", tell, h56m_changes_commits),
       METHOD("texts", ask, h56m_changes_texts),
-      METHOD("messages", ask, h56m_changes_messages),
+      METHOD("messages", tell, h56m_changes_messages),
   };
-  if (!resolved() || !defined(env, exports, "SecretDetector", detector, 3, detects) ||
+  if (!pinned() || !resolved() || !defined(env, exports, "SecretDetector", detector, 3, detects) ||
       !defined(env, exports, "GitChanges", changes, 4, changed) ||
-      node.create_function(env, "flushTelemetry", (size_t)-1, flush_telemetry, NULL, &flush) != NAPI_OK ||
-      node.set_named_property(env, exports, "flushTelemetry", flush) != NAPI_OK) {
+      !offered(env, exports, "startSpans", start_spans) || !offered(env, exports, "takeSpans", take_spans)) {
     return 0;
   }
   return exports_bits;

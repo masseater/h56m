@@ -211,8 +211,8 @@ catalogs:
       specifier: 0.9.0
       version: 0.9.0
     '@r_masseater/vpa-lintframe':
-      specifier: 0.12.0
-      version: 0.12.0
+      specifier: 0.13.0
+      version: 0.13.0
     '@types/node':
       specifier: 26.6.12
       version: 26.6.12
@@ -321,7 +321,7 @@ importers:
         version: 0.9.0(b32d4b486af69b7ee5b1e6a37861c852)
       '@r_masseater/vpa-lintframe':
         specifier: 'catalog:'
-        version: 0.12.0(f1725455faaab033a6385906833f2c64)
+        version: 0.13.0(f1725455faaab033a6385906833f2c64)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.12
@@ -366,7 +366,7 @@ importers:
         version: 0.9.0(b32d4b486af69b7ee5b1e6a37861c852)
       '@r_masseater/vpa-lintframe':
         specifier: 'catalog:'
-        version: 0.12.0(f1725455faaab033a6385906833f2c64)
+        version: 0.13.0(f1725455faaab033a6385906833f2c64)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.12
@@ -1846,8 +1846,8 @@ packages:
       vite: '*'
       vite-plus: '>=1.10.0'
 
-  '@r_masseater/vpa-lintframe@0.12.0':
-    resolution: {integrity: sha512-GWtyB9imzpTcNUUFn4FIZGwIJQfhV4vk6OCFtgFMwgGy5N8SuNtZpos5B3OnGoahGyJBxtCeCHbNuyU5zwR/ww==}
+  '@r_masseater/vpa-lintframe@0.13.0':
+    resolution: {integrity: sha512-vvwo/VXWFRoFsv0Z8auaxilvAIiBl+Vwe7x8ANAEokHy9VRU1fuAvovOI9/ut17M2pKCCQChJ5NpZ+rPXdvP3A==}
     engines: {node: '>=26.13.1'}
     hasBin: true
     peerDependencies:
@@ -6595,7 +6595,7 @@ snapshots:
       vite: '@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1)'
       vite-plus: 1.12.0(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(oxlint-tsgolint@7.1.2000)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1)
 
-  '@r_masseater/vpa-lintframe@0.12.0(f1725455faaab033a6385906833f2c64)':
+  '@r_masseater/vpa-lintframe@0.13.0(f1725455faaab033a6385906833f2c64)':
     dependencies:
       '@effect/platform-node-shared': 4.2.2(effect@4.2.2)
       '@effect/sql-sqlite-node': 4.2.2(effect@4.2.2)
