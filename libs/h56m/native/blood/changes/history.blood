@@ -1,0 +1,190 @@
+namespace h56m.changes
+
+const COMMITS_PER_BATCH: u64 = 8
+const EMPTY_SLOT: u32 = 0xFFFF_FFFF
+
+struct Batch { number: u64, differences: Differences, ends: Vec<u32>, failure: Option<h56m.Refused> }
+
+struct PathTable { slots: Vec<u32>, hashes: Vec<u64>, names: Vec<str> }
+
+struct Collected { paths: PathTable, all: Vec<Change>, parents: Vec<Id>, slots: Vec<u32>, hashes: Vec<u64> }
+
+fn PathTable.new() -> PathTable { PathTable { slots: Vec.filled(1_024, EMPTY_SLOT), hashes: [], names: [] } }
+
+fn place_all(hashes: [u64], size: u64) -> Vec<u32> {
+    let slots: Vec<u32> = Vec.filled(size, EMPTY_SLOT)
+    for number in 0..hashes.len {
+        let slot = hashes[number] & (size - 1)
+        while slots[slot] != EMPTY_SLOT { slot = (slot + 1) & (size - 1) }
+        slots[slot] = number.to_u32()
+    }
+    slots
+}
+
+fn PathTable.number_of(mut table: PathTable, name: [u8]) -> u32 {
+    if !std.bytes.is_valid_utf8(name) { return table.number_of(std.text.from_utf8_lossy(name)) }
+    let hash = std.hash.xxh64(name, 0)
+    let mask = table.slots.len() - 1
+    let slot = hash & mask
+    while table.slots[slot] != EMPTY_SLOT {
+        let known = table.slots[slot]
+        if table.hashes[known.to_u64()] == hash && std.bytes.eq(table.names[known.to_u64()], name) { return known }
+        slot = (slot + 1) & mask
+    }
+    let number = table.names.len().to_u32()
+    table.slots[slot] = number
+    table.hashes.push(hash)
+    table.names.push(std.text.from_utf8_lossy(name))
+    if table.names.len() * 2 > table.slots.len() { table.slots = place_all(table.hashes, table.slots.len() * 2) }
+    number
+}
+
+fn Collected.new() -> Collected { Collected { paths: PathTable.new(), all: [], parents: [], slots: Vec.filled(4_096, EMPTY_SLOT), hashes: [] } }
+
+fn Collected.add(mut collected: Collected, path: [u8], blob: Id, parents: [Id], commit: u32) {
+    let number = collected.paths.number_of(path)
+    let hash = std.hash.wymix(blob.high ^ number.to_u64(), blob.middle ^ 0x9E37_79B9_7F4A_7C15)
+    for parent in parents { hash = std.hash.wymix(hash ^ parent.high, parent.middle ^ 0xD6E8_FEB8_6659_FD93) }
+    let mask = collected.slots.len() - 1
+    let slot = hash & mask
+    while collected.slots[slot] != EMPTY_SLOT {
+        let known = collected.slots[slot].to_u64()
+        if collected.hashes[known] == hash {
+            let change = collected.all[known]
+            if change.path == number && change.blob == blob && change.parents_in(collected.parents) == parents { return }
+        }
+        slot = (slot + 1) & mask
+    }
+    collected.slots[slot] = collected.all.len().to_u32()
+    collected.hashes.push(hash)
+    collected.all.push(Change { path: number, commit, first_parent: collected.parents.len().to_u32(), parent_count: parents.len.to_u32(), blob })
+    for parent in parents { collected.parents.push(parent) }
+    if collected.all.len() * 2 > collected.slots.len() { collected.slots = place_all(collected.hashes, collected.slots.len() * 2) }
+}
+
+fn Collected.into_changes(move collected: Collected, store: Store, move commits: Option<Vec<Id>>) -> Changes {
+    let names = move collected.paths.names
+    let order: Vec<u32> = Vec.with_capacity(names.len())
+    for number in 0..names.len() { order.push(number.to_u32()) }
+    order.sort_by({ left, right => std.bytes.cmp(names[left.to_u64()], names[right.to_u64()]) })
+    let ranks: Vec<u32> = Vec.filled(names.len(), 0u32)
+    let paths: Vec<str> = Vec.with_capacity(names.len())
+    for rank in 0..order.len() {
+        ranks[order[rank].to_u64()] = rank.to_u32()
+        paths.push(names[order[rank].to_u64()].clone())
+    }
+    let all = move collected.all
+    for index in 0..all.len() { all[index].path = ranks[all[index].path.to_u64()] }
+    Changes { store: store.clone(), paths: move paths, all: move all, parents: move collected.parents, commits: move commits }
+}
+
+fn Trees.compare_commit(mut trees: Trees, objects: Objects, commits: Commits, number: u32, mut before: Vec<Id>, mut differences: Differences) needs { std.sys.Fs } fails { h56m.Refused } {
+    before.clear()
+    for parent in commits.parents_of(number) { before.push(commits.trees[parent.to_u64()]) }
+    trees.compare(objects, before, commits.trees[number.to_u64()], mut differences)?
+}
+
+fn compare_batches(objects: Objects, commits: Commits, order: [u32], next: std.sync.Atomic<u64>) -> Vec<Batch> needs { std.sys.Fs } {
+    let trees = Trees.new()
+    let before: Vec<Id> = []
+    let batches: Vec<Batch> = []
+    loop {
+        let number = next.fetch_add(1, .Relaxed)
+        let first = number * COMMITS_PER_BATCH
+        if first >= order.len { return batches }
+        let last = if order.len - first < COMMITS_PER_BATCH { order.len } else { first + COMMITS_PER_BATCH }
+        let batch = Batch { number, differences: Differences.new(), ends: [], failure: .None }
+        for index in first..last {
+            let compared: Result<(), h56m.Refused> = try trees.compare_commit(objects, commits, order[index], mut before, mut batch.differences)
+            if move compared is .Err(refusal) {
+                batch.failure = .Some(move refusal)
+                next.store(order.len, .Relaxed)
+                break
+            }
+            batch.ends.push(batch.differences.all.len().to_u32())
+        }
+        batches.push(move batch)
+    }
+}
+
+fn workers_for(jobs: u64) -> u64 needs { std.tasks.Tasks } {
+    let width = std.tasks.Tasks.width()
+    if jobs < width { jobs } else { width }
+}
+
+fn compare_commits(objects: Objects, commits: Commits, order: [u32]) -> Collected needs { std.sys.Fs, std.tasks.Tasks } fails { h56m.Refused } {
+    let next = std.sync.Atomic.new(0u64)
+    let batch_count = (order.len + COMMITS_PER_BATCH - 1) / COMMITS_PER_BATCH
+    let parts = std.tasks.run_workers(workers_for(batch_count), { _worker => compare_batches(objects, commits, order, next) })
+    let batches: Vec<Batch> = []
+    while parts.try_pop() is .Some(part) { while part.try_pop() is .Some(batch) { batches.push(move batch) } }
+    batches.sort_by({ left, right => left.number.cmp(right.number) })
+    let collected = Collected.new()
+    for batch in batches {
+        if batch.failure is .Some(refusal) { fail refused(refusal.message) }
+        let at: u64 = 0
+        for index in 0..batch.ends.len() {
+            while at < batch.ends[index].to_u64() {
+                let found = batch.differences.all[at]
+                let first = found.first_parent.to_u64()
+                let parents = batch.differences.parents[first..first + found.parent_count.to_u64()]
+                collected.add(batch.differences.names[found.start.to_u64()..found.end.to_u64()], found.blob, parents, (batch.number * COMMITS_PER_BATCH + index).to_u32())
+                at += 1
+            }
+        }
+    }
+    collected
+}
+
+struct Range { head: Id, base: Option<Id>, commits: Commits, order: Vec<u32> }
+
+fn read_range(repository: Repository, base: Option<str>, head: str) -> Range needs { std.sys.Fs } fails { h56m.Refused } {
+    let maps = map_packs(repository.store)
+    defer close_all(move maps)
+    let objects = view_objects(repository.store, maps)
+    let resolver = Resolver.new(repository.boundary()?)
+    let end = resolver.commit_of(repository, objects, head)?
+    let start: Option<Id> = .None
+    if base is .Some(revision) {
+        let found: Result<Id, h56m.Refused> = try resolver.commit_of(repository, objects, revision)
+        if found is .Ok(id) { start = .Some(id) }
+    }
+    let end_number = resolver.commits.number_of(end)
+    let start_number: Option<u32> = if start is .Some(id) { .Some(resolver.commits.number_of(id)) } else { .None }
+    let range = resolver.commits.range(objects, mut resolver.reader, resolver.boundary, end_number, start_number)?
+    let order = resolver.commits.oldest_first(end_number, range)
+    for number in order {
+        let first = resolver.commits.first_parent[number.to_u64()].to_u64()
+        for index in first..first + resolver.commits.parent_count[number.to_u64()].to_u64() {
+            resolver.commits.require_tree(objects, mut resolver.reader, resolver.commits.parents[index])?
+        }
+    }
+    Range { head: end, base: start, commits: move resolver.commits, order: move order }
+}
+
+fn history(repository: Repository, base: Option<str>, head: str) -> Changes needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { h56m.Refused } {
+    let range = read_range(repository, base, head)?
+    let command: Vec<str> = ["-c", "log.showRoot=true", "log", "--format=", "-m", range.head.to_hex()]
+    if range.base is .Some(hidden) { command.push("^${hidden.to_hex()}") }
+    let_git_fetch(repository, command)?
+    let maps = map_packs(repository.store)
+    defer close_all(move maps)
+    let objects = view_objects(repository.store, maps)
+    let collected = compare_commits(objects, range.commits, range.order)?
+    let ids: Vec<Id> = Vec.with_capacity(range.order.len())
+    for number in range.order { ids.push(range.commits.ids[number.to_u64()]) }
+    collected.into_changes(repository.store, .Some(move ids))
+}
+
+fn let_git_fetch(repository: Repository, command: [str]) needs { std.sys.Process } fails { h56m.Refused } {
+    if !repository.settings.is_partial() { return }
+    let call = std.sys.command("git")
+    for argument in command { std.sys.arg(mut call, argument) }
+    for argument in ["-p", "--no-ext-diff", "--no-textconv", "--no-renames", "--"] { std.sys.arg(mut call, argument) }
+    std.sys.in_dir(mut call, repository.work_dir.to_str_lossy())
+    call.stdout = .Null
+    call.stderr = .Capture
+    let output = std.sys.Process.run_status(call) catch { std.sys.IoError { kind, .. } => fail refused("git could not start: ${io_text(kind)}") }
+    if output.status is .Code { code: 0 } { return }
+    fail refused("git could not fetch the files that this partial clone lacks: ${std.text.trim(std.text.from_utf8_lossy(output.stderr))}")
+}

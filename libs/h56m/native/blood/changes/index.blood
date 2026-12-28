@@ -1,0 +1,233 @@
+namespace h56m.changes
+
+const HEADER_BYTES: u64 = 12
+const FIXED_BYTES: u64 = 62
+const SMALLEST_ENTRY: u64 = 64
+const PATH_LENGTH_MASK: u16 = 0x0FFF
+const EXTENDED_FLAG: u16 = 0x4000
+const KNOWN_EXTENDED_FLAGS: u16 = 0x6000
+const KNOWN_MODE_BITS: u32 = 0xE1ED
+const FILE_MODE: u32 = 0x81A4
+const EXECUTABLE_MODE: u32 = 0x81ED
+
+@derive(Copy)
+pub struct IndexEntry { id: Id, start: u64, end: u64, mode: u32, stage: u8, is_removed: bool }
+
+pub struct Index { entries: Vec<IndexEntry>, names: Vec<u8> }
+
+struct Bitmap { count: u64, words: Vec<u64> }
+
+struct SharedLink { shared: Id, deleted: Bitmap, replaced: Bitmap, has_bitmaps: bool }
+
+struct Decoded { index: Index, link: Option<SharedLink> }
+
+fn IndexEntry.is_file(entry: IndexEntry) -> bool { entry.stage == 0 && (entry.mode == FILE_MODE || entry.mode == EXECUTABLE_MODE) }
+
+pub fn Index.path_of(index: Index, entry: IndexEntry) -> [u8] from { index } { index.names[entry.start..entry.end] }
+
+fn read_offset(data: [u8], mut at: u64) -> Option<u64> {
+    if at >= data.len { return .None }
+    let byte = data[at]
+    at += 1
+    let value = (byte & 127).to_u64()
+    while byte >= 128 {
+        if at >= data.len || value > 1 << 55 { return .None }
+        byte = data[at]
+        at += 1
+        value = ((value + 1) << 7) | (byte & 127).to_u64()
+    }
+    .Some(value)
+}
+
+fn read_entry(data: [u8], is_compressed: bool, mut at: u64, mut index: Index) -> bool {
+    let first = at
+    if data.len - at < FIXED_BYTES { return false }
+    let mode = std.bytes.load_u32_be(data, at + 24) & KNOWN_MODE_BITS
+    let id = Id.at(data, at + 40)
+    let flags = std.bytes.load_u16_be(data, at + 60)
+    at += FIXED_BYTES
+    if flags & EXTENDED_FLAG != 0 {
+        if data.len - at < 2 || std.bytes.load_u16_be(data, at) & ~KNOWN_EXTENDED_FLAGS != 0 { return false }
+        at += 2
+    }
+    let start = index.names.len()
+    if is_compressed {
+        let .Some(dropped) = read_offset(data, mut at) else { return false }
+        if index.entries.len() > 0 {
+            let previous = index.entries[index.entries.len() - 1]
+            if dropped > previous.end - previous.start { return false }
+            for position in previous.start..previous.end - dropped { index.names.push(index.names[position]) }
+        }
+    }
+    let length = (flags & PATH_LENGTH_MASK).to_u64()
+    if is_compressed || length == PATH_LENGTH_MASK.to_u64() {
+        let end = std.bytes.find_byte(data, at, data.len, 0u8)
+        if end == data.len { return false }
+        index.names.push_bytes(data[at..end])
+        at = end + 1
+    } else {
+        if data.len - at < length { return false }
+        index.names.push_bytes(data[at..at + length])
+        at = first + ((at + length - first + 8) & ~7u64)
+        if at > data.len { return false }
+    }
+    index.entries.push(IndexEntry { id, start, end: index.names.len(), mode, stage: ((flags >> 12) & 3).to_u8(), is_removed: false })
+    true
+}
+
+fn read_bitmap(data: [u8], mut at: u64) -> Bitmap fails { h56m.Refused } {
+    let left = data.len - at
+    if left < 4 { fail refused("eof reading amount of bits") }
+    if left < 8 { fail refused("eof reading chunk length") }
+    let count = std.bytes.load_u32_be(data, at).to_u64()
+    let length = std.bytes.load_u32_be(data, at + 4).to_u64()
+    if (left - 8) / 8 < length { fail refused("eof while reading bit data") }
+    if left - 8 - length * 8 < 4 { fail refused("eof while reading run length width") }
+    let words: Vec<u64> = Vec.with_capacity(length)
+    for number in 0..length { words.push(std.bytes.load_u64_be(data, at + 8 + number * 8)) }
+    at += 12 + length * 8
+    Bitmap { count, words: move words }
+}
+
+fn Bitmap.positions(bitmap: Bitmap, limit: u64, mut set: Vec<u64>) -> bool {
+    let position: u64 = 0
+    let next: u64 = 0
+    while next < bitmap.words.len() {
+        let marker = bitmap.words[next]
+        next += 1
+        let run = ((marker >> 1) & 0xFFFF_FFFF) * 64
+        if run > bitmap.count - position { return false }
+        if marker & 1 == 1 {
+            for bit in position..position + run {
+                set.push(bit)
+                if bit >= limit { return true }
+            }
+        }
+        position += run
+        for _ in 0..marker >> 33 {
+            if next >= bitmap.words.len() || position == bitmap.count { return false }
+            let bits = bitmap.words[next]
+            next += 1
+            let width: u64 = if bitmap.count - position < 64 { bitmap.count - position } else { 64 }
+            if width < 64 && bits >> width != 0 { return false }
+            while bits != 0 {
+                let bit = position + bits.trailing_zeros()
+                set.push(bit)
+                if bit >= limit { return true }
+                bits = bits & (bits - 1)
+            }
+            position += width
+        }
+    }
+    true
+}
+
+fn read_link(data: [u8]) -> SharedLink fails { h56m.Refused } {
+    if data.len < ID_BYTES { fail refused("Could not parse mandatory link extension: link extension too short to read share index checksum") }
+    let shared = Id.at(data, 0)
+    if data.len == ID_BYTES { return SharedLink { shared, deleted: Bitmap { count: 0, words: [] }, replaced: Bitmap { count: 0, words: [] }, has_bitmaps: false } }
+    let at = ID_BYTES
+    let deleted = read_bitmap(data, mut at) catch { h56m.Refused { message } => fail refused("Could not parse mandatory link extension: delete bitmap corrupt: $message") }
+    let replaced = read_bitmap(data, mut at) catch { h56m.Refused { message } => fail refused("Could not parse mandatory link extension: replace bitmap corrupt: $message") }
+    if at != data.len { fail refused("Could not parse mandatory link extension: garbage trailing link extension") }
+    SharedLink { shared, deleted: move deleted, replaced: move replaced, has_bitmaps: true }
+}
+
+fn decode_index(data: [u8]) -> Decoded fails { h56m.Refused } {
+    if data.len < HEADER_BYTES + ID_BYTES { fail refused("File is too small even for header with zero entries and smallest hash") }
+    if data[0..4] != b"DIRC" { fail refused("Signature mismatch - this doesn't claim to be a header file") }
+    let version = std.bytes.load_u32_be(data, 4)
+    if version < 2 || version > 4 { fail refused("Index version $version is not supported") }
+    let count = std.bytes.load_u32_be(data, 8).to_u64()
+    let end = data.len - ID_BYTES
+    if count > (end - HEADER_BYTES) / SMALLEST_ENTRY { fail refused("Declared entry count exceeds possible entries for file size") }
+    let index = Index { entries: Vec.with_capacity(count), names: Vec.with_capacity(end - HEADER_BYTES - count * FIXED_BYTES) }
+    let at = HEADER_BYTES
+    for number in 0..count { if !read_entry(data, version == 4, mut at, mut index) { fail refused("Could not parse entry at index $number") } }
+    let link: Option<SharedLink> = .None
+    while at + 8 <= end {
+        let size = std.bytes.load_u32_be(data, at + 4).to_u64()
+        if end - at - 8 < size {
+            at += 8
+            break
+        }
+        let name = data[at..at + 4]
+        let body = data[at + 8..at + 8 + size]
+        if name == b"link" { link = .Some(read_link(body)?) } else if name[0] >= 'a' && name[0] <= 'z' && (name != b"sdir" || size > 0) {
+            fail refused("Encountered mandatory extension '${std.text.from_utf8_lossy(name)}' which isn't implemented yet")
+        }
+        at += 8 + size
+    }
+    if at != end { fail refused("Index trailer should have been 20 bytes long, but was ${data.len - at}") }
+    Decoded { index: move index, link: move link }
+}
+
+fn load_index(path: std.path.OsPath, is_unchecked: bool, expected: Option<Id>) -> Decoded needs { std.sys.Fs } fails { h56m.Refused } {
+    let bytes = std.bytes.Bytes.new()
+    try { std.sys.Fs.read_into_os(path, mut bytes)? } catch {
+        std.sys.IoError { kind, .. } => fail refused("Could not open index file at \"${absolute(path)}\": ${io_text(kind)}")
+    }
+    let data = bytes.view_of()
+    let trailer = if data.len < ID_BYTES { Id { high: 0, middle: 0, low: 0 } } else { Id.at(data, data.len - ID_BYTES) }
+    if !trailer.is_zero() && !is_unchecked {
+        let actual = std.crypto.sha1(data[0..data.len - ID_BYTES])
+        if Id.at(actual, 0) != trailer { fail mismatched(Id.at(actual, 0), trailer) }
+    }
+    let decoded = decode_index(data)?
+    if expected is .Some(id) && !trailer.is_zero() && id != trailer { fail mismatched(trailer, id) }
+    decoded
+}
+
+fn mismatched(actual: Id, expected: Id) -> h56m.Refused {
+    refused("Shared index checksum mismatch: Hash was ${actual.to_hex()}, but should have been ${expected.to_hex()}")
+}
+
+fn absolute(path: std.path.OsPath) -> str needs { std.sys.Fs } {
+    if path.is_absolute() { return path.to_str_lossy() }
+    let current = std.sys.Fs.resolve(".") catch { std.sys.IoError { .. } => return path.to_str_lossy() }
+    std.path.OsPath.from_str(current).join_path(path).to_str_lossy()
+}
+
+pub fn read_index(path: std.path.OsPath, is_unchecked: bool) -> Index needs { std.sys.Fs } fails { h56m.Refused } {
+    let own = load_index(path, is_unchecked, .None)?
+    let .Some(link) = own.link else { return own.index }
+    let folder = if path.parent() is .Some(parent) { std.path.OsPath.from_bytes(parent) } else { std.path.OsPath.new() }
+    let shared_name = "sharedindex.${link.shared.to_hex()}"
+    let shared = load_index(under(folder, shared_name), is_unchecked, .Some(link.shared))?.index
+    if !link.has_bitmaps { return own.index }
+    let used: u64 = 0
+    let positions: Vec<u64> = []
+    let is_replaced_whole = link.replaced.positions(shared.entries.len(), mut positions)
+    for position in positions {
+        if position >= shared.entries.len() { fail refused("replace bitmap length exceeds shared index length - more entries in bitmap than found in shared index") }
+        if used >= own.index.entries.len() { fail refused("replace bitmap length exceeds split index length - more entries in bitmap than found in split index") }
+        let entry = own.index.entries[used]
+        let before = shared.entries[position]
+        if entry.start != entry.end { fail refused("paths in split index entries that are for replacement should be empty") }
+        if before.start == before.end { fail refused("paths in shared index entries that are replaced should not be empty") }
+        shared.entries[position] = IndexEntry { id: entry.id, start: before.start, end: before.end, mode: entry.mode, stage: entry.stage, is_removed: false }
+        used += 1
+    }
+    if !is_replaced_whole { fail refused("replace bitmap is malformed") }
+    for position in used..own.index.entries.len() {
+        let entry = own.index.entries[position]
+        let start = shared.names.len()
+        shared.names.push_bytes(own.index.names[entry.start..entry.end])
+        shared.entries.push(IndexEntry { id: entry.id, start, end: shared.names.len(), mode: entry.mode, stage: entry.stage, is_removed: false })
+    }
+    positions.clear()
+    let is_deleted_whole = link.deleted.positions(shared.entries.len(), mut positions)
+    for position in positions {
+        if position >= shared.entries.len() { fail refused("delete bitmap length exceeds shared index length - more entries in bitmap than found in shared index") }
+        shared.entries[position].is_removed = true
+    }
+    if !is_deleted_whole { fail refused("delete bitmap is malformed") }
+    let kept: Vec<IndexEntry> = Vec.with_capacity(shared.entries.len())
+    for entry in shared.entries { if !entry.is_removed { kept.push(entry) } }
+    let names = move shared.names
+    kept.sort_by({ left, right =>
+        let order = std.bytes.cmp(names[left.start..left.end], names[right.start..right.end])
+        if order == .Equal { left.stage.cmp(right.stage) } else { order }
+    })
+    Index { entries: move kept, names: move names }
+}

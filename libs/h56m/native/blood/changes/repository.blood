@@ -1,0 +1,343 @@
+namespace h56m.changes
+
+const LARGEST_PATH_FILE: u64 = 64 * 1_024
+
+pub struct Repository {
+    git_dir: std.path.OsPath
+    work_dir: std.path.OsPath
+    index: std.path.OsPath
+    settings: Settings
+    references: References
+    store: Store
+    shallow: std.path.OsPath
+}
+
+struct GitDirectory { git_dir: std.path.OsPath, work_dir: Option<std.path.OsPath> }
+
+fn io_text(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotFound => "No such file or directory (os error 2)"
+        .Denied => "Permission denied (os error 13)"
+        .NotDir => "Not a directory (os error 20)"
+        .IsDir => "Is a directory (os error 21)"
+        _ => kind.message()
+    }
+}
+
+pub fn under(base: std.path.OsPath, name: [u8]) -> std.path.OsPath {
+    if base.is_empty() || (name.len > 0 && name[0] == '/') { std.path.OsPath.from_bytes(name) } else { base.join(name) }
+}
+
+fn is_dir(path: std.path.OsPath) -> bool needs { std.sys.Fs } {
+    let stat = std.sys.Fs.stat_follow_os(path) catch { std.sys.IoError { .. } => return false }
+    stat.kind == .Dir
+}
+
+fn exists(path: std.path.OsPath) -> bool needs { std.sys.Fs } {
+    try {
+        let _stat = std.sys.Fs.stat_follow_os(path)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn read_file(path: std.path.OsPath) -> Option<std.bytes.Bytes> needs { std.sys.Fs } {
+    let bytes = std.bytes.Bytes.new()
+    try {
+        std.sys.Fs.read_into_os(path, mut bytes)?
+        .Some(move bytes)
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+fn is_space(byte: u8) -> bool { byte == ' ' || (byte >= 9 && byte <= 13) }
+
+fn trim_end(text: [u8]) -> [u8] {
+    let end = text.len
+    while end > 0 && is_space(text[end - 1]) { end -= 1 }
+    text[0..end]
+}
+
+fn read_path_file(path: std.path.OsPath) -> Option<std.path.OsPath> needs { std.sys.Fs } fails { h56m.Refused } {
+    let bytes = std.bytes.Bytes.new()
+    try { std.sys.Fs.read_into_os(path, mut bytes)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None
+        std.sys.IoError { kind, .. } => fail refused(io_text(kind))
+    }
+    if bytes.len() > LARGEST_PATH_FILE {
+        fail refused("Refusing to open files larger than $LARGEST_PATH_FILE bytes, \"${path.to_str_lossy()}\" was ${bytes.len()} bytes large")
+    }
+    let trimmed = trim_end(bytes)
+    if trimmed.len == 0 { fail refused("Refusing to read an empty path from \"${path.to_str_lossy()}\"") }
+    .Some(std.path.OsPath.from_bytes(trimmed))
+}
+
+fn is_named_dot_git(path: std.path.OsPath) -> bool { if path.file_name() is .Some(name) { name == b".git" } else { false } }
+
+fn parent_of(path: std.path.OsPath) -> std.path.OsPath {
+    let parent = if path.parent() is .Some(parent) { std.path.OsPath.from_bytes(parent) } else { std.path.OsPath.new() }
+    if parent.is_empty() { std.path.OsPath.from_str(".") } else { move parent }
+}
+
+fn follow_git_file(path: std.path.OsPath) -> std.path.OsPath needs { std.sys.Fs } fails { h56m.Refused } {
+    let bytes = std.bytes.Bytes.new()
+    try { std.sys.Fs.read_into_os(path, mut bytes)? } catch { std.sys.IoError { kind, .. } => fail refused(io_text(kind)) }
+    if bytes.len() > LARGEST_PATH_FILE {
+        fail refused("Refusing to open files larger than $LARGEST_PATH_FILE bytes, \"${path.to_str_lossy()}\" was ${bytes.len()} bytes large")
+    }
+    let text = bytes.view_of()
+    let target = if text.starts_with(b"gitdir: ") { trim_end(text[8..]) } else { text[0..0] }
+    if target.len == 0 {
+        fail refused("Format should be 'gitdir: <path>', but got, input=${quoted_bytes(text)}")
+    }
+    under(if path.parent() is .Some(parent) { std.path.OsPath.from_bytes(parent) } else { std.path.OsPath.new() }, target)
+}
+
+fn inspect(path: std.path.OsPath) -> GitDirectory needs { std.sys.Fs } fails { h56m.Refused } {
+    let stat = std.sys.Fs.stat_follow_os(path) catch {
+        std.sys.IoError { kind, .. } => fail refused("Could not retrieve metadata of \"${path.to_str_lossy()}\": ${io_text(kind)}")
+    }
+    let is_file = stat.kind == .File
+    let git_dir = if is_file { follow_git_file(path)? } else { path.clone() }
+    if !exists(git_dir.join_str("HEAD")) { fail refused("Missing HEAD at \".git/HEAD\"") }
+    let common: std.path.OsPath = git_dir.clone()
+    let work_dir: Option<std.path.OsPath> = .None
+    if is_file {
+        if read_path_file(git_dir.join_str("commondir"))? is .Some(name) { common = under(git_dir, name.view_of()) }
+        work_dir = .Some(parent_of(path))
+    } else {
+        let name: Option<std.path.OsPath> = read_path_file(git_dir.join_str("commondir")) catch { h56m.Refused { .. } => .None }
+        let linked: Option<std.path.OsPath> = read_path_file(git_dir.join_str("gitdir")) catch { h56m.Refused { .. } => .None }
+        if name is .Some(name) && linked is .Some(linked) {
+            common = under(git_dir, name.view_of())
+            work_dir = .Some(parent_of(under(git_dir, linked.view_of())))
+        } else if is_named_dot_git(path) { work_dir = .Some(parent_of(path)) }
+    }
+    if !is_dir(common.join_str("objects")) { fail refused("Expected an objects directory at \"${common.join_str("objects").to_str_lossy()}\"") }
+    if !is_dir(common.join_str("refs")) { fail refused("Expected a refs directory at \"${common.join_str("refs").to_str_lossy()}\"") }
+    GitDirectory { git_dir: move git_dir, work_dir: move work_dir }
+}
+
+fn find_git_directory(root: str) -> GitDirectory needs { std.sys.Fs } fails { h56m.Refused } {
+    let path = std.path.OsPath.from_str(root)
+    if !is_named_dot_git(path) {
+        let inner: Result<GitDirectory, h56m.Refused> = try inspect(under(path, b".git"))
+        if move inner is .Ok(found) { return move found }
+    }
+    try { inspect(path)? } catch {
+        h56m.Refused { message } => fail refused("\"$root\" does not appear to be a git repository: $message")
+    }
+}
+
+fn check_format(settings: Settings) fails { h56m.Refused } {
+    let versions = settings.values("core", [], "repositoryformatversion")
+    let version: i64 = 0
+    if versions.len() > 0 {
+        version = scaled_number(versions[versions.len() - 1]) catch {
+            h56m.Refused { message } => fail refused("Invalid repository format version, key=\"core.repositoryFormatVersion\": $message")
+        }
+    }
+    if version != 0 && version != 1 { fail refused("Unsupported repository format version; only versions 0 and 1 are supported, input=$version, key=\"core.repositoryFormatVersion\"") }
+    let formats = settings.values("extensions", [], "objectformat")
+    if formats.len() > 0 {
+        if version == 0 { fail refused("extensions.objectFormat is a v1-only extension, but the repository format version is 0; set core.repositoryFormatVersion=1 to use it, or remove extensions.objectFormat to fall back to the default Sha1 format (if supported by this build)") }
+        let format = formats[formats.len() - 1].view_of()
+        let name = lowered(format)
+        let cause = if name == "sha256" { "Object format is not enabled in this build" } else { "Invalid configuration value" }
+        if name != "sha1" { fail refused("Invalid configuration value, key=\"extensions.objectFormat\": $cause, input=${quoted_bytes(format)}") }
+    }
+    let .Some(relative) = settings.last("extensions", [], "relativeworktrees") else { return }
+    if truth_of(relative) is .None {
+        fail refused("Invalid boolean, key=\"extensions.relativeWorktrees\": Booleans need to be 'no', 'off', 'false', '' or 'yes', 'on', 'true' or any number, input=${quoted_bytes(relative)}")
+    }
+    if version == 0 { fail refused("extensions.relativeWorktrees requires core.repositoryFormatVersion=1") }
+}
+
+fn load_settings(common: std.path.OsPath, git_dir: std.path.OsPath) -> Settings needs { std.sys.Fs } fails { h56m.Refused } {
+    let settings = Settings.new()
+    let names: [std.path.OsPath] = [common.join_str("config"), git_dir.join_str("config.worktree")]
+    for index in 0..2u64 {
+        if index == 1 && !settings.is_on("extensions", "worktreeconfig", false) { break }
+        let .Some(text) = read_file(names[index]) else { continue }
+        if !settings.read(text) { fail refused("Repository configuration could not be loaded: Could not parse \"${names[index].to_str_lossy()}\"") }
+        if index == 0 { check_format(settings) catch { h56m.Refused { message } => fail refused("Repository configuration could not be loaded: $message") } }
+    }
+    settings
+}
+
+fn unquoted(text: [u8], mut at: u64) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    at = 1
+    while at < text.len {
+        let byte = text[at]
+        at += 1
+        if byte == '"' { return .Some(move out) }
+        if byte != '\\' {
+            out.push_byte(byte)
+            continue
+        }
+        if at >= text.len { return .None }
+        let escaped = text[at]
+        at += 1
+        if escaped >= '0' && escaped <= '3' {
+            if at + 2 > text.len || text[at] < '0' || text[at] > '7' || text[at + 1] < '0' || text[at + 1] > '7' { return .None }
+            out.push_byte((escaped - '0') * 64 + (text[at] - '0') * 8 + (text[at + 1] - '0'))
+            at += 2
+            continue
+        }
+        out.push_byte(match escaped {
+            'n' => '\n'
+            'r' => '\r'
+            't' => '\t'
+            'a' => 7
+            'b' => 8
+            'v' => 11
+            'f' => 12
+            '"' => '"'
+            '\\' => '\\'
+            _ => return .None
+        })
+    }
+    .None
+}
+
+pub fn alternate_names(text: [u8]) -> Vec<Vec<u8>> {
+    let names: Vec<Vec<u8>> = []
+    let at: u64 = 0
+    while at < text.len {
+        let rest = text[at..]
+        let end = std.bytes.find_byte(rest, 0, rest.len, '\n')
+        let consumed = end
+        if rest[0] == '"' {
+            let used: u64 = 0
+            if unquoted(rest, mut used) is .Some(name) {
+                if name.len() > 0 { names.push(name.clone()) }
+                consumed = used
+            } else { names.push(rest[0..end].to_vec()) }
+        } else if rest[0] != '#' && end > 0 { names.push(rest[0..end].to_vec()) }
+        at += consumed + 1
+    }
+    names
+}
+
+fn real_path(path: std.path.OsPath) -> str needs { std.sys.Fs } {
+    let name = path.normalize().to_str_lossy()
+    std.sys.Fs.resolve(name) catch { std.sys.IoError { .. } => name }
+}
+
+struct Pending { parent: Option<u64>, path: std.path.OsPath }
+
+struct Visited { parent: Option<u64>, real: str }
+
+fn is_ancestor(visited: [Visited], from: Option<u64>, target: u64) -> bool {
+    let at = from
+    while at is .Some(index) {
+        if index == target { return true }
+        at = visited[index].parent
+    }
+    false
+}
+
+fn cycle_of(visited: [Visited], from: Option<u64>, first: u64) -> h56m.Refused {
+    let chain: Vec<u64> = []
+    let at = from
+    while at is .Some(index) {
+        chain.push(index)
+        if index == first { break }
+        at = visited[index].parent
+    }
+    let cycle = std.bytes.Bytes.new()
+    cycle.push_str("Alternates form a cycle")
+    for back in 0..chain.len() {
+        cycle.push_str(" -> ")
+        cycle.push_str(visited[chain[chain.len() - 1 - back]].real)
+    }
+    let text = lossy(cycle)
+    refused("$text: $text: Corruption")
+}
+
+fn object_directories(objects: std.path.OsPath) -> Vec<std.path.OsPath> needs { std.sys.Fs } fails { h56m.Refused } {
+    let directories: Vec<std.path.OsPath> = [objects.clone()]
+    if !exists(objects.join_str("info").join_str("alternates")) { return directories }
+    let pending: Vec<Pending> = [Pending { parent: .None, path: objects.clone() }]
+    let visited: Vec<Visited> = []
+    while pending.try_pop() is .Some(next) {
+        let real = real_path(next.path)
+        let known: Option<u64> = .None
+        for index in 0..visited.len() { if visited[index].real == real { known = .Some(index) } }
+        if known is .Some(index) {
+            if is_ancestor(visited, next.parent, index) { fail cycle_of(visited, next.parent, index) }
+            continue
+        }
+        let number = visited.len()
+        visited.push(Visited { parent: next.parent, real: move real })
+        if read_file(next.path.join_str("info").join_str("alternates")) is .Some(text) {
+            let names = alternate_names(text)
+            for index in 0..names.len() { pending.push(Pending { parent: .Some(number), path: under(objects, names[names.len() - 1 - index]) }) }
+        }
+        if next.parent is .Some(_) { directories.push(next.path.clone()) }
+    }
+    directories
+}
+
+fn replacements_of(references: References, settings: Settings) -> Vec<Replacement> needs { std.sys.Env, std.sys.Fs } {
+    if std.os.env_bytes("GIT_NO_REPLACE_OBJECTS") is .Some(_) || !settings.is_on("core", "usereplacerefs", true) { return [] }
+    let base = if std.os.env_bytes("GIT_REPLACE_REF_BASE") is .Some(base) { base.view_of().to_vec() } else { b"refs/replace/".to_vec() }
+    if base.len() == 0 || base[base.len() - 1] != '/' { base.push_byte('/') }
+    let replacements: Vec<Replacement> = []
+    for name in references.names_under(base) {
+        if Id.from_hex(name[base.len()..]) is .Some(from_id) {
+            if references.read(name) is .Some(target) && target is .Object { id } { replacements.push(Replacement { from_id, to_id: id }) }
+        }
+    }
+    replacements.sort_by({ left, right => left.from_id.cmp(right.from_id) })
+    replacements
+}
+
+pub fn Repository.open(root: str) -> Repository needs { std.sys.Env, std.sys.Fs } fails { h56m.Refused } {
+    let found = find_git_directory(root)?
+    let common = found.git_dir.clone()
+    let is_linked = false
+    if read_path_file(found.git_dir.join_str("commondir"))? is .Some(name) {
+        common = under(found.git_dir, name.view_of())
+        is_linked = true
+    }
+    let settings = load_settings(common, found.git_dir)?
+    let is_bare = settings.is_on("core", "bare", false)
+    let work_dir = if move found.work_dir is .Some(path) { move path } else { found.git_dir.clone() }
+    if is_bare && !is_linked { work_dir = found.git_dir.clone() }
+    if !is_bare && settings.last("core", [], "bare") is .Some(_) && settings.last("core", [], "worktree") is .Some(path) {
+        work_dir = under(found.git_dir, path)
+    }
+    let references = References.open(found.git_dir, common)
+    let index = if std.os.env_bytes("GIT_INDEX_FILE") is .Some(path) { std.path.OsPath.from_bytes(path) } else { found.git_dir.join_str("index") }
+    let shallow = if std.os.env_bytes("GIT_SHALLOW_FILE") is .Some(name) { under(common, name) } else { common.join_str("shallow") }
+    let replacements = replacements_of(references, settings)
+    let directories = object_directories(common.join_str("objects"))?
+    Repository {
+        git_dir: move found.git_dir, work_dir: move work_dir, index: move index, settings: move settings, references: move references,
+        store: Store { directories: move directories, replacements: move replacements }, shallow: move shallow,
+    }
+}
+
+pub fn Repository.boundary(repository: Repository) -> Boundary needs { std.sys.Fs } fails { h56m.Refused } {
+    let bytes = std.bytes.Bytes.new()
+    try { std.sys.Fs.read_into_os(repository.shallow, mut bytes)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return Boundary { cut: [] }
+        std.sys.IoError { kind, .. } => fail refused("Could not open shallow file for reading: ${io_text(kind)}")
+    }
+    let cut: Vec<Id> = []
+    let at: u64 = 0
+    let text = bytes.view_of()
+    while at < text.len {
+        let end = std.bytes.find_byte(text, at, text.len, '\n')
+        let line = text[at..end]
+        if line.len > 0 && line[line.len - 1] == '\r' { line = line[0..line.len - 1] }
+        let .Some(id) = Id.from_hex(line) else {
+            let cause = if line.len == ID_DIGITS { "Invalid character encountered" } else { "A hash sized ${line.len} hexadecimal characters is invalid" }
+            fail refused("Could not decode a line in shallow file as hex-encoded object hash: $cause")
+        }
+        cut.push(id)
+        at = end + 1
+    }
+    cut.sort()
+    Boundary { cut: move cut }
+}

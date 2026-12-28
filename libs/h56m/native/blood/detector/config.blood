@@ -1,0 +1,22 @@
+namespace h56m.detector
+
+pub struct Component { id: str, within: str, optional: bool }
+
+pub struct RuleConfig {
+    id: str
+    description: str
+    confidence: str
+    regex: str
+    path: str
+    filter: str
+    prefilter: str
+    keywords: Vec<str>
+    components: Vec<Component>
+    specificity: i64
+    value_group: u64
+    skip_report: bool
+}
+
+pub struct Config { prefilter: str, filter: str, rules: Vec<RuleConfig>, max_decode_depth: u64 }
+
+pub fn Config.read(json: [u8]) -> Config needs { std.sys.Fs, std.tasks.Tasks } fails { h56m.Refused } { fail h56m.Refused { message: "" } }

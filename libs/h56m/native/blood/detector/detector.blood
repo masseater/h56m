@@ -1,0 +1,39 @@
+namespace h56m.detector
+
+pub service Digest {
+    fn of(bytes: [u8]) -> str
+}
+
+@derive(Copy, Eq, Ord)
+pub enum Confidence { Low, Medium, High }
+
+pub struct Finding {
+    rule: str
+    description: str
+    confidence: Confidence
+    path: str
+    line: u64
+    column: u64
+    end_line: u64
+    end_column: u64
+    start: u64
+    end: u64
+    secret: str
+    digest: str
+    commit: Option<str>
+    encoded: bool
+}
+
+pub fn write_findings(findings: [Finding], mut out: std.bytes.Bytes) { }
+
+pub struct Part { path: view str, text: [u8], file: [u8] }
+
+pub struct Detector { ignored: Set<str> }
+
+pub fn Detector.new(config: [u8], ignored: [str]) -> Detector needs { h56m.text.TableData, std.sys.Fs, std.tasks.Tasks } fails { h56m.Refused } {
+    fail h56m.Refused { message: "" }
+}
+
+pub fn Detector.scan_parts(detector: Detector, parts: [Part]) -> Vec<Vec<Finding>> needs { Digest, std.tasks.Tasks } fails { h56m.Refused } { [] }
+
+pub fn Detector.scan_files(detector: Detector, root: str, paths: [str]) -> Vec<Finding> needs { Digest, std.sys.Fs, std.tasks.Tasks } fails { h56m.Refused } { [] }

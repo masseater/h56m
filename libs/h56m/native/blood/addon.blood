@@ -1,0 +1,261 @@
+namespace h56m
+
+priv const ANSWERED: u8 = 1
+
+priv const REFUSED: u8 = 2
+
+pub struct Refused { message: str }
+
+pub extern service Node {
+    fn init(env: u64, exports: u64) -> u64 = "h56m_napi_init"
+    fn answer(target: u64, bytes: [u8]) = "h56m_napi_answer"
+}
+
+pub extern service Hash {
+    fn sha256(bytes: [u8], mut digest: [u8]) -> u8 = "h56m_sha256"
+}
+
+pub layer NodeDigest: h56m.detector.Digest needs { Hash } {
+    fn of(bytes: [u8]) -> str {
+        let digest: [u8; 32] = [0u8; 32]
+        assert Hash.sha256(bytes, mut digest) == 1
+        std.text.to_hex(digest.to_vec())
+    }
+}
+
+priv struct FilesInput { root: str, paths: Vec<str> }
+
+priv struct TextInput { path: str, text: str }
+
+priv const DETECTORS: std.hot.BoxKey<std.sync.Shared<h56m.detector.Detector>> =
+    std.hot.box_key<std.sync.Shared<h56m.detector.Detector>>()
+
+priv const CHANGES: std.hot.BoxKey<std.sync.Shared<h56m.changes.Changes>> =
+    std.hot.box_key<std.sync.Shared<h56m.changes.Changes>>()
+
+priv fn kept<T: std.Portable + std.Shareable>(move value: T, key: std.hot.BoxKey<std.sync.Shared<T>>) -> u64 {
+    match std.hot.try_box_new_shared_with_key<std.sync.Shared<T>>(std.sync.Shared.new(move value), key) {
+        .Ok(handle) => handle,
+        .Err(back) => {
+            std.sync.Shared.release(move back)
+            0
+        },
+    }
+}
+
+priv fn held<T: std.Portable + std.Shareable>(handle: u64, key: std.hot.BoxKey<std.sync.Shared<T>>) -> std.sync.Shared<T> fails { Refused } {
+    loop {
+        match std.hot.try_box_lease<std.sync.Shared<T>>(handle, key) {
+            .Claimed { value: pair } => {
+                let (lease, value) = move pair
+                let copy = value.share()
+                std.hot.box_restore(move lease, move value)
+                break move copy
+            },
+            .Invalid => fail Refused { message: "h56m was called on an object that it did not make" },
+            .Busy => continue,
+        }
+    }
+}
+
+priv fn dropped<T: std.Portable + std.Shareable>(handle: u64, key: std.hot.BoxKey<std.sync.Shared<T>>) {
+    loop {
+        match std.hot.try_box_lease<std.sync.Shared<T>>(handle, key) {
+            .Claimed { value: pair } => {
+                let (lease, value) = move pair
+                std.hot.box_retire(move lease)
+                std.sync.Shared.release(move value)
+                return
+            },
+            .Invalid => return,
+            .Busy => continue,
+        }
+    }
+}
+
+priv fn unread(bad: std.json.Bad, input: [u8]) -> Refused {
+    Refused { message: "h56m cannot read its input: ${bad.format_in(input)}" }
+}
+
+priv fn files_input(input: [u8]) -> FilesInput fails { Refused } {
+    try { decoded_files(input)? } catch { bad => fail unread(bad, input) }
+}
+
+priv fn decoded_files(input: [u8]) -> FilesInput fails { std.json.Bad } {
+    let cursor = std.json.Cursor.new(input)
+    FilesInput { root: cursor.str_or("root", "")?, paths: cursor.field("paths")?.decode<Vec<str>>()? }
+}
+
+priv fn decoded_text(input: [u8]) -> TextInput fails { std.json.Bad } {
+    let cursor = std.json.Cursor.new(input)
+    TextInput { path: cursor.field("path")?.as_str()?, text: cursor.field("text")?.as_str()? }
+}
+
+priv fn text_input(input: [u8]) -> TextInput fails { Refused } {
+    try { decoded_text(input)? } catch { bad => fail unread(bad, input) }
+}
+
+priv fn found(findings: [h56m.detector.Finding]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(256)
+    h56m.detector.write_findings(findings, mut out)
+    move out
+}
+
+priv fn answered(outcome: Result<std.bytes.Bytes, Refused>, target: u64) -> u8 needs { Node } {
+    match outcome {
+        .Ok(out) => {
+            Node.answer(target, out)
+            ANSWERED
+        },
+        .Err(refused) => {
+            Node.answer(target, refused.message)
+            REFUSED
+        },
+    }
+}
+
+priv fn new_detector(input: [u8]) -> h56m.detector.Detector needs { h56m.text.TableData, std.sys.Fs, std.tasks.Tasks } fails { Refused } {
+    try {
+        let cursor = std.json.Cursor.new(input)
+        let ignored = cursor.field("ignored")?.decode<Vec<str>>()?
+        h56m.detector.Detector.new(cursor.field("config")?.raw()?, ignored)?
+    } catch {
+        Refused { message } => fail Refused { message },
+        bad => fail unread(bad, input),
+    }
+}
+
+@export("h56m_detector_new")
+pub fn detector_new(input: [u8], target: u64) -> u64 {
+    provide { Node, h56m.text.TableData, std.tasks.PoolTasks, std.sys.SystemFs, std.os.Libc } {
+        match (try new_detector(input)) {
+            .Ok(detector) => kept(move detector, DETECTORS),
+            .Err(refused) => {
+                Node.answer(target, refused.message)
+                0
+            },
+        }
+    }
+}
+
+@export("h56m_detector_drop")
+pub fn detector_drop(handle: u64) { dropped(handle, DETECTORS) }
+
+priv fn scan_text(handle: u64, input: [u8]) -> std.bytes.Bytes needs { h56m.detector.Digest, std.tasks.Tasks } fails { Refused } {
+    let TextInput { path, text } = text_input(input)?
+    let detector = held(handle, DETECTORS)?
+    defer std.sync.Shared.release(move detector)
+    let parts: Vec<h56m.detector.Part> = [h56m.detector.Part { path, text, file: text }]
+    let all: Result<Vec<Vec<h56m.detector.Finding>>, Refused> = detector.with { d => try d.scan_parts(parts) }
+    found((all?)[0])
+}
+
+@export("h56m_detector_scan")
+pub fn detector_scan(handle: u64, input: [u8], target: u64) -> u8 {
+    provide { Node, NodeDigest, Hash, std.tasks.PoolTasks } { answered(try scan_text(handle, input), target) }
+}
+
+priv fn scan_files(handle: u64, input: [u8]) -> std.bytes.Bytes needs { h56m.detector.Digest, std.sys.Fs, std.tasks.Tasks } fails { Refused } {
+    let FilesInput { root, paths } = files_input(input)?
+    let detector = held(handle, DETECTORS)?
+    defer std.sync.Shared.release(move detector)
+    let all: Result<Vec<h56m.detector.Finding>, Refused> = detector.with { d => try d.scan_files(root, paths) }
+    found(all?)
+}
+
+@export("h56m_detector_scan_files")
+pub fn detector_scan_files(handle: u64, input: [u8], target: u64) -> u8 {
+    provide { Node, NodeDigest, Hash, std.tasks.PoolTasks, std.sys.SystemFs, std.os.Libc } {
+        answered(try scan_files(handle, input), target)
+    }
+}
+
+priv fn scan_changes(handle: u64, changes: u64, input: [u8]) -> std.bytes.Bytes needs { h56m.detector.Digest, std.sys.Fs, std.tasks.Tasks } fails { Refused } {
+    let FilesInput { paths, .. } = files_input(input)?
+    let detector = held(handle, DETECTORS)?
+    defer std.sync.Shared.release(move detector)
+    let from_git = held(changes, CHANGES)?
+    defer std.sync.Shared.release(move from_git)
+    let all: Result<Vec<h56m.detector.Finding>, Refused> = detector.with { d => from_git.with { c => try c.scan(d, paths) } }
+    found(all?)
+}
+
+@export("h56m_detector_scan_changes")
+pub fn detector_scan_changes(handle: u64, changes: u64, input: [u8], target: u64) -> u8 {
+    provide { Node, NodeDigest, Hash, std.tasks.PoolTasks, std.sys.SystemFs, std.os.Libc } {
+        answered(try scan_changes(handle, changes, input), target)
+    }
+}
+
+priv fn new_changes(input: [u8]) -> h56m.changes.Changes needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Refused } {
+    try {
+        let cursor = std.json.Cursor.new(input)
+        let root = cursor.field("root")?.as_str()?
+        h56m.changes.Changes.read(root, cursor.field("source")?.raw()?)?
+    } catch {
+        Refused { message } => fail Refused { message },
+        bad => fail unread(bad, input),
+    }
+}
+
+@export("h56m_changes_new")
+pub fn changes_new(input: [u8], target: u64) -> u64 {
+    provide { Node, std.tasks.PoolTasks, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.os.Libc } {
+        match (try new_changes(input)) {
+            .Ok(changes) => kept(move changes, CHANGES),
+            .Err(refused) => {
+                Node.answer(target, refused.message)
+                0
+            },
+        }
+    }
+}
+
+@export("h56m_changes_drop")
+pub fn changes_drop(handle: u64) { dropped(handle, CHANGES) }
+
+priv fn changed_paths(handle: u64) -> std.bytes.Bytes fails { Refused } {
+    let changes = held(handle, CHANGES)?
+    defer std.sync.Shared.release(move changes)
+    std.bytes.Bytes.from_vec(std.bytes.of_str(std.json.encode(changes.with { c => c.paths() })))
+}
+
+@export("h56m_changes_paths")
+pub fn changes_paths(handle: u64, target: u64) -> u8 { provide { Node } { answered(try changed_paths(handle), target) } }
+
+priv fn commit_count(handle: u64) -> std.bytes.Bytes fails { Refused } {
+    let changes = held(handle, CHANGES)?
+    defer std.sync.Shared.release(move changes)
+    std.bytes.Bytes.from_vec(std.bytes.of_str(std.json.encode(changes.with { c => c.commit_count() })))
+}
+
+@export("h56m_changes_commits")
+pub fn changes_commits(handle: u64, target: u64) -> u8 { provide { Node } { answered(try commit_count(handle), target) } }
+
+priv fn changed_texts(handle: u64, input: [u8]) -> std.bytes.Bytes needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
+    let FilesInput { paths, .. } = files_input(input)?
+    let changes = held(handle, CHANGES)?
+    defer std.sync.Shared.release(move changes)
+    let texts: Result<std.bytes.Bytes, Refused> = changes.with { c => try c.texts(paths) }
+    texts?
+}
+
+@export("h56m_changes_texts")
+pub fn changes_texts(handle: u64, input: [u8], target: u64) -> u8 {
+    provide { Node, std.tasks.PoolTasks, std.sys.SystemFs, std.os.Libc } { answered(try changed_texts(handle, input), target) }
+}
+
+priv fn commit_messages(handle: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { Refused } {
+    let changes = held(handle, CHANGES)?
+    defer std.sync.Shared.release(move changes)
+    let messages: Result<std.bytes.Bytes, Refused> = changes.with { c => try c.messages() }
+    messages?
+}
+
+@export("h56m_changes_messages")
+pub fn changes_messages(handle: u64, input: [u8], target: u64) -> u8 {
+    provide { Node, std.sys.SystemFs, std.os.Libc } { answered(try commit_messages(handle), target) }
+}
+
+@export("napi_register_module_v1")
+pub fn register(env: u64, exports: u64) -> u64 needs { Node } { Node.init(env, exports) }

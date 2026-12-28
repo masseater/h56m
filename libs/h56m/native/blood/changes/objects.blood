@@ -1,0 +1,478 @@
+namespace h56m.changes
+
+const PACK_TRAILER: u64 = 20
+const FANOUT_BYTES: u64 = 1_024
+const PACK_MAGIC: u32 = 0x5041_434B
+const INDEX_MAGIC: u32 = 0xFF74_4F63
+const LARGE_OFFSET: u32 = 0x8000_0000
+const CACHE_WAYS: u64 = 4
+const CACHE_SLOTS: u64 = 1_024
+const CACHE_BYTES: u64 = 64 * 1_024 * 1_024
+const LARGEST_CACHED: u64 = 8 * 1_024 * 1_024
+const LONGEST_CHAIN: u64 = 10_000
+const NO_PACK: u32 = 0xFFFF_FFFF
+
+@derive(Copy, Eq)
+pub enum Kind { Commit, Tree, Blob, Tag }
+
+@derive(Copy, Eq)
+struct Place { pack: u32, offset: u64 }
+
+@derive(Copy)
+struct Link { place: Place, body: u64, size: u64 }
+
+@derive(Copy)
+struct Entry { kind: Option<Kind>, size: u64, body: u64, base: Place }
+
+struct Cached { place: Place, kind: Kind, used: u64, bytes: Vec<u8> }
+
+@derive(Copy, Eq)
+struct Replacement { from_id: Id, to_id: Id }
+
+pub struct Store { directories: Vec<std.path.OsPath>, replacements: Vec<Replacement> }
+
+@derive(Copy)
+struct PackView { data: [u8], index: [u8], version: u8, count: u64 }
+
+pub struct Objects { packs: Vec<PackView>, directories: [std.path.OsPath], replacements: [Replacement] }
+
+pub struct Reader {
+    scratch: std.compress.deflate.InflateScratch
+    loose: std.bytes.Bytes
+    instructions: Vec<u8>
+    chain: Vec<Link>
+    slots: Vec<Cached>
+    held: u64
+    clock: u64
+    hand: u64
+    spare: Vec<u8>
+    last_pack: u64
+}
+
+pub fn Reader.new() -> Reader {
+    let slots: Vec<Cached> = Vec.with_capacity(CACHE_SLOTS)
+    for _ in 0..CACHE_SLOTS { slots.push(Cached { place: Place { pack: NO_PACK, offset: 0 }, kind: .Blob, used: 0, bytes: [] }) }
+    Reader {
+        scratch: std.compress.deflate.InflateScratch.new(), loose: std.bytes.Bytes.new(), instructions: [], chain: [], slots: move slots,
+        held: 0, clock: 0, hand: 0, spare: [], last_pack: 0,
+    }
+}
+
+fn refused(message: str) -> h56m.Refused { h56m.Refused { message: message.clone() } }
+
+fn undecodable() -> h56m.Refused { refused("object parsing failed") }
+
+fn cut_entry(what: str) -> h56m.Refused { refused("Pack entry is truncated: $what") }
+
+fn corrupt_delta(what: str) -> h56m.Refused { refused("Corrupt delta data: $what") }
+
+fn overflowed() -> h56m.Refused { refused("Pack entry header value overflowed while decoding") }
+
+pub fn missing(id: Id) -> h56m.Refused { h56m.Refused { message: "An object with id ${id.to_hex()} could not be found" } }
+
+fn close_all(move maps: Vec<std.ReadMap>) {
+    std.Vec.drain_with<std.ReadMap>(move maps, { move map: std.ReadMap =>
+        let _closed: bool = try {
+            std.ReadMap.close(move map)?
+            true
+        } catch { std.os.Errno { .. } => false }
+    })
+}
+
+fn map_packs(store: Store) -> Vec<std.ReadMap> needs { std.sys.Fs } {
+    let maps: Vec<std.ReadMap> = Vec.new_linear()
+    for directory in store.directories {
+        let folder = directory.join_str("pack")
+        let listed: Vec<std.sys.DirEntry> = std.sys.Fs.list(folder.to_str_lossy()) catch { std.sys.IoError { .. } => continue }
+        for entry in listed {
+            if !entry.name.ends_with(".idx") { continue }
+            let stem = entry.name[0..entry.name.len() - 4]
+            let index = try { std.sys.Fs.mmap_ro_os(folder.join_str(entry.name))? } catch { std.sys.IoError { .. } => continue }
+            let data = try { std.sys.Fs.mmap_ro_os(folder.join_str("$stem.pack"))? } catch { std.sys.IoError { .. } => std.ReadMap.empty() }
+            maps.push_linear(move index)
+            maps.push_linear(move data)
+        }
+    }
+    maps
+}
+
+fn view_of_pack(index: [u8], data: [u8]) -> Option<PackView> from { index, data } {
+    if index.len < FANOUT_BYTES + 2 * PACK_TRAILER || data.len < 12 + PACK_TRAILER { return .None }
+    let is_second = std.bytes.load_u32_be(index, 0) == INDEX_MAGIC
+    if is_second && std.bytes.load_u32_be(index, 4) != 2 { return .None }
+    let version: u8 = if is_second { 2 } else { 1 }
+    let fanout: u64 = if is_second { 8 } else { 0 }
+    if index.len < fanout + FANOUT_BYTES + 2 * PACK_TRAILER { return .None }
+    let count = std.bytes.load_u32_be(index, fanout + FANOUT_BYTES - 4).to_u64()
+    let entry: u64 = if is_second { 28 } else { 24 }
+    if index.len < fanout + FANOUT_BYTES + count * entry + 2 * PACK_TRAILER { return .None }
+    let previous: u32 = 0
+    for first in 0..256u64 {
+        let next = std.bytes.load_u32_be(index, fanout + first * 4)
+        if next < previous { return .None }
+        previous = next
+    }
+    .Some(PackView { data, index, version, count })
+}
+
+fn view_objects(store: Store, maps: Vec<std.ReadMap>) -> Objects from { store, maps } {
+    let packs: Vec<PackView> = []
+    let views = maps.view_linear()
+    for index in 0..views.len / 2 {
+        if view_of_pack(views[index * 2].view_of(), views[index * 2 + 1].view_of()) is .Some(pack) { packs.push(move pack) }
+    }
+    Objects { packs: move packs, directories: store.directories, replacements: store.replacements }
+}
+
+fn PackView.names(pack: PackView) -> u64 { if pack.version == 2 { 8 + FANOUT_BYTES } else { FANOUT_BYTES + 4 } }
+
+fn PackView.stride(pack: PackView) -> u64 { if pack.version == 2 { ID_BYTES } else { ID_BYTES + 4 } }
+
+fn PackView.id_at(pack: PackView, position: u64) -> Id { Id.at(pack.index, pack.names() + position * pack.stride()) }
+
+fn PackView.lower_bound(pack: PackView, id: Id) -> u64 {
+    let fanout: u64 = if pack.version == 2 { 8 } else { 0 }
+    let first = id.high >> 56
+    let low: u64 = if first == 0 { 0 } else { std.bytes.load_u32_be(pack.index, fanout + first * 4 - 4).to_u64() }
+    let high = std.bytes.load_u32_be(pack.index, fanout + first * 4).to_u64()
+    let names = pack.names()
+    let stride = pack.stride()
+    while low < high {
+        let middle = (low + high) / 2
+        let leading = std.bytes.load_u64_be(pack.index, names + middle * stride)
+        if leading < id.high || (leading == id.high && pack.id_at(middle) < id) { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+fn PackView.offset_at(pack: PackView, position: u64) -> Option<u64> {
+    if pack.version == 1 { return .Some(std.bytes.load_u32_be(pack.index, FANOUT_BYTES + position * 24).to_u64()) }
+    let offsets = 8 + FANOUT_BYTES + pack.count * 24
+    let short = std.bytes.load_u32_be(pack.index, offsets + position * 4)
+    if short < LARGE_OFFSET { return .Some(short.to_u64()) }
+    let at = offsets + pack.count * 4 + (short - LARGE_OFFSET).to_u64() * 8
+    if at + 8 + 2 * PACK_TRAILER > pack.index.len { return .None }
+    .Some(std.bytes.load_u64_be(pack.index, at))
+}
+
+fn PackView.find(pack: PackView, id: Id) -> Option<u64> {
+    let position = pack.lower_bound(id)
+    if position < pack.count && pack.id_at(position) == id { pack.offset_at(position) } else { .None }
+}
+
+fn Objects.locate(objects: Objects, id: Id, mut last_pack: u64) -> Option<Place> {
+    let count = objects.packs.len()
+    if count == 0 { return .None }
+    if last_pack >= count { last_pack = 0 }
+    if objects.packs[last_pack].find(id) is .Some(offset) { return .Some(Place { pack: last_pack.to_u32(), offset }) }
+    for index in 0..count {
+        if index == last_pack { continue }
+        if objects.packs[index].find(id) is .Some(offset) {
+            last_pack = index
+            return .Some(Place { pack: index.to_u32(), offset })
+        }
+    }
+    .None
+}
+
+fn Objects.entry_at(objects: Objects, place: Place) -> Entry fails { h56m.Refused } {
+    let data = objects.packs[place.pack.to_u64()].data
+    let end = data.len - PACK_TRAILER
+    if std.bytes.load_u32_be(data, 0) != PACK_MAGIC { fail refused("Pack data type not recognized") }
+    let version = std.bytes.load_u32_be(data, 4)
+    if version != 2 && version != 3 { fail refused("Unsupported pack version: $version") }
+    let at = place.offset
+    if at >= end || at < 12 { fail cut_entry("an entry offset pointing beyond pack data") }
+    let byte = data[at]
+    let code = (byte >> 4) & 7
+    let size = (byte & 15).to_u64()
+    let shift: u64 = 4
+    at += 1
+    while byte >= 128 {
+        if at >= end { fail cut_entry("pack entry header continuation byte") }
+        if shift > 57 { fail overflowed() }
+        byte = data[at]
+        size = size | ((byte & 127).to_u64() << shift)
+        shift += 7
+        at += 1
+    }
+    let kind: Option<Kind> = match code {
+        1 => .Some(.Commit)
+        2 => .Some(.Tree)
+        3 => .Some(.Blob)
+        4 => .Some(.Tag)
+        6 | 7 => .None
+        _ => fail refused("Object type $code is unsupported")
+    }
+    let base = Place { pack: NO_PACK, offset: 0 }
+    if code == 6 {
+        if at >= end { fail cut_entry("an ofs-delta base distance") }
+        byte = data[at]
+        at += 1
+        let distance = (byte & 127).to_u64()
+        while byte >= 128 {
+            if at >= end { fail cut_entry("an ofs-delta base distance continuation byte") }
+            if distance > 1 << 55 { fail overflowed() }
+            byte = data[at]
+            at += 1
+            distance = ((distance + 1) << 7) | (byte & 127).to_u64()
+        }
+        if distance == 0 || distance > place.offset { fail cut_entry("an ofs-delta base distance pointing before pack start") }
+        base = Place { pack: place.pack, offset: place.offset - distance }
+    }
+    if code == 7 {
+        if at + ID_BYTES > end { fail cut_entry("ref-delta base object id") }
+        let last = place.pack.to_u64()
+        base = match objects.locate(Id.at(data, at), mut last) {
+            .Some(found) => found
+            .None => fail missing(Id.at(data, at))
+        }
+        at += ID_BYTES
+    }
+    Entry { kind, size, body: at, base }
+}
+
+fn inflate_exactly(input: [u8], size: u64, mut scratch: std.compress.deflate.InflateScratch, mut out: Vec<u8>) fails { h56m.Refused } {
+    out.clear()
+    let options = std.compress.deflate.Options { max_out: size, max_blocks: std.u64.MAX, size_hint: size }
+    let written: u64 = try { std.compress.deflate.inflate_zlib_consumed_with_scratch_into(input, options, mut scratch, mut out)?.written } catch {
+        std.compress.deflate.Error.OutputTooLarge | std.compress.deflate.Error.Truncated => size + 1
+        _error => fail refused("Failed to decompress pack entry: Could not decode zip stream: Invalid input data")
+    }
+    if written != size { fail cut_entry("pack entry decompressed size does not match entry header") }
+}
+
+fn delta_size(instructions: [u8], mut at: u64) -> u64 fails { h56m.Refused } {
+    let size: u64 = 0
+    let shift: u64 = 0
+    while at < instructions.len {
+        if shift > 56 { fail corrupt_delta("delta header size uses more bits than fit into u64") }
+        let byte = instructions[at]
+        at += 1
+        size = size | ((byte & 127).to_u64() << shift)
+        if byte < 128 { return size }
+        shift += 7
+    }
+    fail corrupt_delta("delta header size is truncated")
+}
+
+fn copy_part(instructions: [u8], mut at: u64, code: u8, bits: u64) -> u64 fails { h56m.Refused } {
+    let value: u64 = 0
+    let left = code
+    let shift: u64 = 0
+    while shift < bits {
+        if left & 1 == 1 {
+            if at >= instructions.len { fail corrupt_delta("delta copy instruction is truncated") }
+            value = value | (instructions[at].to_u64() << shift)
+            at += 1
+        }
+        left = left >> 1
+        shift += 8
+    }
+    value
+}
+
+fn apply_delta(base: [u8], instructions: [u8], mut out: Vec<u8>) fails { h56m.Refused } {
+    out.clear()
+    let at: u64 = 0
+    let base_size = delta_size(instructions, mut at)?
+    if base_size != base.len { fail corrupt_delta("delta base size does not match base object size") }
+    let size = delta_size(instructions, mut at)?
+    out.reserve_u8(if size < CACHE_BYTES * 16 { size } else { CACHE_BYTES * 16 })
+    while at < instructions.len {
+        let code = instructions[at]
+        at += 1
+        let count = code.to_u64()
+        if code >= 128 {
+            let from = copy_part(instructions, mut at, code & 15, 32)?
+            count = copy_part(instructions, mut at, (code >> 4) & 7, 24)?
+            if count == 0 { count = 65_536 }
+            if from + count > base.len { fail corrupt_delta("delta copy range exceeds base object size") }
+            if out.len() + count > size { fail corrupt_delta("delta instructions produced more bytes than promised") }
+            out.push_bytes(base[from..from + count])
+        } else {
+            if count == 0 { fail corrupt_delta("delta command 0 is reserved and invalid") }
+            if at + count > instructions.len { fail corrupt_delta("delta insert data is truncated") }
+            if out.len() + count > size { fail corrupt_delta("delta instructions produced more bytes than promised") }
+            out.push_bytes(instructions[at..at + count])
+            at += count
+        }
+    }
+    if out.len() < size { fail corrupt_delta("delta instructions produced fewer bytes than promised") }
+}
+
+@overflow(wrap)
+fn set_of(place: Place) -> u64 {
+    let mixed = (place.offset ^ (place.pack.to_u64() << 48)) * 0x9E37_79B9_7F4A_7C15
+    (mixed >> 40) & (CACHE_SLOTS / CACHE_WAYS - 1) * CACHE_WAYS
+}
+
+fn Reader.cached(mut reader: Reader, place: Place) -> Option<u64> {
+    let first = set_of(place)
+    for slot in first..first + CACHE_WAYS {
+        if reader.slots[slot].place == place {
+            reader.clock += 1
+            reader.slots[slot].used = reader.clock
+            return .Some(slot)
+        }
+    }
+    .None
+}
+
+fn Reader.evict(mut reader: Reader, slot: u64) {
+    reader.held -= reader.slots[slot].bytes.len()
+    reader.slots[slot].place = Place { pack: NO_PACK, offset: 0 }
+    reader.slots[slot].used = 0
+    let bytes = std.mem.replace(mut reader.slots[slot].bytes, [])
+    if bytes.cap() > reader.spare.cap() { reader.spare = move bytes }
+}
+
+fn Reader.keep(mut reader: Reader, place: Place, kind: Kind, move bytes: Vec<u8>) {
+    if bytes.len() > LARGEST_CACHED {
+        reader.spare = move bytes
+        return
+    }
+    while reader.held + bytes.len() > CACHE_BYTES {
+        if reader.slots[reader.hand].place.pack != NO_PACK { reader.evict(reader.hand) }
+        reader.hand = (reader.hand + 1) % CACHE_SLOTS
+    }
+    let first = set_of(place)
+    let oldest = first
+    for slot in first..first + CACHE_WAYS {
+        if reader.slots[slot].used < reader.slots[oldest].used { oldest = slot }
+    }
+    if reader.slots[oldest].place.pack != NO_PACK { reader.evict(oldest) }
+    reader.clock += 1
+    reader.held += bytes.len()
+    reader.slots[oldest] = Cached { place, kind, used: reader.clock, bytes: move bytes }
+}
+
+fn Reader.buffer(mut reader: Reader) -> Vec<u8> { std.mem.replace(mut reader.spare, []) }
+
+fn Reader.keep_copy(mut reader: Reader, place: Place, kind: Kind, bytes: [u8]) {
+    if bytes.len > LARGEST_CACHED { return }
+    let copy = reader.buffer()
+    copy.clear()
+    copy.push_bytes(bytes)
+    reader.keep(place, kind, move copy)
+}
+
+fn Reader.read_packed(mut reader: Reader, objects: Objects, place: Place, mut out: Vec<u8>) -> Kind fails { h56m.Refused } {
+    reader.chain.clear()
+    let at = place
+    let kind: Kind = .Blob
+    let base: Vec<u8> = []
+    let base_slot: Option<u64> = .None
+    loop {
+        if reader.cached(at) is .Some(slot) {
+            kind = reader.slots[slot].kind
+            base_slot = .Some(slot)
+            break
+        }
+        let entry = objects.entry_at(at)?
+        if entry.kind is .Some(found) {
+            kind = found
+            let input = objects.packs[at.pack.to_u64()].data[entry.body..]
+            if reader.chain.len() == 0 {
+                inflate_exactly(input, entry.size, mut reader.scratch, mut out)?
+                reader.keep_copy(place, kind, out)
+                return kind
+            }
+            base = reader.buffer()
+            inflate_exactly(input, entry.size, mut reader.scratch, mut base)?
+            break
+        }
+        if reader.chain.len() > LONGEST_CHAIN { fail refused("A pack delta chain contains a cycle") }
+        reader.chain.push(Link { place: at, body: entry.body, size: entry.size })
+        at = entry.base
+    }
+    if reader.chain.len() == 0 {
+        if base_slot is .Some(slot) {
+            out.clear()
+            out.push_bytes(reader.slots[slot].bytes)
+        }
+        return kind
+    }
+    let left = reader.chain.len()
+    while left > 0 {
+        left -= 1
+        let link = reader.chain[left]
+        inflate_exactly(objects.packs[link.place.pack.to_u64()].data[link.body..], link.size, mut reader.scratch, mut reader.instructions)?
+        let next: Vec<u8> = if left == 0 { [] } else { reader.buffer() }
+        match base_slot {
+            .Some(slot) => if left == 0 { apply_delta(reader.slots[slot].bytes, reader.instructions, mut out)? } else { apply_delta(reader.slots[slot].bytes, reader.instructions, mut next)? }
+            .None => if left == 0 { apply_delta(base, reader.instructions, mut out)? } else { apply_delta(base, reader.instructions, mut next)? }
+        }
+        if base_slot is .None { reader.keep(at, kind, move base) }
+        base = move next
+        base_slot = .None
+        at = link.place
+    }
+    reader.keep_copy(place, kind, out)
+    kind
+}
+
+fn parse_loose(bytes: [u8]) -> Option<(Kind, u64, u64)> {
+    let limit: u64 = if bytes.len < 64 { bytes.len } else { 64 }
+    let end = std.bytes.find_byte(bytes, 0, limit, 0u8)
+    if end == limit { return .None }
+    let space = std.bytes.find_byte(bytes, 0, end, ' ')
+    if space == end { return .None }
+    let name = bytes[0..space]
+    let kind: Kind = if name == b"blob" { .Blob } else if name == b"tree" { .Tree } else if name == b"commit" { .Commit } else if name == b"tag" { .Tag } else { return .None }
+    let at = space + 1
+    let size = std.bytes.parse_u64(bytes[0..end], 10, mut at) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+    if at != end { return .None }
+    .Some((kind, size, end + 1))
+}
+
+fn loose_path(directory: std.path.OsPath, id: Id) -> std.path.OsPath {
+    let name = id.to_hex()
+    let path = directory.join_str(name[0..2])
+    path.push_str(name[2..])
+    path
+}
+
+fn unreadable_object(path: std.path.OsPath, cause: str) -> h56m.Refused { refused("Could not read loose object, path=${quoted(path.to_str_lossy())}: $cause") }
+
+fn Reader.read_loose(mut reader: Reader, objects: Objects, id: Id, mut out: Vec<u8>) -> Option<Kind> needs { std.sys.Fs } fails { h56m.Refused } {
+    for directory in objects.directories {
+        reader.loose.clear()
+        let path = loose_path(directory, id)
+        let found = try {
+            std.sys.Fs.read_into_os(path, mut reader.loose)?
+            true
+        } catch { std.sys.IoError { .. } => false }
+        if !found { continue }
+        if reader.loose.is_empty() { fail unreadable_object(path, "Empty loose object file") }
+        out.clear()
+        let options = std.compress.deflate.Options { max_out: std.u64.MAX, max_blocks: std.u64.MAX, size_hint: reader.loose.len() * 4 + 64 }
+        let _written = try { std.compress.deflate.inflate_zlib_with_scratch_into(reader.loose, options, mut reader.scratch, mut out)? } catch {
+            _error => fail unreadable_object(path, "Could not decode zip stream: Invalid input data")
+        }
+        let .Some((kind, size, start)) = parse_loose(out) else { fail unreadable_object(path, if std.bytes.find_byte(out, 0, out.len(), ' ') == out.len() { "Expected '<type> <size>'" } else { "The object header contained an unknown object kind." }) }
+        if out.len() - start != size { fail unreadable_object(path, "Loose object size mismatch: invalid size of inflated loose object, actual=${out.len() - start}, expected=$size") }
+        out.drop_front(start)
+        return .Some(kind)
+    }
+    .None
+}
+
+pub fn Reader.try_read(mut reader: Reader, objects: Objects, id: Id, mut out: Vec<u8>) -> Option<Kind> needs { std.sys.Fs } fails { h56m.Refused } {
+    let actual = id
+    if objects.replacements.len > 0 { actual = replaced(objects.replacements, id) }
+    if objects.locate(actual, mut reader.last_pack) is .Some(place) { return .Some(reader.read_packed(objects, place, mut out)?) }
+    reader.read_loose(objects, actual, mut out)?
+}
+
+fn replaced(replacements: [Replacement], id: Id) -> Id {
+    let at = std.slice.partition_point(replacements, { entry => entry.from_id < id })
+    if at < replacements.len && replacements[at].from_id == id { replacements[at].to_id } else { id }
+}
+
+pub fn Reader.read(mut reader: Reader, objects: Objects, id: Id, mut out: Vec<u8>) -> Kind needs { std.sys.Fs } fails { h56m.Refused } {
+    match reader.try_read(objects, id, mut out)? {
+        .Some(kind) => kind
+        .None => fail missing(id)
+    }
+}

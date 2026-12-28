@@ -1,0 +1,20 @@
+namespace h56m.detector
+
+@derive(Copy, Eq)
+pub struct Extent { bytes: Option<u64>, lines: Option<u64> }
+
+@derive(Copy, Eq)
+pub struct Back { word: u64, back: u64 }
+
+pub struct Anchors { reach: u64 }
+
+pub enum Plan {
+    Starts { backs: Vec<Back> }
+    Anchors { anchors: Anchors }
+    Window { before: Extent, after: Extent }
+    Whole
+}
+
+pub fn Plan.new(node: h56m.pattern.Node, keywords: [str]) -> Plan fails { h56m.Refused } { .Whole }
+
+pub fn Anchors.starts(anchors: Anchors, text: [u8], lowered: [u8], mut out: Vec<u64>) { }

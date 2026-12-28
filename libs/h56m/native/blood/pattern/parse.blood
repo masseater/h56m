@@ -1,0 +1,20 @@
+namespace h56m.pattern
+
+@derive(Copy, Eq)
+pub struct Span { low: u32, high: u32 }
+
+@derive(Copy, Eq)
+pub enum Look { TextStart, TextEnd, LineStart, LineEnd, Word, NotWord }
+
+pub enum Node {
+    Empty
+    Literal { bytes: Vec<u8> }
+    Class { spans: Vec<Span> }
+    Look { look: Look }
+    Repeat { min: u32, max: Option<u32>, greedy: bool, node: Node }
+    Group { index: u32, name: Option<str>, node: Node }
+    Concat { nodes: Vec<Node> }
+    Either { nodes: Vec<Node> }
+}
+
+pub fn parse(source: str) -> Node fails { h56m.Refused } { fail h56m.Refused { message: source.clone() } }

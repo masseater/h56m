@@ -1,0 +1,394 @@
+namespace h56m.changes
+
+const NO_COMMIT: u32 = 0xFFFF_FFFF
+const UNREAD: u8 = 0
+const PRESENT: u8 = 1
+const LACKING: u8 = 2
+const ENDED: u8 = 3
+const UNDATED: u8 = 4
+const BROKEN: u8 = 5
+const TREELESS: u8 = 6
+
+const VISIBLE: u8 = 1
+const HIDDEN: u8 = 2
+const STALE: u8 = 4
+const DATE_SLOP: u64 = 5
+
+@derive(Copy)
+struct CommitHead { tree: Id, time: i64, state: u8, end: u64, fault: Fault }
+
+@derive(Copy)
+enum Fault { Unparsed, Unclosed, Unopened, Crossed }
+
+@derive(Copy)
+enum Signature { At { seconds: i64 }, Faulty { fault: Fault } }
+
+pub struct Commits {
+    slots: Vec<u32>
+    ids: Vec<Id>
+    states: Vec<u8>
+    trees: Vec<Id>
+    times: Vec<i64>
+    first_parent: Vec<u32>
+    parent_count: Vec<u32>
+    parents: Vec<u32>
+    parsed: Vec<Id>
+    data: Vec<u8>
+}
+
+pub fn Commits.new() -> Commits {
+    Commits {
+        slots: Vec.filled(256, NO_COMMIT), ids: [], states: [], trees: [], times: [], first_parent: [], parent_count: [], parents: [], parsed: [],
+        data: [],
+    }
+}
+
+fn line_end(data: [u8], at: u64) -> Option<u64> {
+    let end = std.bytes.find_byte(data, at, data.len, '\n')
+    if end == data.len { .None } else { .Some(end) }
+}
+
+fn has_at(data: [u8], at: u64, word: [u8]) -> bool { data.len - at >= word.len && data[at..at + word.len] == word }
+
+fn is_time_byte(byte: u8) -> bool { byte == '+' || byte == '-' || byte == ' ' || byte == '\t' || (byte >= '0' && byte <= '9') }
+
+fn Fault.text(fault: Fault) -> str {
+    match fault {
+        .Unparsed => "object parsing failed"
+        .Unclosed => "Invalid actor signature: Closing '>' not found"
+        .Unopened => "Invalid actor signature: Opening '<' not found"
+        .Crossed => "Invalid actor signature: Skipped parts run into each other"
+    }
+}
+
+fn read_signature(line: [u8]) -> Signature {
+    let .Some(right) = std.bytes.rfind_byte(line, '>') else { return .Faulty { fault: .Unclosed } }
+    let left = std.bytes.find_byte(line, 0, right, '<')
+    if left == right { return .Faulty { fault: .Unopened } }
+    let inner_start = left
+    while inner_start < line.len && line[inner_start] == '<' { inner_start += 1 }
+    let inner_end = right
+    while inner_end > 0 && line[inner_end - 1] == '>' { inner_end -= 1 }
+    if inner_start > inner_end { return .Faulty { fault: .Crossed } }
+    let at = right + 1
+    if at < line.len && line[at] == ' ' { at += 1 }
+    for index in at..line.len { if !is_time_byte(line[index]) { return .Faulty { fault: .Unparsed } } }
+    let time = std.bytes.trim_ascii(line[at..])
+    let end = std.bytes.find_byte(time, 0, time.len, ' ')
+    let start: u64 = 0
+    let seconds = std.bytes.parse_i64(time[0..end], 10, mut start) catch { std.Malformed { .. } | std.Overflow { .. } => return .At { seconds: 0 } }
+    .At { seconds: if start == end { seconds } else { 0 } }
+}
+
+fn header_line(data: [u8], mut at: u64, word: [u8]) -> Option<[u8]> from { data } {
+    if !has_at(data, at, word) { return .None }
+    let start = at + word.len
+    let end = line_end(data, start)?
+    at = end + 1
+    .Some(data[start..end])
+}
+
+fn parse_commit(data: [u8], mut parents: Vec<Id>) -> CommitHead {
+    parents.clear()
+    let head = CommitHead { tree: EMPTY_TREE, time: 0, state: TREELESS, end: 0, fault: .Unparsed }
+    let at: u64 = 0
+    let .Some(tree) = Id.from_hex(header_line(data, mut at, b"tree ") ?? data[0..0]) else { return head }
+    head.tree = tree
+    head.state = BROKEN
+    while has_at(data, at, b"parent ") {
+        let .Some(parent) = Id.from_hex(header_line(data, mut at, b"parent ") ?? data[0..0]) else { return head }
+        parents.push(parent)
+    }
+    if at < data.len {
+        let .Some(author) = header_line(data, mut at, b"author ") else { return head }
+        if read_signature(author) is .Faulty { fault } {
+            head.fault = fault
+            return head
+        }
+    }
+    head.end = at
+    head.state = ENDED
+    if at == data.len { return head }
+    head.state = UNDATED
+    let .Some(committer) = header_line(data, mut at, b"committer ") else { return head }
+    match read_signature(committer) {
+        .At { seconds } => {
+            head.time = seconds
+            head.state = PRESENT
+            head.end = at
+        }
+        .Faulty { fault } => head.fault = fault
+    }
+    head
+}
+
+fn text_below(data: [u8], start: u64) -> Option<[u8]> from { data } {
+    let at = start
+    while at < data.len && data[at] != '\n' {
+        let end = line_end(data, at)?
+        let space = std.bytes.find_byte(data, at, end, ' ')
+        if space == end || space == at { return .None }
+        at = end + 1
+        while at < data.len && data[at] == ' ' { at = line_end(data, at)? + 1 }
+    }
+    if at < data.len { .Some(data[at + 1..]) } else { .Some(data[at..]) }
+}
+
+pub fn message_of(data: [u8], mut parents: Vec<Id>) -> [u8] from { data } fails { h56m.Refused } {
+    let head = parse_commit(data, mut parents)
+    if head.state > ENDED { fail refused(head.fault.text()) }
+    let .Some(text) = text_below(data, head.end) else { fail undecodable() }
+    text
+}
+
+pub fn Commits.number_of(mut commits: Commits, id: Id) -> u32 {
+    if (commits.ids.len() + 1) * 2 > commits.slots.len() { commits.grow() }
+    let mask = commits.slots.len() - 1
+    let slot = id.slot(mask)
+    while commits.slots[slot] != NO_COMMIT {
+        if commits.ids[commits.slots[slot].to_u64()] == id { return commits.slots[slot] }
+        slot = (slot + 1) & mask
+    }
+    let number = commits.ids.len().to_u32()
+    commits.slots[slot] = number
+    commits.ids.push(id)
+    commits.states.push(UNREAD)
+    commits.trees.push(id)
+    commits.times.push(0)
+    commits.first_parent.push(0)
+    commits.parent_count.push(0)
+    number
+}
+
+fn Commits.grow(mut commits: Commits) {
+    let size = commits.slots.len() * 2
+    let mask = size - 1
+    commits.slots = Vec.filled(size, NO_COMMIT)
+    for number in 0..commits.ids.len() {
+        let slot = commits.ids[number].slot(mask)
+        while commits.slots[slot] != NO_COMMIT { slot = (slot + 1) & mask }
+        commits.slots[slot] = number.to_u32()
+    }
+}
+
+pub fn Commits.load(mut commits: Commits, objects: Objects, mut reader: Reader, number: u32) -> u8 needs { std.sys.Fs } fails { h56m.Refused } {
+    let at = number.to_u64()
+    if commits.states[at] != UNREAD { return commits.states[at] }
+    let id = commits.ids[at]
+    let is_commit = match reader.try_read(objects, id, mut commits.data)? {
+        .Some(.Commit) => true
+        _ => false
+    }
+    if !is_commit {
+        commits.states[at] = LACKING
+        return LACKING
+    }
+    let head = parse_commit(commits.data, mut commits.parsed)
+    commits.states[at] = head.state
+    commits.trees[at] = head.tree
+    commits.times[at] = head.time
+    commits.first_parent[at] = commits.parents.len().to_u32()
+    commits.parent_count[at] = commits.parsed.len().to_u32()
+    for index in 0..commits.parsed.len() {
+        let parent = commits.number_of(commits.parsed[index])
+        commits.parents.push(parent)
+    }
+    head.state
+}
+
+fn Commits.broken_walk(mut commits: Commits, objects: Objects, mut reader: Reader, number: u32) -> h56m.Refused needs { std.sys.Fs } {
+    let _kind = reader.try_read(objects, commits.ids[number.to_u64()], mut commits.data) catch { refusal => return refused(refusal.message) }
+    refused("A commit could not be decoded during traversal: ${parse_commit(commits.data, mut commits.parsed).fault.text()}")
+}
+
+pub fn Commits.has_date(mut commits: Commits, objects: Objects, mut reader: Reader, number: u32) -> bool needs { std.sys.Fs } fails { h56m.Refused } {
+    let state = commits.load(objects, mut reader, number)?
+    if state > LACKING { fail commits.broken_walk(objects, mut reader, number) }
+    state == PRESENT
+}
+
+pub fn Commits.require(mut commits: Commits, objects: Objects, mut reader: Reader, number: u32) needs { std.sys.Fs } fails { h56m.Refused } {
+    let state = commits.load(objects, mut reader, number)?
+    if state == LACKING { fail missing(commits.ids[number.to_u64()]) }
+    if state >= BROKEN { fail commits.broken_walk(objects, mut reader, number) }
+}
+
+pub fn Commits.require_tree(mut commits: Commits, objects: Objects, mut reader: Reader, number: u32) needs { std.sys.Fs } fails { h56m.Refused } {
+    let state = commits.load(objects, mut reader, number)?
+    if state == LACKING { fail missing(commits.ids[number.to_u64()]) }
+    if state == TREELESS { fail undecodable() }
+}
+
+pub fn Commits.parents_of(commits: Commits, number: u32) -> [u32] from { commits } {
+    let first = commits.first_parent[number.to_u64()].to_u64()
+    commits.parents[first..first + commits.parent_count[number.to_u64()].to_u64()]
+}
+
+@derive(Copy)
+struct Waiting { time: i64, commit: u32 }
+
+fn sift_up(mut heap: Vec<Waiting>, start: u64) {
+    let at = start
+    let item = heap[at]
+    while at > 0 {
+        let parent = (at - 1) / 2
+        if item.time <= heap[parent].time { break }
+        heap[at] = heap[parent]
+        at = parent
+    }
+    heap[at] = item
+}
+
+fn push_waiting(mut heap: Vec<Waiting>, item: Waiting) {
+    heap.push(item)
+    sift_up(mut heap, heap.len() - 1)
+}
+
+fn pop_waiting(mut heap: Vec<Waiting>) -> Option<Waiting> {
+    let last = heap.try_pop()?
+    let end = heap.len()
+    if end == 0 { return .Some(last) }
+    let top = heap[0]
+    let at: u64 = 0
+    let child: u64 = 1
+    while child + 1 < end {
+        if heap[child].time <= heap[child + 1].time { child += 1 }
+        heap[at] = heap[child]
+        at = child
+        child = 2 * at + 1
+    }
+    if child + 1 == end {
+        heap[at] = heap[child]
+        at = child
+    }
+    heap[at] = last
+    sift_up(mut heap, at)
+    .Some(top)
+}
+
+pub struct Boundary { cut: Vec<Id> }
+
+fn Boundary.holds(boundary: Boundary, id: Id) -> bool {
+    let at = boundary.cut.view_of().partition_point({ cut => cut < id })
+    at < boundary.cut.len() && boundary.cut[at] == id
+}
+
+fn hidden_frontier(mut commits: Commits, objects: Objects, mut reader: Reader, boundary: Boundary, head: u32, base: u32) -> Vec<u8> needs { std.sys.Fs } fails { h56m.Refused } {
+    let flags: Vec<u8> = []
+    let queue: Vec<Waiting> = []
+    let last_visible_time = std.i64.MAX
+    let slop = DATE_SLOP
+    let stopped_on_date = false
+    if commits.has_date(objects, mut reader, head)? {
+        flags.resize_u8(commits.ids.len(), 0)
+        flags[head.to_u64()] = VISIBLE
+        push_waiting(mut queue, Waiting { time: commits.times[head.to_u64()], commit: head })
+    }
+    let head_is_hidden = false
+    if commits.has_date(objects, mut reader, base)? {
+        flags.resize_u8(commits.ids.len(), 0)
+        if flags[base.to_u64()] == VISIBLE { head_is_hidden = true }
+        flags[base.to_u64()] = flags[base.to_u64()] | HIDDEN
+        push_waiting(mut queue, Waiting { time: commits.times[base.to_u64()], commit: base })
+    }
+    while queue.len() > 0 && !head_is_hidden {
+        let .Some(item) = pop_waiting(mut queue) else { break }
+        let commit = item.commit.to_u64()
+        let painted = flags[commit]
+        if painted & HIDDEN == 0 { last_visible_time = commits.times[commit] }
+        if painted == VISIBLE | HIDDEN { painted = painted | STALE }
+        if !boundary.holds(commits.ids[commit]) {
+            let first = commits.first_parent[commit].to_u64()
+            for index in first..first + commits.parent_count[commit].to_u64() {
+                let parent = commits.parents[index]
+                if !commits.has_date(objects, mut reader, parent)? { continue }
+                if flags.len() < commits.ids.len() { flags.resize_u8(commits.ids.len(), 0) }
+                let before = flags[parent.to_u64()]
+                if before & painted != painted {
+                    if painted & HIDDEN != 0 && before == VISIBLE && parent == head { head_is_hidden = true }
+                    flags[parent.to_u64()] = before | painted
+                    push_waiting(mut queue, Waiting { time: commits.times[parent.to_u64()], commit: parent })
+                }
+            }
+        }
+        if painted & HIDDEN != 0 {
+            let has_newer = for waiting in queue { if flags[waiting.commit.to_u64()] & HIDDEN == 0 || waiting.time >= last_visible_time { break true } } else { false }
+            if has_newer { slop = DATE_SLOP } else {
+                slop -= 1
+                if slop == 0 {
+                    stopped_on_date = true
+                    break
+                }
+            }
+        }
+    }
+    flags.resize_u8(commits.ids.len(), 0)
+    if stopped_on_date {
+        let seen = Vec.zeroed_u8(commits.ids.len())
+        let pending: Vec<u32> = [base]
+        while pending.try_pop() is .Some(commit) {
+            let at = commit.to_u64()
+            if commits.states[at] != PRESENT || seen[at] == 1 { continue }
+            seen[at] = 1
+            flags[at] = flags[at] | HIDDEN
+            if boundary.holds(commits.ids[at]) { continue }
+            for parent in commits.parents_of(commit) { pending.push(parent) }
+        }
+    }
+    flags
+}
+
+pub fn Commits.range(mut commits: Commits, objects: Objects, mut reader: Reader, boundary: Boundary, head: u32, base: Option<u32>) -> Vec<u32> needs { std.sys.Fs } fails { h56m.Refused } {
+    let flags: Vec<u8> = match base {
+        .Some(hidden) => hidden_frontier(mut commits, objects, mut reader, boundary, head, hidden)?
+        .None => []
+    }
+    let range: Vec<u32> = []
+    let both = VISIBLE | HIDDEN
+    let seen = Vec.zeroed_u8(commits.ids.len())
+    if head.to_u64() >= flags.len() || flags[head.to_u64()] & both != both { range.push(head) }
+    seen[head.to_u64()] = 1
+    let next: u64 = 0
+    while next < range.len() {
+        let commit = range[next]
+        next += 1
+        commits.require(objects, mut reader, commit)?
+        if seen.len() < commits.ids.len() { seen.resize_u8(commits.ids.len(), 0) }
+        let parents = commits.parents_of(commit)
+        if parents.len > 0 && boundary.holds(commits.ids[commit.to_u64()]) {
+            let short = commits.ids[commit.to_u64()].to_hex()
+            fail refused("this shallow clone has no history before commit ${short[0..12]}, so the lines that the commit adds are unknown. Run git fetch --unshallow")
+        }
+        for parent in parents {
+            let at = parent.to_u64()
+            if at < flags.len() && flags[at] & both == both { continue }
+            if seen[at] == 0 {
+                seen[at] = 1
+                range.push(parent)
+            }
+        }
+    }
+    range
+}
+
+pub fn Commits.oldest_first(commits: Commits, head: u32, range: [u32]) -> Vec<u32> {
+    let children: Vec<u32> = Vec.filled(commits.ids.len(), 0u32)
+    let inside = Vec.zeroed_u8(commits.ids.len())
+    for commit in range {
+        inside[commit.to_u64()] = 1
+        for parent in commits.parents_of(commit) { children[parent.to_u64()] = children[parent.to_u64()] + 1 }
+    }
+    let order: Vec<u32> = Vec.with_capacity(range.len)
+    let next: Vec<u32> = [head]
+    while next.try_pop() is .Some(commit) {
+        if inside[commit.to_u64()] == 0 { continue }
+        order.push(commit)
+        for parent in commits.parents_of(commit) {
+            let left = children[parent.to_u64()] - 1
+            children[parent.to_u64()] = left
+            if left == 0 { next.push(parent) }
+        }
+    }
+    order.reverse()
+    order
+}

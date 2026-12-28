@@ -1,0 +1,12 @@
+namespace h56m.detector
+
+@derive(Copy, Eq)
+pub struct Word { id: u32, at: u64 }
+
+pub struct Keywords { size: u64 }
+
+pub fn Keywords.new(words: Vec<str>) -> Keywords fails { h56m.Refused } { Keywords { size: 0 } }
+
+pub fn Keywords.length(keywords: Keywords, id: u64) -> u64 { 0 }
+
+pub fn Keywords.each(keywords: Keywords, lowered: [u8], mut out: Vec<Word>) { }

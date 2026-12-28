@@ -1,0 +1,14 @@
+namespace h56m.detector
+
+@derive(Copy, Eq)
+pub struct Range { start: u64, end: u64 }
+
+pub struct Segment { decoded: Range, original: Range }
+
+pub fn decode(text: str, mut out: std.bytes.Bytes) -> Vec<Segment> { [] }
+
+pub fn overlapping(segments: [Segment], range: Range) -> Option<Range> { .None }
+
+pub fn to_original(levels: [Vec<Segment>], decoded: Range) -> (Range, bool) { (decoded, false) }
+
+pub fn current_line(near: Range, current: str) -> view str { current }

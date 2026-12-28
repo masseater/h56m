@@ -1,0 +1,38 @@
+namespace h56m.text
+
+pub extern service TableData {
+    fn ranks(mut out: [u8]) -> u64 = "h56m_ranks"
+    fn words(mut out: [u8]) -> u64 = "h56m_words"
+}
+
+pub struct Tables { ranks: Vec<u8>, words: Vec<u8> }
+
+pub fn Tables.load() -> Tables needs { TableData } { Tables { ranks: [], words: [] } }
+
+pub fn entropy(text: [u8]) -> f64 { 0.0 }
+
+pub fn letter_entropy(text: str) -> f64 { 0.0 }
+
+pub fn decimal(number: f64) -> str { "" }
+
+pub fn decoded(text: [u8]) -> str { "" }
+
+pub fn source_offset(text: [u8], at: u64) -> u64 { at }
+
+pub fn length(text: [u8]) -> u64 { 0 }
+
+pub fn lower(text: [u8]) -> str { "" }
+
+pub fn upper(text: [u8]) -> str { "" }
+
+pub fn trim(text: [u8]) -> [u8] { text }
+
+pub fn split(text: [u8], separator: [u8]) -> Vec<Vec<u8>> { [] }
+
+pub fn replace(text: [u8], from_text: [u8], to_text: [u8], times: i64) -> Vec<u8> { [] }
+
+pub fn from_base64(text: [u8]) -> Vec<u8> fails { h56m.Refused } { fail h56m.Refused { message: "" } }
+
+pub fn token_ratio(tables: Tables, secret: [u8]) -> f64 { 0.0 }
+
+pub fn fails_token_efficiency(tables: Tables, secret: [u8]) -> bool { false }

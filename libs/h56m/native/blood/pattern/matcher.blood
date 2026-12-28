@@ -1,0 +1,31 @@
+namespace h56m.pattern
+
+pub struct Matcher { size: u64 }
+
+pub struct Scratch { stack: Vec<u64> }
+
+pub struct Groups { slots: Vec<u64> }
+
+pub const NONE: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+pub fn Scratch.new() -> Scratch { Scratch { stack: [] } }
+
+pub fn Groups.count(groups: Groups) -> u64 { groups.slots.len() / 2 }
+
+pub fn Groups.at(groups: Groups, index: u64) -> Option<(u64, u64)> { .None }
+
+pub fn Matcher.new(node: Node) -> Matcher fails { h56m.Refused } { fail h56m.Refused { message: "" } }
+
+pub fn Matcher.any_of(sources: [str]) -> Matcher fails { h56m.Refused } { fail h56m.Refused { message: "" } }
+
+pub fn Matcher.name(matcher: Matcher, group: u64) -> Option<view str> { .None }
+
+pub fn Matcher.is_match(matcher: Matcher, text: [u8], start: u64, end: u64) -> bool { false }
+
+pub fn Matcher.end_of_match(matcher: Matcher, text: [u8], start: u64) -> Option<u64> { .None }
+
+pub fn Matcher.starts(matcher: Matcher, text: [u8], start: u64, end: u64, mut out: Vec<u64>) { }
+
+pub fn Matcher.find(matcher: Matcher, text: [u8]) -> Option<(u64, u64)> { .None }
+
+pub fn Matcher.groups(matcher: Matcher, text: [u8], start: u64, end: u64, mut scratch: Scratch) -> Groups { Groups { slots: [start, end] } }

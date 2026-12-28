@@ -1,0 +1,37 @@
+namespace h56m.expr
+
+@derive(Copy, Eq)
+pub enum Subject { Nothing, Path, Match }
+
+pub struct Capture { name: str, start: u64, end: u64 }
+
+pub struct Facts {
+    subject: Subject
+    path: view str
+    rule: view str
+    description: view str
+    confidence: view str
+    secret: view str
+    whole: view str
+    line: view str
+    fragment: view str
+    start: u64
+    end: u64
+    captures: Vec<Capture>
+}
+
+pub struct Verdict { skip: bool, confidence: Option<str>, failure: Option<str> }
+
+pub struct Source { text: str, what: str }
+
+pub struct Program { size: u64 }
+
+pub struct Programs { filters: Vec<Program>, prefilters: Vec<Program> }
+
+pub fn compile(filters: [Source], prefilters: [Source]) -> Programs needs { std.tasks.Tasks } fails { h56m.Refused } {
+    fail h56m.Refused { message: "" }
+}
+
+pub fn evaluate(program: Program, facts: Facts, tables: h56m.text.Tables, mut scratch: h56m.pattern.Scratch) -> Verdict {
+    Verdict { skip: false, confidence: .None, failure: .None }
+}
