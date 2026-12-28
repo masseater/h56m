@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use aho_corasick::AhoCorasick;
+use aho_corasick::{AhoCorasick, AhoCorasickKind};
 use anyhow::Result;
 use memchr::memmem;
 
@@ -48,10 +48,13 @@ impl<'a> Excerpts<'a> {
         secrets.sort_unstable();
         secrets.dedup();
         secrets.retain(|secret| !secret.is_empty());
+        let secrets = AhoCorasick::builder()
+            .kind(Some(AhoCorasickKind::ContiguousNFA))
+            .build(secrets)?;
         Ok(Self {
             text,
             hidden: joined(hits.iter().map(|hit| hidden_part(text, hit)).collect()),
-            secrets: AhoCorasick::new(secrets)?,
+            secrets,
             line: 0..0,
             shown: None,
         })

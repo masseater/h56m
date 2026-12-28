@@ -304,6 +304,14 @@ mod tests {
     }
 
     #[test]
+    fn the_excerpt_of_a_long_repeating_secret_is_not_slow_to_hide() {
+        let config = json!({ "rules": [{ "id": "word", "regex": "x+1" }] });
+        let text = format!("{}1", "x".repeat(200_000));
+        let found = found(&detector(&config), "a.ts", &text);
+        assert_eq!(*found[0].excerpt, *"*".repeat(text.len()));
+    }
+
+    #[test]
     fn the_excerpt_hides_the_first_line_of_a_secret_with_several_lines() {
         let config = json!({ "rules": [
             { "id": "block", "description": "Block", "regex": "BEGIN[a-z\\n]+END" }
