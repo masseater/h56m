@@ -28,7 +28,7 @@ export default defineConfig({
         command: "build-addon --crate native/blood/package.blood --profile release",
         cache: { ...lockedCache(), output: ["native/release/*.node"] },
       },
-      test: { ...addonTest(), dependsOn: [...addonTest().dependsOn, "blood-test"] },
+      test: { ...addonTest(), dependsOn: ["native"] },
     },
   },
   pack: await library({ directory: import.meta.dirname }),

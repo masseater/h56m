@@ -35,9 +35,5 @@ jobs:
           cache: "false"
           toolchain: tools
       - run: vp run -r native:release
-      - run: vp run -r native
-        working-directory: ${{ steps.setup.outputs.root }}
-      - run: vp run -r build
-        working-directory: ${{ steps.setup.outputs.root }}
-      - run: vp test run
+      - run: vp run -r test
         working-directory: ${{ steps.setup.outputs.root }}
