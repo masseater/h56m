@@ -15,7 +15,7 @@ use gix::bstr::ByteSlice;
 use gix::index::entry::{Mode, Stage};
 use gix::{ObjectId, Repository, ThreadSafeRepository};
 use rayon::prelude::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tracing::info_span;
 
 use crate::detector::{Detector, Part};
@@ -40,17 +40,15 @@ struct Change {
     commit: Option<ObjectId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangedText {
     pub path: String,
     pub text: String,
     pub added: Vec<(usize, usize)>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     pub commit: String,
     pub text: String,
@@ -259,14 +257,12 @@ impl Detector {
         for (range, above) in added.below_lines() {
             let found = self.scan_part(Part {
                 path: &change.version.path,
-                text: &added.text[range.clone()],
+                text: &added.text[range],
                 file: &added.text,
             })?;
             findings.extend(found.into_iter().map(|finding| Finding {
                 line: finding.line + above,
                 end_line: finding.end_line + above,
-                start_offset: finding.start_offset + range.start,
-                end_offset: finding.end_offset + range.start,
                 commit: change.commit.map(|commit| commit.to_string()),
                 ..finding
             }));

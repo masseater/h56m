@@ -198,6 +198,23 @@ impl Automaton {
         found.ok().flatten().map(|found| found.offset())
     }
 
+    pub fn matches(&self, text: &[u8], starts: &[usize]) -> Vec<(usize, usize)> {
+        let mut cache = self.caches.get();
+        let mut next = 0;
+        let mut found = Vec::new();
+        for start in starts {
+            if *start < next {
+                continue;
+            }
+            let input = Input::new(text).range(*start..).anchored(Anchored::Yes);
+            if let Ok(Some(end)) = self.dfa.try_search_fwd(&mut cache, &input) {
+                next = end.offset().max(start + 1);
+                found.push((*start, end.offset()));
+            }
+        }
+        found
+    }
+
     pub fn starts(&self, text: &[u8], start: usize, end: usize) -> Vec<usize> {
         let mut cache = self.caches.get();
         let input = Input::new(text).span(start..end);

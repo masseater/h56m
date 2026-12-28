@@ -2,9 +2,11 @@ use std::any::type_name;
 use std::collections::HashSet;
 use std::fmt;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
+use regex_syntax::hir::Hir;
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -81,7 +83,7 @@ struct Extend {
     disabled_rules: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RuleConfig {
     pub id: String,
@@ -119,7 +121,7 @@ pub struct RuleConfig {
     _tests: IgnoredAny,
 }
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ComponentConfig {
     pub id: String,
@@ -129,12 +131,17 @@ pub struct ComponentConfig {
     pub optional: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub prefilter: String,
     pub filter: String,
-    pub rules: Vec<RuleConfig>,
+    pub rules: Vec<Arc<RuleConfig>>,
     pub max_decode_depth: usize,
+}
+
+pub struct Patterns {
+    pub regex: Option<Hir>,
+    pub path: Option<Hir>,
 }
 
 fn joined(base: String, current: String) -> String {
@@ -181,72 +188,77 @@ fn resolve(mut raw: Raw, depth: usize) -> Result<Raw> {
     Ok(raw)
 }
 
-fn check_patterns(rule: &RuleConfig) -> Result<()> {
-    for pattern in [&rule.regex, &rule.path] {
-        if !pattern.is_empty() {
-            pattern::read(pattern)
-                .with_context(|| format!("{}: invalid regex {pattern:?}", rule.id))?;
-        }
-    }
-    if rule.value_group > 0 {
-        let groups = pattern::read(&rule.regex)?
-            .properties()
-            .explicit_captures_len();
-        if rule.value_group > groups {
-            bail!(
-                "{}: valueGroup {} is not a capture group of the regex, write a number up to \
-                 {groups}",
-                rule.id,
-                rule.value_group
-            );
-        }
-    }
-    Ok(())
-}
-
-fn validate(config: &Config) -> Result<()> {
-    let ids: HashSet<&str> = config.rules.iter().map(|rule| rule.id.as_str()).collect();
-    let checked: Vec<Result<()>> = config.rules.par_iter().map(check_patterns).collect();
-    for (rule, checked) in config.rules.iter().zip(checked) {
-        if rule.regex.is_empty() && rule.path.is_empty() {
-            bail!("{}: rule needs a regex or a path", rule.id);
-        }
-        if rule.regex.is_empty() && !rule.components.is_empty() {
-            bail!("{}: path-only rules cannot declare components", rule.id);
-        }
-        checked?;
-        for component in &rule.components {
-            if component.id == rule.id || !ids.contains(component.id.as_str()) {
-                bail!("{}: unknown component rule {:?}", rule.id, component.id);
-            }
-        }
-    }
-    Ok(())
-}
-
-pub fn load(value: &Value) -> Result<Config> {
-    let raw = object(value).context("invalid h56m config")?;
-    let raw = resolve(raw, 0)?;
-    let mut config = Config {
-        prefilter: raw.prefilter,
-        filter: raw.filter,
-        rules: raw.rules,
-        max_decode_depth: raw.max_decode_depth.unwrap_or(DEFAULT_DECODE_DEPTH),
+fn patterns_of(rule: &RuleConfig) -> Result<Patterns> {
+    let read = |pattern: &str| {
+        (!pattern.is_empty())
+            .then(|| pattern::read(pattern))
+            .transpose()
+            .with_context(|| format!("{}: invalid regex {pattern:?}", rule.id))
     };
-    for rule in &mut config.rules {
-        for keyword in &mut rule.keywords {
-            *keyword = keyword.to_lowercase();
-        }
+    let (regex, path) = (read(&rule.regex)?, read(&rule.path)?);
+    let groups = regex
+        .as_ref()
+        .map_or(0, |regex| regex.properties().explicit_captures_len());
+    if rule.value_group > groups {
+        bail!(
+            "{}: valueGroup {} is not a capture group of the regex, write a number up to {groups}",
+            rule.id,
+            rule.value_group
+        );
     }
-    validate(&config)?;
-    Ok(config)
+    Ok(Patterns { regex, path })
+}
+
+impl Config {
+    pub fn read(value: &Value) -> Result<Self> {
+        let raw = object(value).context("invalid h56m config")?;
+        let raw = resolve(raw, 0)?;
+        let rules = raw.rules.into_iter().map(|rule| {
+            let keywords = rule.keywords.iter().map(|word| word.to_lowercase());
+            Arc::new(RuleConfig {
+                keywords: keywords.collect(),
+                ..rule
+            })
+        });
+        Ok(Self {
+            prefilter: raw.prefilter,
+            filter: raw.filter,
+            rules: rules.collect(),
+            max_decode_depth: raw.max_decode_depth.unwrap_or(DEFAULT_DECODE_DEPTH),
+        })
+    }
+
+    pub fn patterns(&self) -> Result<Vec<Patterns>> {
+        let ids: HashSet<&str> = self.rules.iter().map(|rule| rule.id.as_str()).collect();
+        let read: Vec<Result<Patterns>> = self
+            .rules
+            .par_iter()
+            .map(|rule| patterns_of(rule))
+            .collect();
+        let checked = self.rules.iter().zip(read).map(|(rule, patterns)| {
+            if rule.regex.is_empty() && rule.path.is_empty() {
+                bail!("{}: rule needs a regex or a path", rule.id);
+            }
+            if rule.regex.is_empty() && !rule.components.is_empty() {
+                bail!("{}: path-only rules cannot declare components", rule.id);
+            }
+            let patterns = patterns?;
+            for component in &rule.components {
+                if component.id == rule.id || !ids.contains(component.id.as_str()) {
+                    bail!("{}: unknown component rule {:?}", rule.id, component.id);
+                }
+            }
+            Ok(patterns)
+        });
+        checked.collect()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::load;
+    use super::Config;
 
     #[test]
     fn refuses_a_list_in_place_of_an_object() {
@@ -259,7 +271,7 @@ mod tests {
                 "ComponentConfig",
             ),
         ] {
-            let refusal = format!("{:#}", load(&config).unwrap_err());
+            let refusal = format!("{:#}", Config::read(&config).unwrap_err());
             assert_eq!(
                 refusal,
                 format!("invalid h56m config: invalid type: sequence, expected struct {name}")
@@ -269,7 +281,7 @@ mod tests {
 
     #[test]
     fn names_the_struct_when_another_type_stands_in_its_place() {
-        let refusal = format!("{:#}", load(&json!({"rules": ["x"]})).unwrap_err());
+        let refusal = format!("{:#}", Config::read(&json!({"rules": ["x"]})).unwrap_err());
         assert_eq!(
             refusal,
             "invalid h56m config: invalid type: string \"x\", expected struct RuleConfig"

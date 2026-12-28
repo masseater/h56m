@@ -9,4 +9,4 @@ mod text;
 
 pub use detector::Detector;
 pub use finding::{Confidence, Finding};
-pub use scan_git::{ChangedText, Changes, GitSource};
+pub use scan_git::{ChangedText, Changes, GitSource, Message};

@@ -11,7 +11,6 @@ const BLOCKS: usize = 1 << (BITS - 6);
 const SLOTS: usize = 1 << 16;
 const FIRST_THREE: u32 = 0x9e37_7900;
 const ALL_FOUR: u32 = 0x9e37_79b1;
-const TOGETHER: usize = 64;
 
 pub fn weight(byte: u8) -> u64 {
     COMMON
@@ -101,22 +100,10 @@ impl Index {
 
 pub struct Keywords {
     words: Vec<String>,
-    groups: Vec<(usize, usize)>,
     tiny: Vec<Literals>,
     bits: Vec<u64>,
     short: Index,
     long: Index,
-}
-
-fn group_of(words: &[String], word: &String) -> (usize, usize) {
-    if word.len() > QUAD {
-        return (word.len().min(QUAD + 1), 0);
-    }
-    let before = words
-        .iter()
-        .filter(|other| other.len() == word.len() && *other < word)
-        .count();
-    (word.len(), before / TOGETHER)
 }
 
 fn literals_of(words: &[String], length: usize) -> Result<Literals> {
@@ -133,7 +120,6 @@ fn literals_of(words: &[String], length: usize) -> Result<Literals> {
 impl Keywords {
     pub fn new(words: Vec<String>) -> Result<Self> {
         let mut keywords = Self {
-            groups: words.iter().map(|word| group_of(&words, word)).collect(),
             tiny: vec![literals_of(&words, 1)?, literals_of(&words, 2)?],
             bits: Vec::new(),
             short: Index::new(FIRST_THREE),
@@ -169,10 +155,6 @@ impl Keywords {
                 self.mark(quad | any.checked_shl(8 * word.len() as u32).unwrap_or(0));
             }
         }
-    }
-
-    pub fn word(&self, id: usize) -> &str {
-        &self.words[id]
     }
 
     fn check(&self, text: &[u8], even: usize, found: &mut impl FnMut(usize, usize)) {
@@ -213,12 +195,7 @@ impl Keywords {
         for literals in &self.tiny {
             literals.each(text, &mut found);
         }
-        let mut hits = Vec::new();
-        self.scan(text, &mut |word, at| hits.push((word, at)));
-        hits.sort_by_key(|(word, _)| self.groups[*word]);
-        for (word, at) in hits {
-            found(word, at);
-        }
+        self.scan(text, &mut found);
     }
 }
 
@@ -228,7 +205,7 @@ mod tests {
     use crate::random::Pcg;
 
     #[test]
-    fn finds_random_words_the_shorter_ones_first_and_each_from_left_to_right() {
+    fn finds_random_words() {
         const LETTERS: [&str; 6] = ["a", "b", "e", "_", "9", "é"];
         let mut random = Pcg(5);
         for _ in 0..1_000 {
@@ -244,11 +221,7 @@ mod tests {
             let keywords = Keywords::new(words.clone()).unwrap();
             let mut found = Vec::new();
             keywords.each(text.as_bytes(), |word, at| found.push((word, at)));
-            assert!(
-                found.is_sorted_by_key(|(word, _)| words[*word].len().min(5)),
-                "{words:?} {text}"
-            );
-            found.sort_by_key(|(word, _)| *word);
+            found.sort_unstable();
             let expected = words
                 .iter()
                 .enumerate()
@@ -286,7 +259,7 @@ mod tests {
                 );
                 let mut found = Vec::new();
                 keywords.each(text.as_bytes(), |word, at| {
-                    found.push((keywords.word(word), at));
+                    found.push((words[word], at));
                 });
                 found.sort_unstable();
                 let mut expected: Vec<(&str, usize)> = words

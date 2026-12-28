@@ -156,8 +156,8 @@ fn head(rest: &str) -> Result<&str> {
     if matches!(named.as_bytes(), [b'<', next, ..] if !b"=!".contains(next)) {
         return Ok(rest.find('>').map_or("(", |end| &rest[..=end]));
     }
-    let end = inner.find(|letter: char| !letter.is_ascii_alphabetic() && letter != '-');
-    match inner[..end.unwrap_or(inner.len())].find('x') {
+    let flags = inner.find(|letter: char| !"imsRuU-".contains(letter));
+    match flags.filter(|at| inner[*at..].starts_with('x')) {
         Some(at) => bail!("invalid or unsupported Perl syntax: `{}`", &rest[..at + 3]),
         None => Ok("("),
     }
@@ -303,6 +303,12 @@ mod tests {
             assert_eq!(refusal, expected);
         }
         assert!(matches(r"(?i:x)\(\?x\)", "X(?x)"));
+    }
+
+    #[test]
+    fn an_unknown_flag_before_the_flag_of_comments_keeps_its_own_refusal() {
+        let refusal = super::super::read("(?rx)a").unwrap_err();
+        assert!(format!("{refusal:#}").contains("unrecognized flag"));
     }
 
     #[test]

@@ -1,16 +1,21 @@
 mod codec;
 mod config;
+mod facts;
+mod hits;
 mod keywords;
+mod lines;
 mod literals;
+mod lossy;
+mod owners;
 mod plan;
+mod rules;
 mod scanner;
+mod survey;
 
-use std::borrow::Cow;
-use std::cell::OnceCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context as _, Result, ensure};
 use rayon::prelude::*;
@@ -18,24 +23,34 @@ use serde_json::Value;
 use tracing::{Span, info_span};
 
 use crate::finding::{Confidence, Finding, digest_of};
-use scanner::{Hit, Scanner};
+use config::Config;
+use hits::Hit;
+use lines::{Columns, Lines};
+use scanner::Scanner;
 
 const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
 const DIGEST: usize = 64;
+const HELD: usize = 4;
 
-static COMPILED: LazyLock<Mutex<HashMap<String, Arc<Scanner>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static COMPILED: Compiled = Compiled(Mutex::new(Vec::new()));
 
-fn compile(config: &Value) -> Result<Arc<Scanner>> {
-    let key = config.to_string();
-    let mut compiled = COMPILED.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(scanner) = compiled.get(&key) {
-        return Ok(Arc::clone(scanner));
+struct Compiled(Mutex<Vec<(Config, Arc<Scanner>)>>);
+
+impl Compiled {
+    fn scanner(&self, config: &Value) -> Result<Arc<Scanner>> {
+        let config = Config::read(config)?;
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = held.iter().position(|(known, _)| *known == config);
+        if let Some(known) = known {
+            held[..=known].rotate_right(1);
+        } else {
+            let _span = info_span!("h56m.compile_rules").entered();
+            let scanner = Arc::new(Scanner::new(&config)?);
+            held.truncate(HELD - 1);
+            held.insert(0, (config, scanner));
+        }
+        Ok(Arc::clone(&held[0].1))
     }
-    let _span = info_span!("h56m.compile_rules").entered();
-    let scanner = Arc::new(Scanner::new(config::load(config)?)?);
-    compiled.insert(key, Arc::clone(&scanner));
-    Ok(scanner)
 }
 
 pub struct Detector {
@@ -48,56 +63,6 @@ pub struct Part<'a> {
     pub path: &'a str,
     pub text: &'a [u8],
     pub file: &'a [u8],
-}
-
-fn utf16_column(text: &[u8], offset: usize) -> usize {
-    let offset = offset.min(text.len());
-    let start = scanner::line_start(text, offset);
-    String::from_utf8_lossy(&text[start..offset])
-        .encode_utf16()
-        .count()
-}
-
-struct Decoded<'a> {
-    bytes: &'a [u8],
-    text: Cow<'a, str>,
-    original: OnceCell<Vec<(usize, usize)>>,
-}
-
-impl Decoded<'_> {
-    fn new(bytes: &[u8]) -> Decoded<'_> {
-        Decoded {
-            bytes,
-            text: String::from_utf8_lossy(bytes),
-            original: OnceCell::new(),
-        }
-    }
-
-    fn origins(&self) -> Vec<(usize, usize)> {
-        let mut origins = Vec::new();
-        let (mut text, mut at) = (0, 0);
-        for chunk in self.bytes.utf8_chunks() {
-            origins.push((text, at));
-            text += chunk.valid().len();
-            at += chunk.valid().len();
-            if !chunk.invalid().is_empty() {
-                origins.push((text, at));
-                text += char::REPLACEMENT_CHARACTER.len_utf8();
-                at += chunk.invalid().len();
-            }
-        }
-        origins
-    }
-
-    fn offset(&self, offset: usize) -> usize {
-        if matches!(self.text, Cow::Borrowed(_)) {
-            return offset;
-        }
-        let original = self.original.get_or_init(|| self.origins());
-        let index = original.partition_point(|(text, _)| *text <= offset);
-        let (text, bytes) = original[index.saturating_sub(1)];
-        bytes + (offset - text)
-    }
 }
 
 fn confidence_of(level: &str) -> Confidence {
@@ -128,39 +93,49 @@ fn digests(ignored: impl IntoIterator<Item = String>) -> Result<HashSet<String>>
     Ok(digests)
 }
 
+fn read_file(root: &Path, path: &str) -> Result<Option<Vec<u8>>> {
+    let file = root.join(path);
+    if !fs::symlink_metadata(&file).is_ok_and(|found| found.is_file()) {
+        return Ok(None);
+    }
+    let bytes = fs::read(&file).with_context(|| format!("cannot read {path}"))?;
+    Ok(Some(bytes))
+}
+
 impl Detector {
     pub fn new(config: &Value, ignored: impl IntoIterator<Item = String>) -> Result<Self> {
         Ok(Self {
-            scanner: compile(config)?,
+            scanner: COMPILED.scanner(config)?,
             ignored: digests(ignored)?,
         })
     }
 
-    fn finding(&self, part: Part<'_>, decoded: &Decoded<'_>, hit: Hit) -> Finding {
-        let Part { path, text, file } = part;
-        let start = decoded.offset(hit.start);
-        let end = decoded.offset(hit.end);
-        let found = if self.scanner.names_file(&hit) {
-            file
+    fn finding(&self, part: Part<'_>, columns: &mut Columns<'_>, hit: &Hit) -> Option<Finding> {
+        let rule = self.scanner.rule(hit);
+        let digest = digest_of(if rule.regex.is_some() {
+            &hit.secret
         } else {
-            hit.secret.as_bytes()
-        };
-        Finding {
-            rule: self.scanner.id(&hit).to_owned(),
-            description: self.scanner.description(&hit).to_owned(),
-            confidence: confidence_of(self.scanner.confidence(&hit)),
-            path: path.to_owned(),
+            part.file
+        });
+        if self.ignored.contains(&digest) {
+            return None;
+        }
+        let (before_start, before_end) = columns.before(hit.start, hit.end);
+        let confidence = hit.level.as_deref().unwrap_or(&rule.config.confidence);
+        Some(Finding {
+            rule: rule.config.id.clone(),
+            description: rule.config.description.clone(),
+            confidence: confidence_of(confidence),
+            path: part.path.to_owned(),
             line: hit.start_line,
-            column: utf16_column(text, start) + 1,
+            column: before_start + 1,
             end_line: hit.end_line,
-            end_column: utf16_column(text, end),
-            start_offset: start,
-            end_offset: end,
-            digest: digest_of(found),
-            secret: hit.secret,
+            end_column: before_end,
+            digest,
+            secret: String::from_utf8_lossy(&hit.secret).into_owned(),
             commit: None,
             encoded: hit.encoded,
-        }
+        })
     }
 
     pub fn scan(&self, path: &str, text: &[u8]) -> Result<Vec<Finding>> {
@@ -172,20 +147,25 @@ impl Detector {
     }
 
     pub fn scan_part(&self, part: Part<'_>) -> Result<Vec<Finding>> {
-        let Part { path, text, .. } = part;
-        let decoded = Decoded::new(text);
-        let mut findings: Vec<Finding> = self
-            .scanner
-            .scan(path, &decoded.text)?
-            .into_iter()
-            .map(|hit| self.finding(part, &decoded, hit))
-            .filter(|finding| !self.ignored.contains(&finding.digest))
-            .collect();
-        findings.sort_by_key(|finding| (finding.start_offset, finding.end_offset));
-        Ok(findings)
+        let text = lossy::decoded(part.text);
+        let mut hits = self.scanner.scan(part.path, &text)?;
+        if hits.is_empty() {
+            return Ok(Vec::new());
+        }
+        hits.sort_by_key(|hit| (hit.start, hit.end));
+        let lines = Lines::new(&text);
+        let mut columns = Columns::new(&lines);
+        let findings = hits
+            .iter()
+            .filter_map(|hit| self.finding(part, &mut columns, hit));
+        Ok(findings.collect())
     }
 
-    pub fn scan_files(&self, root: &Path, paths: &[String]) -> Result<Vec<Finding>> {
+    fn scan_each(
+        &self,
+        paths: &[String],
+        read: impl Fn(&str) -> Result<Option<Vec<u8>>> + Sync,
+    ) -> Result<Vec<Finding>> {
         let span = Span::current();
         let found: Vec<Result<Vec<Finding>>> = paths
             .par_iter()
@@ -193,11 +173,9 @@ impl Detector {
                 let _entered =
                     info_span!(parent: &span, "h56m.scan", "code.file.path" = path.as_str())
                         .entered();
-                let file = root.join(path);
-                if !fs::symlink_metadata(&file).is_ok_and(|found| found.is_file()) {
+                let Some(bytes) = read(path)? else {
                     return Ok(Vec::new());
-                }
-                let bytes = fs::read(&file).with_context(|| format!("cannot read {path}"))?;
+                };
                 self.scan(path, bytes.strip_prefix(BYTE_ORDER_MARK).unwrap_or(&bytes))
             })
             .collect();
@@ -207,23 +185,36 @@ impl Detector {
         }
         Ok(findings)
     }
+
+    pub fn scan_files(&self, root: &Path, paths: &[String]) -> Result<Vec<Finding>> {
+        self.scan_each(paths, |path| read_file(root, path))
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::sync::{Arc, Mutex};
+
+    use base64::Engine as _;
     use serde_json::{Value, json};
 
-    use std::sync::Arc;
-
-    use super::{Detector, compile};
+    use super::{BYTE_ORDER_MARK, Compiled, Detector, HELD};
     use crate::finding::{Confidence, Finding, digest_of};
 
     const TOKEN: &str = concat!("ghp", "_4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T");
-    const PRESET: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/preset.toml");
+    const PRESET: &str = include_str!("../../tests/fixtures/preset.toml");
+    const PRESET_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/preset.toml");
     const NONE: [&str; 0] = [];
 
     fn defaults() -> Value {
-        json!({ "extend": { "path": PRESET } })
+        toml::from_str(PRESET).unwrap()
+    }
+
+    fn extended(key: &str, value: Value) -> Value {
+        let mut config = defaults();
+        config[key] = value;
+        config
     }
 
     fn detector(config: &Value) -> Detector {
@@ -244,7 +235,7 @@ mod tests {
     #[test]
     fn reports_a_preset_rule_with_its_metadata() {
         let found = found(
-            &detector(&defaults()),
+            &detector(&json!({ "extend": { "path": PRESET_FILE } })),
             "a.ts",
             &format!("token = \"{TOKEN}\"\n"),
         );
@@ -295,7 +286,7 @@ mod tests {
             "a2V5OiBnaHBf",
             "NEZxOHNMbTJadDlXbjZSYjFZYzNYdjdIazVQZDBKYThRZTJU"
         );
-        let config = json!({ "extend": { "path": PRESET }, "maxDecodeDepth": 0 });
+        let config = extended("maxDecodeDepth", json!(0));
         assert_eq!(rules(&detector(&config), &format!("{encoded}\n")), NONE);
     }
 
@@ -343,7 +334,7 @@ mod tests {
     #[test]
     fn adds_configured_rules_next_to_the_defaults() {
         let config = json!({
-            "extend": { "path": PRESET },
+            "extend": { "path": PRESET_FILE },
             "rules": [{ "id": "watashi-token", "regex": "\\b(wt_[A-Za-z0-9]{20})\\b", "keywords": ["wt_"] }]
         });
         let text = format!("x = wt_abcdefghij0123456789\ny = \"{TOKEN}\"\n");
@@ -362,7 +353,7 @@ mod tests {
 
     #[test]
     fn disabled_rules_stop_reporting() {
-        let config = json!({ "extend": { "path": PRESET, "disabledRules": ["github-pat"] } });
+        let config = json!({ "extend": { "path": PRESET_FILE, "disabledRules": ["github-pat"] } });
         assert_eq!(
             rules(&detector(&config), &format!("t = \"{TOKEN}\"\n")),
             NONE
@@ -371,10 +362,8 @@ mod tests {
 
     #[test]
     fn the_global_filter_sees_the_line_and_the_path() {
-        let config = json!({
-            "extend": { "path": PRESET },
-            "filter": "matchesAny(finding.line, [`PUBLIC_FIXTURE`]) || matchesAny(attributes[\"path\"], [`^fixtures/`])"
-        });
+        let filter = "matchesAny(finding.line, [`PUBLIC_FIXTURE`]) || matchesAny(attributes[\"path\"], [`^fixtures/`])";
+        let config = extended("filter", json!(filter));
         let detector = detector(&config);
         assert_eq!(
             rules(&detector, &format!("PUBLIC_FIXTURE = \"{TOKEN}\"\n")),
@@ -533,11 +522,78 @@ mod tests {
 
     #[test]
     fn compiles_each_config_once() {
-        let config = defaults();
-        let other = json!({ "extend": { "path": PRESET, "disabledRules": ["github-pat"] } });
-        let first = compile(&config).unwrap();
-        assert!(Arc::ptr_eq(&first, &compile(&config).unwrap()));
-        assert!(!Arc::ptr_eq(&first, &compile(&other).unwrap()));
+        let compiled = Compiled(Mutex::default());
+        let other = extended("maxDecodeDepth", json!(0));
+        let first = compiled.scanner(&defaults()).unwrap();
+        let again = compiled.scanner(&defaults()).unwrap();
+        assert!(Arc::ptr_eq(&first, &again));
+        assert!(!Arc::ptr_eq(&first, &compiled.scanner(&other).unwrap()));
+    }
+
+    #[test]
+    fn holds_only_the_configs_it_used_last() {
+        let compiled = Compiled(Mutex::default());
+        let config = |id: usize| json!({ "rules": [{ "id": id.to_string(), "regex": "a" }] });
+        let first = compiled.scanner(&config(0)).unwrap();
+        let second = Arc::downgrade(&compiled.scanner(&config(1)).unwrap());
+        for id in 2..=HELD {
+            compiled.scanner(&config(id)).unwrap();
+            let again = compiled.scanner(&config(0)).unwrap();
+            assert!(Arc::ptr_eq(&first, &again));
+        }
+        assert_eq!(compiled.0.lock().unwrap().len(), HELD);
+        assert!(second.upgrade().is_none());
+    }
+
+    #[test]
+    fn reads_a_changed_preset_file_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let preset = directory.path().join("preset.toml");
+        let config = json!({ "extend": { "path": preset } });
+        for (regex, expected) in [("one", ["1:1"]), ("two", ["1:5"]), ("one", ["1:1"])] {
+            fs::write(
+                &preset,
+                format!("[[rules]]\nid = \"a\"\nregex = \"{regex}\"\n"),
+            )
+            .unwrap();
+            let found = found(&detector(&config), "a.ts", "one two\n").into_iter();
+            let places = found.map(|found| format!("{}:{}", found.line, found.column));
+            assert_eq!(places.collect::<Vec<_>>(), expected);
+        }
+    }
+
+    #[test]
+    fn scans_what_it_reads_in_the_order_of_the_paths() {
+        let detector = detector(&json!({ "rules": [{ "id": "a", "regex": "key" }] }));
+        let paths = ["b", "missing", "a"].map(str::to_owned);
+        let read = |path: &str| {
+            Ok((path != "missing").then(|| [BYTE_ORDER_MARK, b"key ", path.as_bytes()].concat()))
+        };
+        let found = detector.scan_each(&paths, read).unwrap();
+        let places = found.iter().map(|found| (&*found.path, found.column));
+        assert_eq!(places.collect::<Vec<_>>(), [("b", 1), ("a", 1)]);
+        let failing = |path: &str| match path {
+            "b" => Ok(None),
+            _ => anyhow::bail!("cannot read {path}"),
+        };
+        let error = detector.scan_each(&paths, failing).unwrap_err();
+        assert_eq!(error.to_string(), "cannot read missing");
+    }
+
+    #[test]
+    fn many_secrets_are_found_without_comparing_every_two() {
+        let rule = |id: &str, regex: &str, specificity: usize| json!({ "id": id, "regex": regex, "specificity": specificity });
+        let config =
+            json!({ "rules": [rule("low", "ab[0-9]{6}", 1), rule("high", "[a-z]b[0-9]{6}", 2)] });
+        let detector = detector(&config);
+        let words: Vec<String> = (0..40_000).map(|at| format!("ab{at:06}")).collect();
+        let text = words.join(" ");
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&text);
+        for text in [text.replace(' ', "\n"), text, encoded] {
+            let rules = rules(&detector, &text);
+            assert_eq!(rules.len(), 40_000);
+            assert!(rules.iter().all(|rule| rule == "high"));
+        }
     }
 
     #[test]
@@ -555,21 +611,15 @@ mod tests {
     fn rejects_an_invalid_config() {
         let bad_regex = json!({ "rules": [{ "id": "bad", "regex": "(" }] });
         assert!(Detector::new(&bad_regex, []).is_err());
-        let unknown = json!({ "extend": { "path": PRESET }, "unknownKey": true });
+        let unknown = extended("unknownKey", json!(true));
         assert!(Detector::new(&unknown, []).is_err());
     }
 
     #[test]
     fn orders_findings_by_position() {
-        let config = json!({
-            "extend": { "path": PRESET },
-            "rules": [{ "id": "watashi-token", "regex": "\\b(wt_[A-Za-z0-9]{20})\\b", "keywords": ["wt_"] }]
-        });
-        let text = format!("{TOKEN}\nwt_abcdefghij0123456789\n");
-        assert_eq!(
-            rules(&detector(&config), &text),
-            ["github-pat", "watashi-token"]
-        );
+        let config =
+            json!({ "rules": [{ "id": "one", "regex": "one" }, { "id": "two", "regex": "two" }] });
+        assert_eq!(rules(&detector(&config), "two one\n"), ["two", "one"]);
     }
 
     #[test]
@@ -581,6 +631,32 @@ mod tests {
         let detector = detector(&config);
         assert_eq!(rules(&detector, "id_abcd1234\nkey_wxyz9876\n"), ["pair"]);
         assert_eq!(rules(&detector, "id_abcd1234\n\n\n\nkey_wxyz9876\n"), NONE);
+    }
+
+    #[test]
+    fn a_component_found_only_in_a_deeper_encoding_stays_hidden() {
+        let config = json!({ "rules": [
+            { "id": "pair", "regex": "pair", "components": [{ "id": "near", "within": "80C" }] },
+            { "id": "near", "regex": "near[0-9]{4}" }
+        ] });
+        let encode = |text: &str| base64::engine::general_purpose::STANDARD.encode(text);
+        let (once, twice) = (encode("near1234"), encode(&encode("near1234")));
+        let gap = " ".repeat(100);
+        let text = format!("pair {once} {twice}{gap}pair near1234 {twice}");
+        assert_eq!(rules(&detector(&config), &text), ["pair", "pair"]);
+    }
+
+    #[test]
+    fn a_distance_of_the_largest_number_reaches_the_whole_text() {
+        for within in ["18446744073709551615C", "18446744073709551615L"] {
+            let config = json!({ "rules": [
+                { "id": "a", "regex": "aa", "components": [{ "id": "b", "within": within }] },
+                { "id": "b", "regex": "bb" }
+            ] });
+            for text in ["aa bb", "bb aa", "\naa\nbb", "\nbb\naa"] {
+                assert_eq!(rules(&detector(&config), text), ["a"], "{within} {text:?}");
+            }
+        }
     }
 
     #[test]
@@ -641,15 +717,12 @@ mod tests {
     }
 
     #[test]
-    fn keeps_byte_offsets_after_invalid_utf8() {
+    fn keeps_its_place_after_invalid_utf8() {
         let mut text = vec![0xff, 0xfe, b'\n'];
         text.extend_from_slice(format!("t = \"{TOKEN}\"\n").as_bytes());
         let found = detector(&defaults()).scan("a.ts", &text).unwrap();
         assert_eq!(found.len(), 1);
-        assert_eq!(
-            &text[found[0].start_offset..found[0].end_offset],
-            TOKEN.as_bytes()
-        );
+        assert_eq!(found[0].secret, TOKEN);
         assert_eq!((found[0].line, found[0].column), (2, 6));
     }
 

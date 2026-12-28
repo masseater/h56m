@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Range {
     pub start: usize,
     pub end: usize,
@@ -245,13 +245,14 @@ const fn has_valid_padding(len: usize, padding: usize) -> bool {
     }
 }
 
-fn push_printable(byte: u8, out: &mut String) -> bool {
-    out.push(char::from(byte));
+fn push_printable(byte: u8, out: &mut Vec<u8>) -> bool {
+    out.push(byte);
     printable(byte)
 }
 
-fn decode_base64(v: &str, out: &mut String) -> bool {
-    let digits = v.trim_end_matches('=').as_bytes();
+fn decode_base64(v: &[u8], out: &mut Vec<u8>) -> bool {
+    let padding = v.iter().rev().take_while(|c| **c == b'=').count();
+    let digits = &v[..v.len() - padding];
     let (mut standard, mut url, mut number) = (false, false, false);
     for c in digits {
         standard |= matches!(c, b'+' | b'/');
@@ -260,7 +261,7 @@ fn decode_base64(v: &str, out: &mut String) -> bool {
     }
     !(standard && url)
         && (standard || url || number)
-        && has_valid_padding(v.len(), v.len() - digits.len())
+        && has_valid_padding(v.len(), padding)
         && digits.chunks(4).all(|chunk| {
             group(chunk)[..chunk.len() - 1]
                 .iter()
@@ -268,21 +269,20 @@ fn decode_base64(v: &str, out: &mut String) -> bool {
         })
 }
 
-fn decode_hex(v: &str, out: &mut String) -> bool {
-    let (pairs, rest) = v.as_bytes().as_chunks::<2>();
+fn decode_hex(v: &[u8], out: &mut Vec<u8>) -> bool {
+    let (pairs, rest) = v.as_chunks::<2>();
     rest.is_empty()
-        && v.bytes().any(|c| c.is_ascii_digit())
+        && v.iter().any(u8::is_ascii_digit)
         && pairs
             .iter()
             .all(|[x, y]| push_printable(hex_value(*x) << 4 | hex_value(*y), out))
 }
 
-fn decode_percent(v: &str, out: &mut String) -> bool {
-    let d = v.as_bytes();
+fn decode_percent(d: &[u8], out: &mut Vec<u8>) -> bool {
     let mut at = 0;
     for percent in memchr::memchr_iter(b'%', d) {
         if percent_at(d, percent) {
-            out.push_str(&v[at..percent]);
+            out.extend_from_slice(&d[at..percent]);
             let byte = hex_value(d[percent + 1]) << 4 | hex_value(d[percent + 2]);
             if !push_printable(byte, out) {
                 return false;
@@ -290,12 +290,11 @@ fn decode_percent(v: &str, out: &mut String) -> bool {
             at = percent + 3;
         }
     }
-    out.push_str(&v[at..]);
+    out.extend_from_slice(&d[at..]);
     true
 }
 
-fn decode_unicode(v: &str, out: &mut String) -> bool {
-    let d = v.as_bytes();
+fn decode_unicode(d: &[u8], out: &mut Vec<u8>) -> bool {
     let mut at = 0;
     while at < d.len() {
         let end = if code_point_at(d, at) {
@@ -304,20 +303,21 @@ fn decode_unicode(v: &str, out: &mut String) -> bool {
             escape_at(d, at)
         };
         let Some(end) = end else {
-            out.push(char::from(d[at]));
+            out.push(d[at]);
             at += 1;
             continue;
         };
         let scalar = d[end - 4..end]
             .iter()
             .fold(0, |scalar, c| scalar << 4 | u32::from(hex_value(*c)));
-        out.push(char::from_u32(scalar).unwrap_or(char::REPLACEMENT_CHARACTER));
+        let letter = char::from_u32(scalar).unwrap_or(char::REPLACEMENT_CHARACTER);
+        out.extend_from_slice(letter.encode_utf8(&mut [0; 4]).as_bytes());
         at = end + usize::from(matches!(d[end..], [b' ' | b'\t', b'U', ..]));
     }
     true
 }
 
-fn decode_one(kind: Kind, v: &str, out: &mut String) -> bool {
+fn decode_one(kind: Kind, v: &[u8], out: &mut Vec<u8>) -> bool {
     match kind {
         Kind::Percent => decode_percent(v, out),
         Kind::Unicode => decode_unicode(v, out),
@@ -326,20 +326,23 @@ fn decode_one(kind: Kind, v: &str, out: &mut String) -> bool {
     }
 }
 
-pub fn decode(data: &str, out: &mut String) -> Vec<Segment> {
-    out.clear();
-    let all = find_matches(data.as_bytes());
+pub fn decode(data: &[u8]) -> (Vec<u8>, Vec<Segment>) {
+    let mut out = Vec::new();
+    let all = find_matches(data);
     let mut segments = Vec::new();
-    let mut value = String::new();
+    let mut value = Vec::new();
     let mut at = 0;
     for (index, (kind, range)) in all.iter().enumerate() {
         value.clear();
         if outranked(&all, index) || !decode_one(*kind, &data[range.start..range.end], &mut value) {
             continue;
         }
-        out.push_str(&data[at..range.start]);
+        if segments.is_empty() {
+            out.reserve(data.len());
+        }
+        out.extend_from_slice(&data[at..range.start]);
         let start = out.len();
-        out.push_str(&value);
+        out.extend_from_slice(&value);
         segments.push(Segment {
             encoded: *range,
             decoded: Range {
@@ -350,9 +353,9 @@ pub fn decode(data: &str, out: &mut String) -> Vec<Segment> {
         at = range.end;
     }
     if !segments.is_empty() {
-        out.push_str(&data[at..]);
+        out.extend_from_slice(&data[at..]);
     }
-    segments
+    (out, segments)
 }
 
 fn encoded_offset(segments: &[Segment], offset: usize, round_up: bool) -> usize {
@@ -389,12 +392,11 @@ pub fn to_original(levels: &[Vec<Segment>], decoded: Range) -> (Range, bool) {
     (range, encoded)
 }
 
-pub fn current_line(near: Range, current: &str) -> &str {
-    let bytes = current.as_bytes();
+pub fn current_line(near: Range, bytes: &[u8]) -> &[u8] {
     let from = near.start.min(bytes.len().saturating_sub(1));
     let start = memchr::memrchr(b'\n', &bytes[..(from + 1).min(bytes.len())]).unwrap_or(0);
     let end = memchr::memchr(b'\n', &bytes[near.end..]).map_or(bytes.len(), |i| near.end + i);
-    &current[start..end]
+    &bytes[start..end]
 }
 
 #[cfg(test)]
@@ -403,6 +405,10 @@ mod tests {
     use crate::random::Pcg;
 
     const SECRET: &str = concat!("sk", "_live_", "abcdefghijklmnop");
+
+    fn read(text: &[u8]) -> &str {
+        std::str::from_utf8(text).unwrap()
+    }
 
     fn hex(text: &str) -> String {
         text.bytes()
@@ -424,9 +430,8 @@ mod tests {
             .collect::<Vec<_>>()
             .concat();
         for encoded in [hex(SECRET), percent, unicode] {
-            let mut decoded = String::new();
-            let segments = decode(&format!("k: {encoded}\n"), &mut decoded);
-            assert_eq!(decoded, format!("k: {SECRET}\n"), "{encoded}");
+            let (decoded, segments) = decode(format!("k: {encoded}\n").as_bytes());
+            assert_eq!(read(&decoded), format!("k: {SECRET}\n"), "{encoded}");
             assert_eq!(segments.len(), 1);
         }
     }
@@ -436,9 +441,10 @@ mod tests {
         let inner = base64_of(&format!("x={SECRET}"));
         let outer = base64_of(&inner);
         let text = format!("v: {outer}\n");
-        let (mut once, mut twice) = (String::new(), String::new());
-        let levels = [decode(&text, &mut once), decode(&once, &mut twice)];
-        let start = twice.find(SECRET).unwrap();
+        let (once, first) = decode(text.as_bytes());
+        let (twice, second) = decode(&once);
+        let levels = [first, second];
+        let start = read(&twice).find(SECRET).unwrap();
         let (original, encoded) = to_original(
             &levels,
             Range {
@@ -458,7 +464,7 @@ mod tests {
 
     #[test]
     fn leaves_text_without_encodings_alone() {
-        assert!(decode("plain words only\n", &mut String::new()).is_empty());
+        assert!(decode(b"plain words only\n").1.is_empty());
     }
 
     #[test]
@@ -474,12 +480,10 @@ mod tests {
             ("%41 %4 %42", "A %4 B"),
             (r"\ud800", "\u{fffd}"),
         ] {
-            let mut out = String::new();
-            decode(text, &mut out);
-            assert_eq!(out, decoded, "{text}");
+            assert_eq!(read(&decode(text.as_bytes()).0), decoded, "{text}");
         }
         for text in [r"\u+041", "U++041", "xU+0041", "U+0041x", "%+1"] {
-            assert!(decode(text, &mut String::new()).is_empty(), "{text}");
+            assert!(decode(text.as_bytes()).1.is_empty(), "{text}");
         }
     }
 

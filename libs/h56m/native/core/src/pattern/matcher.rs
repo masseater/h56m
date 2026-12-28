@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use regex_automata::PatternID;
 use regex_automata::nfa::thompson::{NFA, WhichCaptures};
 use regex_syntax::hir::Hir;
@@ -16,6 +16,7 @@ const LIMITS: Limits = Limits {
 };
 
 type Lazy<T> = OnceLock<Option<T>>;
+type Traced = OnceLock<Result<NFA, String>>;
 
 impl std::fmt::Debug for Matcher {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -25,40 +26,50 @@ impl std::fmt::Debug for Matcher {
 
 pub struct Matcher {
     hir: Hir,
+    is_heavy: bool,
     limits: Limits,
     tail: Lazy<Automaton>,
     forward: Lazy<Automaton>,
     backward: Lazy<Automaton>,
-    traced: Lazy<NFA>,
+    traced: Traced,
 }
 
 impl Matcher {
-    pub fn new(hir: &Hir) -> Result<Self> {
-        Self::of(hir.clone())
-    }
-
-    pub fn of(hir: Hir) -> Result<Self> {
+    pub fn of(hir: Hir) -> Self {
         Self::within(hir, LIMITS)
     }
 
-    fn within(hir: Hir, limits: Limits) -> Result<Self> {
-        let traced = if syntax::weight(&hir) > limits.nfa {
-            Some(traced(&hir, limits)?).into()
-        } else {
-            OnceLock::new()
-        };
-        Ok(Self {
+    fn within(hir: Hir, limits: Limits) -> Self {
+        Self {
+            is_heavy: syntax::weight(&hir) > limits.nfa,
             hir,
             limits,
             tail: OnceLock::new(),
             forward: OnceLock::new(),
             backward: OnceLock::new(),
-            traced,
-        })
+            traced: OnceLock::new(),
+        }
     }
 
+    pub fn checked(self) -> Result<Self> {
+        self.check()?;
+        Ok(self)
+    }
+
+    pub fn check(&self) -> Result<()> {
+        if self.is_heavy {
+            self.traced().map_err(|error| anyhow!("{error}"))?;
+        }
+        Ok(())
+    }
+
+    pub const fn hir(&self) -> &Hir {
+        &self.hir
+    }
+
+    #[cfg(test)]
     pub fn from_pattern(pattern: &str) -> Result<Self> {
-        Self::of(syntax::read(pattern)?)
+        Self::of(syntax::read(pattern)?).checked()
     }
 
     pub fn any_of<S: AsRef<str>>(patterns: &[S]) -> Result<Self> {
@@ -66,7 +77,7 @@ impl Matcher {
             .iter()
             .map(|pattern| syntax::read(pattern.as_ref()))
             .collect();
-        Self::of(syntax::compact(&Hir::alternation(read?), false))
+        Self::of(syntax::compact(&Hir::alternation(read?), false)).checked()
     }
 
     fn automaton(&self, reverse: bool) -> Option<&Automaton> {
@@ -90,8 +101,8 @@ impl Matcher {
         self.tail.get_or_init(build).as_ref()
     }
 
-    fn traced(&self) -> Option<&NFA> {
-        let build = || traced(&self.hir, self.limits).ok();
+    fn traced(&self) -> Result<&NFA, &String> {
+        let build = || traced(&self.hir, self.limits).map_err(|error| format!("{error:#}"));
         self.traced.get_or_init(build).as_ref()
     }
 
@@ -112,6 +123,11 @@ impl Matcher {
 
     pub fn end_of_match_at(&self, text: &[u8], start: usize) -> Option<usize> {
         self.automaton(false)?.end(text, start, text.len())
+    }
+
+    pub fn matches(&self, text: &[u8], starts: &[usize]) -> Vec<(usize, usize)> {
+        self.automaton(false)
+            .map_or_default(|forward| forward.matches(text, starts))
     }
 
     pub fn find(&self, text: &str) -> Option<(usize, usize)> {
@@ -135,7 +151,9 @@ impl Matcher {
     }
 
     pub fn groups(&self, text: &[u8], start: usize, end: usize) -> Groups {
-        trace(self.traced(), text, start, end)
+        let has_groups = self.hir.properties().explicit_captures_len() > 0;
+        let nfa = has_groups.then(|| self.traced().ok()).flatten();
+        trace(nfa, text, start, end)
     }
 }
 
@@ -258,8 +276,8 @@ mod tests {
         let mut random = Pcg(5);
         for pattern in RARE {
             let hir = syntax::read(pattern).unwrap();
-            let small = Matcher::within(hir.clone(), Limits { cache: 0, ..LIMITS }).unwrap();
-            let matcher = Matcher::new(&hir).unwrap();
+            let small = Matcher::within(hir.clone(), Limits { cache: 0, ..LIMITS });
+            let matcher = Matcher::of(hir);
             for _ in 0..20 {
                 let text = long(&mut random);
                 let text = text.as_bytes();
@@ -281,10 +299,10 @@ mod tests {
             nfa: 40_000,
             ..LIMITS
         };
-        let matcher = Matcher::within(hir.clone(), limits).unwrap();
+        let matcher = Matcher::within(hir.clone(), limits);
         assert!(matcher.automaton(true).is_none());
         let text = "aé1 k éé2 xé 字é3k";
-        let whole = Matcher::new(&hir).unwrap();
+        let whole = Matcher::of(hir);
         let starts = matcher.starts(text.as_bytes(), 0, text.len());
         assert_eq!(starts, whole.starts(text.as_bytes(), 0, text.len()));
         assert_eq!(starts, [0, 5, 7, 17]);
@@ -299,7 +317,10 @@ mod tests {
             nfa: 1000,
             ..LIMITS
         };
-        let refusal = Matcher::within(hir, limits).unwrap_err().to_string();
+        let refusal = Matcher::within(hir, limits)
+            .check()
+            .unwrap_err()
+            .to_string();
         assert!(refusal.contains("exceeded limit of 1000"), "{refusal}");
     }
 
@@ -334,6 +355,15 @@ mod tests {
         assert_eq!(matcher.find("xAbb"), Some((1, 3)));
         assert_eq!(matcher.find("xBbb"), Some((2, 4)));
         assert_eq!(matcher.find("C"), None);
+    }
+
+    #[test]
+    fn a_pattern_without_groups_is_not_searched_for_them() {
+        for (pattern, is_traced) in [("a(?:b|c)+", false), ("a(b|c)+", true)] {
+            let matcher = Matcher::from_pattern(pattern).unwrap();
+            assert_eq!(matcher.groups(b"abcb", 0, 4).get(0), Some((0, 4)));
+            assert_eq!(matcher.traced.get().is_some(), is_traced, "{pattern}");
+        }
     }
 
     #[test]

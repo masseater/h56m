@@ -63,7 +63,7 @@ impl Visited {
 
 pub fn trace(nfa: Option<&NFA>, text: &[u8], start: usize, end: usize) -> Groups {
     let mut slots = vec![start, end];
-    if let Some(nfa) = nfa.filter(|nfa| nfa.has_capture()) {
+    if let Some(nfa) = nfa.filter(|nfa| nfa.group_info().slot_len() > slots.len()) {
         slots.resize(nfa.group_info().slot_len(), NONE);
         walk(nfa, text, (start, end), &mut slots);
     }

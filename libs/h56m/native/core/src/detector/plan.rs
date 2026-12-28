@@ -9,7 +9,7 @@ const MAX_PATHS: usize = 24;
 const MAX_PREFIX: u64 = 400;
 const MAX_WORDS: usize = 96;
 const MAX_COST: u64 = 400_000;
-const LITERAL: usize = 4;
+pub const LITERAL: usize = 4;
 
 const LONG_S: u32 = 0x17f;
 const KELVIN: u32 = 0x212a;
@@ -184,12 +184,19 @@ pub struct Back {
 struct Prefix {
     last: usize,
     len: usize,
+    extent: Extent,
+}
+
+struct Letter {
+    letter: u8,
+    before: Prefix,
 }
 
 struct Lead<'a> {
     words: &'a [String],
-    letters: Vec<(u8, usize)>,
+    letters: Vec<Letter>,
     done: Vec<Back>,
+    deepest: Extent,
 }
 
 impl Lead<'_> {
@@ -203,10 +210,11 @@ impl Lead<'_> {
                     return None;
                 }
                 let mut out = Vec::with_capacity(set.count() * input.len());
-                for prefix in &input {
+                let extent = extent(node);
+                for prefix in input {
                     out.extend(
                         set.letters()
-                            .filter_map(|letter| self.longer(*prefix, letter)),
+                            .filter_map(|letter| self.longer(prefix, letter, extent)),
                     );
                 }
                 Some(out)
@@ -248,20 +256,20 @@ impl Lead<'_> {
         }
     }
 
-    fn longer(&mut self, prefix: Prefix, letter: u8) -> Option<Prefix> {
+    fn longer(&mut self, before: Prefix, letter: u8, extent: Extent) -> Option<Prefix> {
         let longer = Prefix {
             last: self.letters.len(),
-            len: prefix.len + 1,
+            len: before.len + 1,
+            extent: before.extent.then(extent),
         };
-        self.letters.push((letter, prefix.last));
+        self.letters.push(Letter { letter, before });
         let mut any = false;
         for (word, keyword) in self.words.iter().enumerate() {
-            if self.ends_with(longer, keyword.as_bytes()) {
+            if let Some(before) = self.without(longer, keyword.as_bytes()) {
                 any = true;
-                let found = Back {
-                    word,
-                    back: longer.len - keyword.len(),
-                };
+                self.deepest = self.deepest.or(before.extent);
+                let back = before.len;
+                let found = Back { word, back };
                 if !self.done.contains(&found) {
                     self.done.push(found);
                 }
@@ -270,28 +278,30 @@ impl Lead<'_> {
         (!any).then_some(longer)
     }
 
-    fn ends_with(&self, prefix: Prefix, word: &[u8]) -> bool {
-        let mut at = prefix.last;
-        word.len() <= prefix.len
-            && word.iter().rev().all(|wanted| {
-                let (letter, before) = self.letters[at];
-                at = before;
-                letter == *wanted
-            })
+    fn without(&self, prefix: Prefix, word: &[u8]) -> Option<Prefix> {
+        word.iter().rev().try_fold(prefix, |prefix, wanted| {
+            let last = self.letters.get(prefix.last)?;
+            (prefix.len > 0 && last.letter == *wanted).then_some(last.before)
+        })
     }
 }
 
-fn lead(nodes: &[Node], words: &[String]) -> Option<Vec<Back>> {
+fn lead(nodes: &[Node], words: &[String]) -> Option<(Vec<Back>, Extent)> {
     let mut lead = Lead {
         words,
         letters: Vec::new(),
         done: Vec::new(),
+        deepest: ZERO,
     };
-    let mut current = vec![Prefix { last: 0, len: 0 }];
+    let mut current = vec![Prefix {
+        last: 0,
+        len: 0,
+        extent: ZERO,
+    }];
     for node in nodes {
         current = lead.step(node, current)?;
         if current.is_empty() {
-            return Some(lead.done);
+            return Some((lead.done, lead.deepest));
         }
     }
     None
@@ -318,12 +328,8 @@ fn window(node: &Node, words: &[String]) -> Option<(Extent, Extent)> {
         Node::Concat(subs) => {
             let mut before = ZERO;
             for (i, sub) in subs.iter().enumerate() {
-                if let Some(done) = lead(&subs[i..], words) {
-                    let deep = done.iter().map(|found| found.back as u64).max();
-                    let start = before.then(Extent {
-                        bytes: deep.or(Some(0)),
-                        lines: Some(0),
-                    });
+                if let Some((_, deepest)) = lead(&subs[i..], words) {
+                    let start = before.then(deepest);
                     let after = extent_of(&subs[i..]);
                     if start.bounded() && after.bounded() {
                         return Some((start, after));
@@ -344,15 +350,8 @@ fn window(node: &Node, words: &[String]) -> Option<(Extent, Extent)> {
             None
         }
         Node::Set(_) => {
-            let done = lead(std::slice::from_ref(node), words)?;
-            let deep = done.iter().map(|found| found.back as u64).max();
-            Some((
-                Extent {
-                    bytes: deep.or(Some(0)),
-                    lines: Some(0),
-                },
-                extent(node),
-            ))
+            let (_, deepest) = lead(std::slice::from_ref(node), words)?;
+            Some((deepest, extent(node)))
         }
     }
 }
@@ -579,9 +578,33 @@ fn anchor(path: &[&Node]) -> Option<(Vec<Word>, Origin)> {
 }
 
 pub struct Anchors {
-    pub literals: Literals,
-    pub origins: Vec<Vec<Origin>>,
+    literals: Literals,
+    origins: Vec<Vec<Origin>>,
     pub reach: usize,
+}
+
+pub struct Chunk<'a> {
+    pub text: &'a [u8],
+    pub at: usize,
+    pub lowered: &'a [u8],
+}
+
+impl Anchors {
+    pub fn starts(&self, chunk: &Chunk<'_>, starts: &mut Vec<usize>) {
+        let Chunk { text, at, lowered } = chunk;
+        self.literals.each(lowered, |id, found| {
+            let found = at + found;
+            for origin in &self.origins[id] {
+                match origin {
+                    Origin::Exactly(back) => starts.extend(found.checked_sub(*back)),
+                    Origin::Within(back, first) => starts.extend(
+                        (found.saturating_sub(*back)..found)
+                            .filter(|start| first.contains(&text[*start])),
+                    ),
+                }
+            }
+        });
+    }
 }
 
 fn anchors(node: &Node) -> Result<Option<Anchors>> {
@@ -645,7 +668,7 @@ impl Plan {
     pub fn new(hir: &Hir, keywords: &[String]) -> Result<Self> {
         let node = convert(hir);
         let usable = !keywords.is_empty() && keywords.iter().all(|word| !word.is_empty());
-        if usable && let Some(starts) = lead(std::slice::from_ref(&node), keywords) {
+        if usable && let Some((starts, _)) = lead(std::slice::from_ref(&node), keywords) {
             return Ok(Self::Starts(starts));
         }
         if let Some(anchors) = anchors(&node)? {
