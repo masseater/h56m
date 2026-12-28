@@ -1,0 +1,64 @@
+namespace h56m.detector
+
+priv fn padded(id: u64) -> str {
+    let hundreds = id / 100
+    let tens = id / 10 % 10
+    let ones = id % 10
+    "w$hundreds$tens$ones"
+}
+
+priv fn built(words: [str], ids: [u32]) -> Literals {
+    Literals.new(words, ids) catch {
+        h56m.Refused { .. } => {
+            assert false
+        },
+    }
+}
+
+test "finds_every_start_across_groups_of_words" {
+    let words: Vec<str> = [padded(id) for id in 0..200u64]
+    let ids: Vec<u32> = [id.to_u32() for id in 0..200u64]
+    let text: str = ""
+    let starts: Vec<u64> = Vec.filled<u64>(200, 0)
+    let id: u64 = 200
+    while id > 0 {
+        id -= 1
+        starts[id] = text.len()
+        text.push(padded(id))
+        for dash in 0..(id % 5) { text.push("-") }
+    }
+    let literals = built(words, ids)
+    let hits: Vec<Word> = []
+    literals.each(text, mut hits)
+    assert hits.len() == 200
+    let found: Vec<u64> = Vec.filled<u64>(200, std.u64.MAX)
+    for hit in hits { found[hit.id.to_u64()] = hit.at }
+    for i in 0..200u64 { assert found[i] == starts[i] }
+}
+
+test "finds_overlapping_starts" {
+    let words: Vec<str> = ["aa"]
+    let ids: Vec<u32> = [7]
+    let literals = built(words, ids)
+    let hits: Vec<Word> = []
+    literals.each("aaaa", mut hits)
+    let found: Vec<str> = []
+    for hit in hits { found.push("${hit.id}:${hit.at}") }
+    assert std.text.join(found, " ") == "7:0 7:1 7:2"
+}
+
+test "finds words at every place around the block size" {
+    let words: Vec<str> = ["ab", "cdef", "ghi"]
+    let ids: Vec<u32> = [0, 1, 2]
+    let literals = built(words, ids)
+    for pad in 0..80u64 {
+        let text: str = ""
+        for i in 0..pad { text.push(".") }
+        text.push("cdefabghi")
+        let hits: Vec<Word> = []
+        literals.each(text, mut hits)
+        let found: Vec<str> = []
+        for hit in hits { found.push("${hit.id}:${hit.at - pad}") }
+        assert std.text.join(found, " ") == "1:0 0:4 2:6"
+    }
+}

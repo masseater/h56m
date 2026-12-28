@@ -1,0 +1,26 @@
+namespace h56m
+
+pub const SHEET_BYTES: u64 = 64 * 1_024 * 1_024
+
+struct Sheet { out: std.bytes.Bytes, is_empty: bool }
+
+fn Sheet.new() -> Sheet {
+    let sheet = Sheet { out: std.bytes.Bytes.with_capacity(256), is_empty: true }
+    sheet.out.push_byte('[')
+    sheet
+}
+
+fn Sheet.separate(mut sheet: Sheet) {
+    if !sheet.is_empty { sheet.out.push_byte(',') }
+    sheet.is_empty = false
+}
+
+fn Sheet.is_full(sheet: Sheet) -> bool { sheet.out.len() >= SHEET_BYTES }
+
+fn Sheet.hand_over(mut sheet: Sheet, target: u64) needs { Node } {
+    sheet.out.push_byte(']')
+    Node.add(target, sheet.out)
+    sheet.out.clear()
+    sheet.out.push_byte('[')
+    sheet.is_empty = true
+}

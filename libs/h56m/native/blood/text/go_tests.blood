@@ -1,0 +1,102 @@
+namespace h56m.text
+
+priv const BROKEN: [u8; 8] = [0x61, 0xe3, 0x81, 0x2d, 0xff, 0xc3, 0xa9, 0x2e]
+
+priv fn same(got: [u8], wanted: [u8]) -> bool { std.bytes.eq(got, wanted) }
+
+priv fn parts_are(parts: Vec<Vec<u8>>, wanted: [str]) -> bool {
+    if parts.len() != wanted.len() {
+        return false
+    }
+    for index in 0..parts.len() {
+        if !same(parts[index], wanted[index]) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn replaced(text: str, from_text: str, to_text: str, times: i64, wanted: str) -> bool {
+    let got = replace(text, from_text, to_text, times)
+    same(got, wanted)
+}
+
+test "a byte that is not utf-8 counts as one character" {
+    let broken: [u8] = BROKEN[0..7]
+    assert decoded(broken) == "a\u{fffd}\u{fffd}-\u{fffd}é"
+    assert length(broken) == 6
+    assert source_offset(broken, 0) == 0
+    assert source_offset(broken, 1 + 3 + 3) == 3
+    assert source_offset(broken, 13) == broken.len()
+    let tail: [u8; 2] = [0x41, 0xff]
+    assert lower(tail) == "a\u{fffd}"
+}
+
+test "letters change one by one" {
+    assert lower("İSΣß") == "isσß"
+    assert upper("ßŉ\u{1f80}\u{1f97}\u{1fb3}\u{1ff3}ǆ") == "ßŉ\u{1f88}\u{1f9f}\u{1fbc}\u{1ffc}Ǆ"
+}
+
+test "trims every space of unicode" {
+    assert same(trim("\u{a0}\u{3000}a b\u{85}\n"), "a b")
+    assert same(trim(" \t"), "")
+    let spaced: [u8; 3] = [0x20, 0xff, 0x20]
+    let alone: [u8; 1] = [0xff]
+    assert same(trim(spaced), alone)
+}
+
+test "an empty separator splits every character" {
+    assert parts_are(split("aé", ""), ["a", "é"])
+    assert split("", "").len() == 0
+    assert parts_are(split("", ","), [""])
+    assert parts_are(split("a,,b", ","), ["a", "", "b"])
+}
+
+test "replaces the first ones" {
+    assert replaced("aaa", "a", "b", 2, "bba")
+    assert replaced("aaa", "a", "b", -1, "bbb")
+    assert replaced("aaa", "a", "b", 0, "aaa")
+    assert replaced("aé", "", "-", -1, "-a-é-")
+    assert replaced("aé", "", "-", 2, "-a-é")
+    assert replaced("", "", "-", 1, "-")
+}
+
+priv fn unbased(text: str) -> str {
+    let outcome: Result<Vec<u8>, h56m.Refused> = try from_base64(text)
+    match outcome {
+        .Ok(bytes) => std.text.from_utf8_lossy(bytes),
+        .Err(refused) => match refused {
+            h56m.Refused { message } => message,
+        },
+    }
+}
+
+test "base64 may be broken into lines" {
+    assert unbased("aGVs\r\nbG8=\n") == "hello"
+    assert unbased("aGVsbG9=") == "hello"
+    assert unbased("aGVsbG8") == "fromBase64 takes base64 text"
+    assert unbased("aGVs bG8=") == "fromBase64 takes base64 text"
+}
+
+test "writes decimal numbers like go" {
+    assert decimal(0.0) == "0"
+    assert decimal(-0.0) == "-0"
+    assert decimal(2.5) == "2.5"
+    assert decimal(100000.0) == "100000"
+    assert decimal(1234567.0) == "1.234567e+06"
+    assert decimal(1.0e21) == "1e+21"
+    assert decimal(1.5e-5) == "1.5e-05"
+    assert decimal(0.0001) == "0.0001"
+    assert decimal(-1.25e100) == "-1.25e+100"
+    assert decimal(std.f64.NAN) == "NaN"
+    assert decimal(std.f64.INFINITY) == "+Inf"
+    assert decimal(std.f64.NEG_INFINITY) == "-Inf"
+}
+
+test "a number halfway between two shortest decimals takes the one away from zero" {
+    assert decimal(std.f64.from_bits(13858985912941150208)) == "-84.03530883789063"
+    assert decimal(std.f64.from_bits(13866028382627561472)) == "-240.22964477539063"
+    assert decimal(std.f64.from_bits(4639425052897443840)) == "148.39077758789063"
+    assert decimal(std.f64.from_bits(4640380889279234048)) == "175.55728149414063"
+    assert decimal(std.f64.from_bits(13858849908506755072)) == "-82.10256958007813"
+}

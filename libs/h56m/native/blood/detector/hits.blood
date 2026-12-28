@@ -1,0 +1,360 @@
+namespace h56m.detector
+
+struct Hit {
+    rule: u32
+    secret: Vec<u8>
+    start: u64
+    end: u64
+    start_line: u64
+    end_line: u64
+    level: Option<str>
+    is_encoded: bool
+    is_decoded: bool
+    parts: Vec<Hit>
+}
+
+struct Scene { path: view str, raw: [u8], current: [u8], levels: [Vec<Segment>], skipped: [bool] }
+
+struct Bench { depth: u64, is_lowered: bool, lowered: Vec<u8>, folded: Vec<u64>, groups: h56m.pattern.Scratch }
+
+struct Cue { is_part: bool, unchanged: Option<bool> }
+
+fn Bench.new() -> Bench { Bench { depth: 0, is_lowered: false, lowered: [], folded: [], groups: h56m.pattern.Scratch.new() } }
+
+fn hunted(matcher: h56m.pattern.Matcher, text: [u8], starts: [u64], mut out: Vec<Span>) {
+    let next: u64 = 0
+    for start in starts {
+        if start < next || !is_border(text, start) { continue }
+        if matcher.end_of_match(text, start) is .Some(end) {
+            next = std.num.max(end, start + 1)
+            out.push(Span { start, end })
+        }
+    }
+}
+
+fn whole_starts(matcher: h56m.pattern.Matcher, text: [u8]) -> Vec<u64> {
+    let starts: Vec<u64> = []
+    if matcher.is_match(text, 0, text.len()) { matcher.starts(text, 0, text.len(), mut starts) }
+    starts
+}
+
+fn Clue.pursue(mut clue: Clue, matcher: h56m.pattern.Matcher, text: [u8]) {
+    let matches: Vec<Span> = []
+    if clue.hunt == .Starts {
+        hunted(matcher, text, clue.starts, mut matches)
+    } else if clue.hunt == .Whole {
+        hunted(matcher, text, whole_starts(matcher, text), mut matches)
+    } else {
+        let starts: Vec<u64> = []
+        for window in clue.windows {
+            if matcher.is_match(text, window.start, window.end) { matcher.starts(text, window.start, window.end, mut starts) }
+        }
+        hunted(matcher, text, starts, mut matches)
+    }
+    clue.starts = []
+    clue.windows = []
+    clue.matches = move matches
+}
+
+priv fn Rules.overlaps(rules: Rules, one: Hit, other: Hit) -> bool {
+    rules.all[one.rule.to_u64()].has_regex && rules.all[other.rule.to_u64()].has_regex && one.start < std.num.max(other.end, other.start + 1) && other.start < std.num.max(one.end, one.start + 1)
+}
+
+priv fn Rules.beats(rules: Rules, other: Hit, hit: Hit) -> bool {
+    other.rule != hit.rule && rules.all[other.rule.to_u64()].specificity > rules.all[hit.rule.to_u64()].specificity && rules.overlaps(other, hit) && contains(other.secret, hit.secret)
+}
+
+priv fn Rules.is_suppressed(rules: Rules, hit: Hit, prior: [Hit]) -> bool {
+    for i in 0..prior.len() {
+        if rules.beats(prior[i], hit) { return true }
+        for k in 0..prior[i].parts.len() {
+            if rules.beats(prior[i].parts[k], hit) { return true }
+        }
+    }
+    false
+}
+
+priv fn is_same(one: Hit, other: Hit) -> bool { one.rule == other.rule && one.start == other.start && one.end == other.end && std.bytes.eq(one.secret, other.secret) }
+
+priv fn facts_of_path(rule: Rule, path: view str) -> h56m.expr.Facts from { rule, path } {
+    h56m.expr.Facts { subject: .Path, path, rule: rule.id, description: rule.description, confidence: rule.confidence, secret: b"", whole: b"", line: b"", fragment: b"", start: 0, end: 0, captures: [] }
+}
+
+priv fn graded(facts: h56m.expr.Facts, confidence: view str) -> h56m.expr.Facts from { facts, confidence } {
+    let captures: Vec<h56m.expr.Capture> = [h56m.expr.Capture { name: capture.name, start: capture.start, end: capture.end } for capture in facts.captures]
+    h56m.expr.Facts { subject: facts.subject, path: facts.path, rule: facts.rule, description: facts.description, confidence, secret: facts.secret, whole: facts.whole, line: facts.line, fragment: facts.fragment, start: facts.start, end: facts.end, captures }
+}
+
+priv struct Verdict { is_dropped: bool, level: Option<str> }
+
+priv fn Rules.filtered(rules: Rules, state: State, at: u64, facts: h56m.expr.Facts) -> Verdict {
+    let level: Option<str> = .None
+    if rules.filter is .Some(program) {
+        let first = h56m.expr.evaluate(rules.filter_programs[program.to_u64()], facts, state.tables, state.pool)
+        level = std.mem.replace(mut first.confidence, .None)
+        if first.skip { return Verdict { is_dropped: true, level } }
+    }
+    let .Some(program) = rules.all[at].filter else { return Verdict { is_dropped: false, level } }
+    let second = if level is .Some(text) {
+        h56m.expr.evaluate(rules.filter_programs[program.to_u64()], graded(facts, text), state.tables, state.pool)
+    } else {
+        h56m.expr.evaluate(rules.filter_programs[program.to_u64()], facts, state.tables, state.pool)
+    }
+    if second.confidence.is_some() { level = std.mem.replace(mut second.confidence, .None) }
+    Verdict { is_dropped: second.skip, level }
+}
+
+priv fn Rules.by_path(rules: Rules, state: State, scene: Scene, at: u32) -> Option<Hit> {
+    let verdict = rules.filtered(state, at.to_u64(), facts_of_path(rules.all[at.to_u64()], scene.path))
+    if verdict.is_dropped { return .None }
+    .Some(Hit { rule: at, secret: [], start: 0, end: 0, start_line: 1, end_line: 1, level: std.mem.replace(mut verdict.level, .None), is_encoded: false, is_decoded: false, parts: [] })
+}
+
+priv fn Rules.covers(rules: Rules, scene: Scene, at: u64) -> bool fails { h56m.Refused } {
+    if !rules.all[at].has_path { return true }
+    if rules.all[at].paths.len() == 0 { fail h56m.Refused { message: rules.all[at].path_refusal.clone() } }
+    is_matched(rules.all[at].paths[0], scene.path)
+}
+
+priv fn secret_of(rule: Rule, groups: h56m.pattern.Groups, full: Span) -> Span {
+    let count = groups.count()
+    if count == 1 { return full }
+    if rule.value_group > 0 {
+        return match groups.at(rule.value_group) {
+            .Some(found) => Span { start: found.0, end: found.1 },
+            .None => Span { start: full.start, end: full.start },
+        }
+    }
+    for group in 1..count {
+        if groups.at(group) is .Some(found) && found.0 < found.1 { return Span { start: found.0, end: found.1 } }
+    }
+    full
+}
+
+priv fn captures_of(matcher: h56m.pattern.Matcher, groups: h56m.pattern.Groups) -> Vec<h56m.expr.Capture> from { matcher } {
+    let out: Vec<h56m.expr.Capture> = []
+    for group in 0..groups.count() {
+        if matcher.name(group) is .Some(name) && groups.at(group) is .Some(found) && found.0 < found.1 { out.push(h56m.expr.Capture { name, start: found.0, end: found.1 }) }
+    }
+    out
+}
+
+priv fn line_of(scene: Scene, near: Option<Range>, is_encoded: bool, matched: Range, start: u64, end: u64) -> [u8] from { scene } {
+    if near is .Some(range) { return current_line(range, scene.current) }
+    if is_encoded { return scene.current[line_start(scene.current, matched.start)..line_end(scene.current, matched.end)] }
+    scene.raw[line_start(scene.raw, start)..std.num.min(scene.raw.len(), line_end(scene.raw, end) + 1)]
+}
+
+priv fn Rules.is_allowed_unchanged(rules: Rules, state: State, scene: Scene, at: u64, mut cue: Cue, mut bench: Bench) -> bool fails { h56m.Refused } {
+    if cue.unchanged is .Some(known) { return known }
+    let found = rules.has_decoded_part(state, scene, at, mut bench)?
+    cue.unchanged = .Some(found)
+    found
+}
+
+priv fn Rules.hit(rules: Rules, state: State, scene: Scene, at: u32, found: Span, prior: [Hit], mut cue: Cue, mut bench: Bench) -> Option<Hit> fails { h56m.Refused } {
+    let index = at.to_u64()
+    let current = scene.current
+    let raw = scene.raw
+    let whole = Range { start: found.start, end: found.end }
+    let depth = scene.levels.len()
+    let near: Option<Range> = if depth > 0 { overlapping(scene.levels[depth - 1], whole) } else { .None }
+    if near.is_none() && depth > 0 && !cue.is_part && !rules.is_allowed_unchanged(state, scene, index, mut cue, mut bench)? { return .None }
+    let full = found
+    while full.start < full.end && current[full.start] == '\n' { full.start += 1 }
+    while full.end > full.start && current[full.end - 1] == '\n' { full.end -= 1 }
+    let matched = if near.is_some() { whole } else { Range { start: full.start, end: full.end } }
+    let (original, is_encoded) = to_original(scene.levels, matched)
+    let start = std.num.min(original.start, raw.len())
+    let end = std.num.min(original.end, raw.len())
+    let matcher = state.matcher(index)?
+    let groups = matcher.groups(current, found.start, found.end, mut bench.groups)
+    let secret = secret_of(rules.all[index], groups, full)
+    let hit = Hit { rule: at, secret: current[secret.start..secret.end].to_vec(), start, end, start_line: 0, end_line: 0, level: .None, is_encoded, is_decoded: near.is_some(), parts: [] }
+    if rules.is_suppressed(hit, prior) { return .None }
+    if rules.filter.is_some() || rules.all[index].filter.is_some() {
+        let facts = h56m.expr.Facts {
+            subject: .Match
+            path: scene.path
+            rule: rules.all[index].id
+            description: rules.all[index].description
+            confidence: rules.all[index].confidence
+            secret: current[secret.start..secret.end]
+            whole: current[full.start..full.end]
+            line: line_of(scene, near, is_encoded, matched, start, end)
+            fragment: current
+            start: found.start
+            end: found.end
+            captures: captures_of(matcher, groups)
+        }
+        let verdict = rules.filtered(state, index, facts)
+        if verdict.is_dropped { return .None }
+        hit.level = std.mem.replace(mut verdict.level, .None)
+    }
+    hit.start_line = line_number(raw, start)
+    hit.end_line = line_number(raw, std.num.max(start, end))
+    .Some(move hit)
+}
+
+priv fn Rules.matches_of_part(rules: Rules, state: State, scene: Scene, at: u64, mut bench: Bench) -> Vec<Span> fails { h56m.Refused } {
+    let out: Vec<Span> = []
+    let way = rules.all[at].route.way
+    if way == .Nowhere { fail h56m.Refused { message: rules.all[at].plan_refusal.clone() } }
+    if way != .Anchors {
+        let matcher = state.matcher(at)?
+        hunted(matcher, scene.current, whole_starts(matcher, scene.current), mut out)
+        return out
+    }
+    if !bench.is_lowered || bench.depth != scene.levels.len() {
+        lower_into(scene.current, mut bench.lowered)
+        folded_letters(scene.current, mut bench.folded)
+        bench.is_lowered = true
+        bench.depth = scene.levels.len()
+    }
+    let starts: Vec<u64> = []
+    anchored_starts(rules.all[at].route.anchors[0], scene.current, bench.lowered, bench.folded, mut starts)
+    keep_borders(scene.current, mut starts)
+    if !starts.is_empty() { hunted(state.matcher(at)?, scene.current, starts, mut out) }
+    out
+}
+
+priv fn Rules.has_decoded_part(rules: Rules, state: State, scene: Scene, at: u64, mut bench: Bench) -> bool fails { h56m.Refused } {
+    if scene.levels.len() == 0 { return false }
+    for i in 0..rules.all[at].needed.len() {
+        let part = rules.all[at].needed[i].rule.to_u64()
+        if !rules.all[part].has_regex || rules.is_skipped(part, scene.skipped) || !rules.covers(scene, part)? { continue }
+        for found in rules.matches_of_part(state, scene, part, mut bench)? {
+            if overlapping(scene.levels[scene.levels.len() - 1], Range { start: found.start, end: found.end }).is_some() { return true }
+        }
+    }
+    false
+}
+
+priv fn Rules.hits_of_part(rules: Rules, state: State, scene: Scene, at: u32, mut bench: Bench) -> Vec<Hit> fails { h56m.Refused } {
+    let out: Vec<Hit> = []
+    let index = at.to_u64()
+    if rules.is_skipped(index, scene.skipped) { return out }
+    if !rules.all[index].has_regex {
+        if scene.path.is_empty() || !rules.covers(scene, index)? { return out }
+        if rules.by_path(state, scene, at) is .Some(hit) { out.push(move hit) }
+        return out
+    }
+    if !rules.covers(scene, index)? { return out }
+    let cue = Cue { is_part: true, unchanged: .None }
+    let prior: Vec<Hit> = []
+    for found in rules.matches_of_part(state, scene, index, mut bench)? {
+        if rules.hit(state, scene, at, found, prior, mut cue, mut bench)? is .Some(hit) { out.push(move hit) }
+    }
+    out
+}
+
+priv fn is_within(length: u64, primary: Hit, part: Hit, vicinity: Vicinity) -> bool {
+    match vicinity {
+        .Anywhere => true,
+        .Lines { before, after } => std.u64.wrapping_add(part.start_line, before) >= primary.start_line && part.start_line <= std.u64.wrapping_add(primary.end_line, after),
+        .Bytes { before, after } => part.start >= (if primary.start > before { primary.start - before } else { 0 }) && part.start < std.num.min(std.u64.wrapping_add(primary.end, after), length),
+    }
+}
+
+priv fn Rules.with_parts(rules: Rules, state: State, scene: Scene, at: u64, move hits: Vec<Hit>, mut bench: Bench) -> Vec<Hit> fails { h56m.Refused } {
+    let found: Vec<Vec<Hit>> = []
+    for i in 0..rules.all[at].needed.len() { found.push(rules.hits_of_part(state, scene, rules.all[at].needed[i].rule, mut bench)?) }
+    let out: Vec<Hit> = []
+    for hit in move hits {
+        let is_new = scene.levels.len() == 0 || hit.is_decoded
+        let is_complete = true
+        let parts: Vec<Hit> = []
+        for i in 0..found.len() {
+            let needed = rules.all[at].needed[i]
+            let count: u64 = 0
+            for k in 0..found[i].len() {
+                if !is_within(scene.raw.len(), hit, found[i][k], needed.vicinity) { continue }
+                count += 1
+                is_new = is_new || found[i][k].is_decoded
+                parts.push(found[i][k].clone())
+            }
+            if count == 0 && !needed.is_optional {
+                is_complete = false
+                break
+            }
+        }
+        if !is_complete || !is_new { continue }
+        hit.parts = move parts
+        out.push(move hit)
+    }
+    out
+}
+
+priv fn Rules.report(rules: Rules, state: State, scene: Scene, clue: Clue, earlier: u64, mut hits: Vec<Hit>, mut bench: Bench) fails { h56m.Refused } {
+    if clue.hunt == .Refused { fail h56m.Refused { message: clue.refusal.clone() } }
+    if clue.hunt == .ByPath {
+        if rules.by_path(state, scene, clue.rule) is .Some(hit) { hits.push(move hit) }
+        return
+    }
+    let at = clue.rule.to_u64()
+    let fresh: Vec<Hit> = []
+    let cue = Cue { is_part: false, unchanged: .None }
+    for i in 0..clue.matches.len() {
+        if rules.hit(state, scene, clue.rule, clue.matches[i], hits, mut cue, mut bench)? is .Some(hit) { fresh.push(move hit) }
+    }
+    let has_parts = !rules.all[at].needed.is_empty()
+    if has_parts && !fresh.is_empty() { fresh = rules.with_parts(state, scene, at, move fresh, mut bench)? }
+    for hit in move fresh {
+        let same = earlier
+        if has_parts {
+            for i in 0..earlier {
+                if is_same(hits[i], hit) {
+                    same = i
+                    break
+                }
+            }
+        }
+        if same < earlier { hits[same].parts = std.mem.replace(mut hit.parts, []) } else { hits.push(move hit) }
+    }
+}
+
+priv fn Rules.reported(rules: Rules, move hits: Vec<Hit>) -> Vec<Hit> {
+    let places: Set<(u32, u64, u64)> = Set.new()
+    let owners: Vec<u64> = []
+    for i in 0..hits.len() {
+        if hits[i].parts.is_empty() { continue }
+        owners.push(i)
+        for k in 0..hits[i].parts.len() {
+            let part = (hits[i].parts[k].rule, hits[i].parts[k].start, hits[i].parts[k].end)
+            let _ = places.insert(part)
+        }
+    }
+    let is_kept: Vec<bool> = Vec.with_capacity(hits.len())
+    for i in 0..hits.len() {
+        let is_part = false
+        if places.contains((hits[i].rule, hits[i].start, hits[i].end)) {
+            for owner in owners {
+                for k in 0..hits[owner].parts.len() { is_part = is_part || is_same(hits[owner].parts[k], hits[i]) }
+            }
+        }
+        is_kept.push(!is_part && !rules.is_suppressed(hits[i], hits))
+    }
+    let out: Vec<Hit> = []
+    let at: u64 = 0
+    for hit in move hits {
+        if is_kept[at] { out.push(move hit) }
+        at += 1
+    }
+    out
+}
+
+fn Rules.judge(rules: Rules, state: State, source: Source, job: Job) -> Vec<Hit> fails { h56m.Refused } {
+    let hits: Vec<Hit> = []
+    let bench = Bench.new()
+    let earlier: u64 = 0
+    let depth: u64 = 0
+    for i in 0..job.clues.len() {
+        if job.clues[i].depth.to_u64() != depth {
+            depth = job.clues[i].depth.to_u64()
+            earlier = hits.len()
+        }
+        let scene = Scene { path: source.path(job.at), raw: job.raw(source), current: job.text(source, depth), levels: job.levels[..depth], skipped: job.skipped }
+        rules.report(state, scene, job.clues[i], earlier, mut hits, mut bench)?
+    }
+    rules.reported(move hits)
+}

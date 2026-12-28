@@ -1,0 +1,299 @@
+namespace h56m.detector
+
+@derive(Copy, Eq)
+enum Vicinity {
+    Anywhere
+    Lines { before: u64, after: u64 }
+    Bytes { before: u64, after: u64 }
+}
+
+@derive(Copy)
+struct Needed { rule: u32, vicinity: Vicinity, is_optional: bool }
+
+struct Rule {
+    id: str
+    description: str
+    confidence: str
+    specificity: i64
+    value_group: u64
+    is_silent: bool
+    has_regex: bool
+    has_path: bool
+    filter: Option<u32>
+    gate: Option<u32>
+    needed: Vec<Needed>
+    route: Route
+    plan_refusal: str
+    paths: Vec<h56m.pattern.Matcher>
+    path_refusal: str
+}
+
+@derive(Copy, Eq)
+enum Way { Nowhere, Starts, Anchors, Window, Whole }
+
+struct Route { way: Way, backs: Vec<Back>, anchors: Vec<Anchors>, before: Extent, after: Extent }
+
+@derive(Copy)
+struct Marker { rule: u32, order: u32 }
+
+struct Rules {
+    all: Vec<Rule>
+    keywords: Keywords
+    markers: Vec<Vec<Marker>>
+    always: Vec<u32>
+    gates: Vec<u32>
+    is_open: bool
+    gate: Option<u32>
+    filter: Option<u32>
+    gate_programs: Vec<h56m.expr.Program>
+    filter_programs: Vec<h56m.expr.Program>
+    max_decode_depth: u64
+}
+
+struct Read { rules: Rules, trees: Vec<Vec<h56m.pattern.Node>>, pool: h56m.expr.Pool }
+
+priv struct Prepared { route: Route, plan_refusal: str, paths: Vec<h56m.pattern.Matcher>, path_refusal: str }
+
+priv struct Sources { all: Vec<h56m.expr.Source>, owners: Vec<Option<u32>> }
+
+priv struct Distance { is_before: bool, is_after: bool, from: u64 }
+
+priv fn distance_of(token: str) -> Option<Distance> {
+    if token.is_empty() { return .None }
+    let bytes: [u8] = token
+    if bytes[0] >= 0x80 { return .None }
+    if bytes[0] == '-' { return .Some(Distance { is_before: true, is_after: false, from: 1 }) }
+    if bytes[0] == '+' { return .Some(Distance { is_before: false, is_after: true, from: 1 }) }
+    .Some(Distance { is_before: true, is_after: true, from: 0 })
+}
+
+priv fn amount_of(digits: [u8]) -> Option<u64> {
+    if digits.len() == 0 { return .None }
+    let amount: u64 = 0
+    for digit in digits {
+        if digit < '0' || digit > '9' { return .None }
+        let value = (digit - '0').to_u64()
+        if amount > (0xFFFF_FFFF_FFFF_FFFFu64 - value) / 10 { return .None }
+        amount = amount * 10 + value
+    }
+    .Some(amount)
+}
+
+fn Vicinity.parse(value: str) -> Option<Vicinity> {
+    if value.is_empty() { return .Some(.Anywhere) }
+    let has_lines = false
+    let lines = (0u64, 0u64)
+    let bytes = (0u64, 0u64)
+    for token in value.split(",") {
+        let distance = distance_of(token)?
+        let text: [u8] = token
+        let end = text.len()
+        while end > distance.from && (text[end - 1] == 'L' || text[end - 1] == 'C') { end -= 1 }
+        let amount = amount_of(text[distance.from..end])?
+        if text.len() - end != 1 { return .None }
+        if text[end] == 'L' {
+            has_lines = true
+            let above: u64 = if amount == 0 { 0 } else { amount - 1 }
+            if distance.is_before { lines = (std.num.max(lines.0, above), lines.1) }
+            if distance.is_after { lines = (lines.0, std.num.max(lines.1, above)) }
+        } else {
+            if distance.is_before { bytes = (std.num.max(bytes.0, amount), bytes.1) }
+            if distance.is_after { bytes = (bytes.0, std.num.max(bytes.1, amount)) }
+        }
+    }
+    .Some(if has_lines { Vicinity.Lines { before: lines.0, after: lines.1 } } else { Vicinity.Bytes { before: bytes.0, after: bytes.1 } })
+}
+
+priv fn needed_of(rule: RuleConfig, index: Map<str, u32>) -> Vec<Needed> fails { h56m.Refused } {
+    let out: Vec<Needed> = []
+    for component in rule.components {
+        let .Some(vicinity) = Vicinity.parse(component.within) else {
+            let shown = rust_debug(component.within)
+            fail h56m.Refused { message: "${rule.id}: within $shown is not a distance, write digits and L for lines or C for bytes such as 5L or 200C, with - first for before the match or + for after it such as -2L,+10L" }
+        }
+        let .Some(at) = index.lookup(component.id) else { continue }
+        out.push(Needed { rule: at, vicinity, is_optional: component.optional })
+    }
+    out
+}
+
+fn Route.of_way(way: Way) -> Route {
+    let nothing = Extent { bytes: .None, lines: .None }
+    Route { way, backs: [], anchors: [], before: nothing, after: nothing }
+}
+
+fn Route.of(move plan: Plan) -> Route {
+    match move plan {
+        .Starts { backs } => {
+            let route = Route.of_way(.Starts)
+            route.backs = move backs
+            route
+        },
+        .Anchors { anchors } => {
+            let route = Route.of_way(.Anchors)
+            route.anchors.push(move anchors)
+            route
+        },
+        .Window { before, after } => {
+            let route = Route.of_way(.Window)
+            route.before = before
+            route.after = after
+            route
+        },
+        .Whole => Route.of_way(.Whole),
+    }
+}
+
+priv fn prepared(rule: RuleConfig, trees: Trees) -> Prepared {
+    let out = Prepared { route: Route.of_way(.Nowhere), plan_refusal: "", paths: [], path_refusal: "" }
+    if trees.regex.len() > 0 {
+        let plan: Result<Plan, h56m.Refused> = try Plan.new(trees.regex[0], rule.keywords)
+        match move plan {
+            .Ok(made) => { out.route = Route.of(move made) },
+            .Err(refused) => { out.plan_refusal = "${rule.id}: ${refused.message}" },
+        }
+    }
+    if trees.path.len() > 0 {
+        let path: Result<h56m.pattern.Matcher, h56m.Refused> = try h56m.pattern.Matcher.new(trees.path[0])
+        match move path {
+            .Ok(made) => out.paths.push(move made),
+            .Err(refused) => { out.path_refusal = "${rule.id}: ${refused.message}" },
+        }
+    }
+    out
+}
+
+priv fn is_blank(text: str) -> bool {
+    let bytes: [u8] = text
+    for byte in bytes {
+        if byte >= 0x80 { return trimmed(text).is_empty() }
+        if byte != ' ' && (byte < 9 || byte > 13) { return false }
+    }
+    true
+}
+
+priv fn Sources.take(mut sources: Sources, mut text: str, what: str) {
+    if is_blank(text) {
+        sources.owners.push(.None)
+        return
+    }
+    sources.owners.push(.Some(sources.all.len().to_u32()))
+    sources.all.push(h56m.expr.Source { text: std.mem.replace(mut text, ""), what: what.clone() })
+}
+
+priv fn program_of(owners: [Option<u32>], places: [u64], owner: u64) -> Option<u32> {
+    match owners[owner] {
+        .Some(at) => .Some(places[at.to_u64()].to_u32()),
+        .None => .None,
+    }
+}
+
+priv struct Marked { words: Vec<str>, markers: Vec<Vec<Marker>>, always: Vec<u32> }
+
+priv fn marked_words(rules: [RuleConfig]) -> Marked {
+    let out = Marked { words: [], markers: [], always: [] }
+    let ids: Map<str, u64> = Map.new()
+    for at in 0..rules.len() {
+        let has_empty = rules[at].keywords.len() == 0
+        for order in 0..rules[at].keywords.len() {
+            let word = rules[at].keywords[order].clone()
+            if word.is_empty() {
+                has_empty = true
+                continue
+            }
+            let is_repeated = false
+            for earlier in 0..order { is_repeated = is_repeated || rules[at].keywords[earlier] == word }
+            if is_repeated { continue }
+            let id = ids.lookup(word) ?? out.words.len()
+            if id == out.words.len() {
+                ids.insert(word.clone(), id)
+                out.words.push(word.clone())
+                out.markers.push([])
+            }
+            out.markers[id].push(Marker { rule: at.to_u32(), order: order.to_u32() })
+        }
+        if has_empty { out.always.push(at.to_u32()) }
+    }
+    out
+}
+
+priv fn by_specificity(mut config: Config) -> (Vec<RuleConfig>, Vec<Trees>) {
+    let order: Vec<u64> = [at for at in 0..config.rules.len()]
+    order.sort_by({ left, right => config.rules[right].specificity.cmp(config.rules[left].specificity) })
+    let rules: Vec<RuleConfig> = Vec.with_capacity(order.len())
+    let trees: Vec<Trees> = Vec.with_capacity(order.len())
+    for at in order {
+        rules.push(std.mem.replace(mut config.rules[at], blank_rule()))
+        trees.push(std.mem.replace(mut config.trees[at], Trees { regex: [], path: [] }))
+    }
+    (move rules, move trees)
+}
+
+priv struct Written { programs: h56m.expr.Programs, filters: Vec<Option<u32>>, gates: Vec<Option<u32>> }
+
+priv fn written(mut rules: [RuleConfig], mut filter: str, mut prefilter: str) -> Written needs { std.tasks.Tasks } fails { h56m.Refused } {
+    let filters = Sources { all: [], owners: [] }
+    let gates = Sources { all: [], owners: [] }
+    for at in 0..rules.len() {
+        filters.take(mut rules[at].filter, "filter of ${rules[at].id}")
+        gates.take(mut rules[at].prefilter, "prefilter of ${rules[at].id}")
+    }
+    gates.take(mut prefilter, "prefilter")
+    filters.take(mut filter, "global filter")
+    let programs = h56m.expr.compile(filters.all, gates.all)?
+    Written { programs: move programs, filters: filters.owners.clone(), gates: gates.owners.clone() }
+}
+
+fn Rules.read(json: [u8]) -> Read needs { std.sys.Fs, std.tasks.Tasks } fails { h56m.Refused } {
+    let config = Config.read(json)?
+    let (configs, trees) = by_specificity(mut config)
+    let index: Map<str, u32> = Map.new()
+    for at in 0..configs.len() { index.insert(configs[at].id.clone(), at.to_u32()) }
+    let Written { programs, filters, gates } = written(mut configs, mut config.filter, mut config.prefilter)?
+    let needed: Vec<Vec<Needed>> = []
+    for rule in configs { needed.push(needed_of(rule, index)?) }
+    let words = marked_words(configs)
+    let keywords = Keywords.new(words.words)?
+    let places: Vec<u64> = [at for at in 0..configs.len()]
+    let ready: Vec<Prepared> = std.tasks.par_map_dynamic(places, 16, { at => prepared(configs[at], trees[at]) })
+    let all: Vec<Rule> = Vec.with_capacity(configs.len())
+    let regexes: Vec<Vec<h56m.pattern.Node>> = Vec.with_capacity(configs.len())
+    let used: Vec<u32> = []
+    let is_open = false
+    for at in 0..configs.len() {
+        let gate = program_of(gates, programs.prefilter_places, at)
+        match gate {
+            .Some(program) => if !used.contains(program) { used.push(program) },
+            .None => { is_open = true },
+        }
+        let config = std.mem.replace(mut configs[at], blank_rule())
+        let made = std.mem.replace(mut ready[at], Prepared { route: Route.of_way(.Nowhere), plan_refusal: "", paths: [], path_refusal: "" })
+        all.push(Rule {
+            has_regex: !config.regex.is_empty()
+            has_path: !config.path.is_empty()
+            id: config.id.clone()
+            description: config.description.clone()
+            confidence: config.confidence.clone()
+            specificity: config.specificity
+            value_group: config.value_group
+            is_silent: config.skip_report
+            filter: program_of(filters, programs.filter_places, at)
+            gate
+            needed: std.mem.replace(mut needed[at], [])
+            route: std.mem.replace(mut made.route, Route.of_way(.Nowhere))
+            plan_refusal: made.plan_refusal.clone()
+            paths: std.mem.replace(mut made.paths, [])
+            path_refusal: made.path_refusal.clone()
+        })
+        regexes.push(std.mem.replace(mut trees[at].regex, []))
+    }
+    for id in 0..words.markers.len() {
+        words.markers[id].retain({ marker => !all[marker.rule.to_u64()].is_silent || !all[marker.rule.to_u64()].plan_refusal.is_empty() })
+    }
+    let gate = program_of(gates, programs.prefilter_places, configs.len())
+    let filter = program_of(filters, programs.filter_places, configs.len())
+    let h56m.expr.Programs { filters: filter_programs, prefilters: gate_programs, pool, .. } = move programs
+    let Marked { markers, always, .. } = move words
+    let rules = Rules { all: move all, keywords: move keywords, markers: move markers, always: move always, gates: move used, is_open, gate, filter, gate_programs: move gate_programs, filter_programs: move filter_programs, max_decode_depth: config.max_decode_depth }
+    Read { rules: move rules, trees: move regexes, pool: move pool }
+}

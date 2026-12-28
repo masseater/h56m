@@ -388,7 +388,7 @@ const readsShallowClones = Effect.gen(function* readsShallowClones() {
 });
 
 /** @hime5 h56m.test.commits.bin */
-const BIN = new URL("../bin/h56m.ts", import.meta.url).pathname;
+const BIN = `${import.meta.dirname}/../bin/h56m.ts`;
 
 /** @hime5 h56m.test.commits.config */
 const CONFIG = `export default {

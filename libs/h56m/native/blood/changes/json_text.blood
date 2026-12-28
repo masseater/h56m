@@ -1,0 +1,113 @@
+namespace h56m.changes
+
+const STRIDE: u64 = 8_192
+const BUFFER_BYTES: u64 = 49_664
+const BLOCK: u64 = 32
+
+struct TextWriter { buffer: Vec<u8> }
+
+fn TextWriter.new() -> TextWriter { TextWriter { buffer: Vec.zeroed_u8(BUFFER_BYTES) } }
+
+fn is_special(byte: u8) -> bool { byte < 32 || byte >= 128 || byte == '"' || byte == '\\' }
+
+fn is_within(text: [u8], at: u64, low: u8, high: u8) -> bool { at < text.len && text[at] >= low && text[at] <= high }
+
+fn sequence_length(text: [u8], at: u64, mut is_whole: bool) -> u64 {
+    let lead = text[at]
+    is_whole = false
+    if lead < 0xC2 || lead > 0xF4 { return 1 }
+    let low: u8 = if lead == 0xE0 { 0xA0 } else if lead == 0xF0 { 0x90 } else { 0x80 }
+    let high: u8 = if lead == 0xED { 0x9F } else if lead == 0xF4 { 0x8F } else { 0xBF }
+    let wanted: u64 = if lead < 0xE0 { 2 } else if lead < 0xF0 { 3 } else { 4 }
+    if !is_within(text, at + 1, low, high) { return 1 }
+    let length: u64 = 2
+    while length < wanted && is_within(text, at + length, 0x80, 0xBF) { length += 1 }
+    is_whole = length == wanted
+    length
+}
+
+@inline
+fn put_escape(mut buffer: [u8], mut pos: u64, byte: u8) {
+    buffer[pos] = '\\'
+    let short: u8 = match byte {
+        '"' => '"'
+        '\\' => '\\'
+        '\n' => 'n'
+        '\r' => 'r'
+        '\t' => 't'
+        8 => 'b'
+        12 => 'f'
+        _ => 0
+    }
+    if short != 0 {
+        buffer[pos + 1] = short
+        pos += 2
+        return
+    }
+    buffer[pos + 1] = 'u'
+    buffer[pos + 2] = '0'
+    buffer[pos + 3] = '0'
+    buffer[pos + 4] = '0' + (byte >> 4)
+    let digit = byte & 15
+    buffer[pos + 5] = if digit < 10 { '0' + digit } else { 'a' + digit - 10 }
+    pos += 6
+}
+
+@inline @overflow(wrap)
+fn special_mask(block: simd<u8, 32>) -> u32 {
+    let shifted = block - std.simd.u8x32.splat(32)
+    ((shifted >= std.simd.u8x32.splat(96)) | (block == std.simd.u8x32.splat('"')) | (block == std.simd.u8x32.splat('\\'))).bitmask()
+}
+
+fn put_stride(text: [u8], mut at: u64, mut buffer: [u8]) -> u64 {
+    let stop = if text.len - at < STRIDE { text.len } else { at + STRIDE }
+    let pos: u64 = 0
+    while at < stop {
+        if text.len - at >= BLOCK {
+            let block = std.simd.u8x32.load_slice(text, at)
+            block.store_slice(mut buffer, pos)
+            let mask = special_mask(block)
+            let run = if mask == 0 { BLOCK } else { mask.trailing_zeros().to_u64() }
+            at += run
+            pos += run
+            if mask == 0 { continue }
+        }
+        while at < stop {
+            let byte = text[at]
+            if !is_special(byte) { break }
+            if byte < 128 {
+                put_escape(mut buffer, mut pos, byte)
+                at += 1
+                continue
+            }
+            let is_whole = false
+            let length = sequence_length(text, at, mut is_whole)
+            if is_whole {
+                for index in 0..length { buffer[pos + index] = text[at + index] }
+                pos += length
+            } else {
+                buffer[pos] = 0xEF
+                buffer[pos + 1] = 0xBF
+                buffer[pos + 2] = 0xBD
+                pos += 3
+            }
+            at += length
+        }
+        if at < stop && text.len - at < BLOCK {
+            buffer[pos] = text[at]
+            at += 1
+            pos += 1
+        }
+    }
+    pos
+}
+
+fn TextWriter.write(mut writer: TextWriter, text: [u8], mut out: std.bytes.Bytes) {
+    out.push_byte('"')
+    let at: u64 = 0
+    while at < text.len {
+        let written = put_stride(text, mut at, mut writer.buffer)
+        out.push_bytes(writer.buffer[0..written])
+    }
+    out.push_byte('"')
+}

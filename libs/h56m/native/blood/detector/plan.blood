@@ -1,0 +1,651 @@
+namespace h56m.detector
+
+priv const LIMIT: u64 = 1 << 20
+
+priv const MAX_PATHS: u64 = 24
+
+priv const MAX_PREFIX: u64 = 400
+
+priv const MAX_WORDS: u64 = 96
+
+priv const MAX_COST: u64 = 400_000
+
+priv const LITERAL: u64 = 4
+
+priv enum Shape {
+    Empty
+    Set { spans: Vec<h56m.pattern.Span> }
+    Capture { sub: u32 }
+    Repeat { sub: u32, min: u32, max: Option<u32> }
+    Concat { subs: Vec<u32> }
+    Alt { subs: Vec<u32> }
+}
+
+priv struct Arena { shapes: Vec<Shape> }
+
+priv fn keep(mut arena: Arena, move shape: Shape) -> u32 {
+    arena.shapes.push(move shape)
+    (arena.shapes.len() - 1).to_u32()
+}
+
+priv fn chars_of(mut arena: Arena, bytes: [u8]) -> u32 {
+    let subs: Vec<u32> = []
+    let text = std.text.from_utf8_lossy(bytes)
+    for scalar in text.chars() {
+        subs.push(keep(mut arena, .Set { spans: [h56m.pattern.Span { low: scalar, high: scalar }] }))
+    }
+    keep(mut arena, .Concat { subs: move subs })
+}
+
+priv fn convert(mut arena: Arena, node: h56m.pattern.Node) -> u32 {
+    match node {
+        .Empty => keep(mut arena, .Empty),
+        .Look { .. } => keep(mut arena, .Empty),
+        .Literal { bytes } => chars_of(mut arena, bytes),
+        .Class { spans } => keep(mut arena, .Set { spans: spans.clone() }),
+        .Repeat { min, max, node: inner, .. } => {
+            let sub = convert(mut arena, inner)
+            keep(mut arena, .Repeat { sub, min, max })
+        },
+        .Group { node: inner, .. } => {
+            let sub = convert(mut arena, inner)
+            keep(mut arena, .Capture { sub })
+        },
+        .Concat { nodes } => {
+            let subs: Vec<u32> = [convert(mut arena, part) for part in nodes]
+            keep(mut arena, .Concat { subs: move subs })
+        },
+        .Either { nodes } => {
+            let subs: Vec<u32> = [convert(mut arena, part) for part in nodes]
+            keep(mut arena, .Alt { subs: move subs })
+        },
+    }
+}
+
+@derive(Copy, Eq)
+pub struct Extent { bytes: Option<u64>, lines: Option<u64> }
+
+priv fn zero() -> Extent { Extent { bytes: .Some(0), lines: .Some(0) } }
+
+priv fn add(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    let .Some(x) = a else { return .None }
+    let .Some(y) = b else { return .None }
+    if x + y <= LIMIT { .Some(x + y) } else { .None }
+}
+
+priv fn times(a: Option<u64>, count: Option<u32>) -> Option<u64> {
+    let .Some(x) = a else { return .None }
+    if x == 0 { return a }
+    let .Some(n) = count else { return .None }
+    let factor = n.to_u64()
+    if factor == 0 { return .Some(0) }
+    if x <= LIMIT / factor { .Some(x * factor) } else { .None }
+}
+
+priv fn widest(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    let .Some(x) = a else { return .None }
+    let .Some(y) = b else { return .None }
+    .Some(std.num.max(x, y))
+}
+
+priv fn then(a: Extent, b: Extent) -> Extent {
+    Extent { bytes: add(a.bytes, b.bytes), lines: add(a.lines, b.lines) }
+}
+
+priv fn either_extent(a: Extent, b: Extent) -> Extent {
+    Extent { bytes: widest(a.bytes, b.bytes), lines: widest(a.lines, b.lines) }
+}
+
+priv fn bounded(extent: Extent) -> bool { extent.bytes.is_some() || extent.lines.is_some() }
+
+priv fn encoded_length(scalar: u32) -> u64 {
+    if scalar < 0x80 { 1 } else if scalar < 0x800 { 2 } else if scalar < 0x1_0000 { 3 } else { 4 }
+}
+
+priv fn extent_at(arena: Arena, node: u32) -> Extent {
+    match arena.shapes[node.to_u64()] {
+        .Empty => zero(),
+        .Set { spans } => {
+            let longest: u64 = 1
+            if spans.len() > 0 { longest = encoded_length(spans[spans.len() - 1].high) }
+            let lines: u64 = 0
+            for span in spans {
+                if span.low <= 10 && 10 <= span.high { lines = 1 }
+            }
+            Extent { bytes: .Some(longest), lines: .Some(lines) }
+        },
+        .Capture { sub } => extent_at(arena, sub),
+        .Repeat { sub, max, .. } => {
+            let inner = extent_at(arena, sub)
+            Extent { bytes: times(inner.bytes, max), lines: times(inner.lines, max) }
+        },
+        .Concat { subs } => extent_of(arena, subs, 0),
+        .Alt { subs } => {
+            let all = zero()
+            for sub in subs { all = either_extent(all, extent_at(arena, sub)) }
+            all
+        },
+    }
+}
+
+priv fn extent_of(arena: Arena, nodes: [u32], from: u64) -> Extent {
+    let all = zero()
+    for i in from..nodes.len() { all = then(all, extent_at(arena, nodes[i])) }
+    all
+}
+
+priv fn letters(spans: [h56m.pattern.Span], limit: u32) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    for span in spans {
+        if span.low == span.high && (span.low == 0x17F || span.low == 0x212A) { continue }
+        if span.high >= 0x80 || span.high - span.low > limit { return .None }
+        for scalar in span.low..(span.high + 1) {
+            let letter = std.text.ascii_lower(scalar.to_u8())
+            if !out.contains(letter) { out.push(letter) }
+        }
+    }
+    .Some(move out)
+}
+
+@derive(Copy, Eq)
+pub struct Back { word: u64, back: u64 }
+
+priv struct Lead { words: Vec<str>, done: Vec<Back> }
+
+priv fn finish(mut lead: Lead, text: [u8]) -> bool {
+    let any = false
+    for word in 0..lead.words.len() {
+        let length = lead.words[word].len()
+        if length > text.len() { continue }
+        let back = text.len() - length
+        let ends = true
+        for i in 0..length {
+            if text[back + i] != lead.words[word].byte(i) {
+                ends = false
+                break
+            }
+        }
+        if !ends { continue }
+        any = true
+        let found = Back { word, back }
+        if !lead.done.contains(found) { lead.done.push(found) }
+    }
+    any
+}
+
+priv fn copied(texts: [Vec<u8>], mut out: Vec<Vec<u8>>) {
+    for i in 0..texts.len() { out.push(texts[i].clone()) }
+}
+
+priv fn extended(text: [u8], letter: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(text.len() + 1)
+    for byte in text { out.push(byte) }
+    out.push(letter)
+    move out
+}
+
+priv fn step(arena: Arena, mut lead: Lead, node: u32, move input: Vec<Vec<u8>>) -> Option<Vec<Vec<u8>>> {
+    if input.is_empty() { return .Some(move input) }
+    match arena.shapes[node.to_u64()] {
+        .Empty => .Some(move input),
+        .Set { spans } => {
+            let .Some(set) = letters(spans, 16) else { return .None }
+            if set.len() > 16 || set.len() * input.len() > 512 { return .None }
+            let out: Vec<Vec<u8>> = []
+            for i in 0..input.len() {
+                for letter in set {
+                    let text = extended(input[i], letter)
+                    if !finish(mut lead, text) { out.push(move text) }
+                }
+            }
+            .Some(move out)
+        },
+        .Capture { sub } => step(arena, mut lead, sub, move input),
+        .Concat { subs } => {
+            let current = move input
+            for sub in subs {
+                let .Some(next) = step(arena, mut lead, sub, move current) else { return .None }
+                current = move next
+            }
+            .Some(move current)
+        },
+        .Alt { subs } => {
+            let out: Vec<Vec<u8>> = []
+            for sub in subs {
+                let fresh: Vec<Vec<u8>> = []
+                copied(input, mut fresh)
+                let .Some(next) = step(arena, mut lead, sub, move fresh) else { return .None }
+                for text in move next { out.push(move text) }
+            }
+            if out.len() <= 512 { .Some(move out) } else { .None }
+        },
+        .Repeat { sub, min, max } => {
+            let optional: Option<u32> = .None
+            if max is .Some(limit) {
+                if limit <= 4 { optional = .Some(limit) }
+            }
+            if optional.is_none() && min == 0 { return .None }
+            let out: Vec<Vec<u8>> = []
+            let current = move input
+            if min == 0 { copied(current, mut out) }
+            let turns: u64 = (optional ?? min).to_u64()
+            let count: u64 = 1
+            while count <= turns {
+                if current.is_empty() { break }
+                let .Some(next) = step(arena, mut lead, sub, move current) else { return .None }
+                current = move next
+                if optional.is_some() && count >= min.to_u64() { copied(current, mut out) }
+                count += 1
+            }
+            if optional.is_none() && !current.is_empty() { return .None }
+            .Some(move out)
+        },
+    }
+}
+
+priv fn lead_of(arena: Arena, nodes: [u32], from: u64, words: [str]) -> Option<Vec<Back>> {
+    let lead = Lead { words: [word.clone() for word in words], done: [] }
+    let current: Vec<Vec<u8>> = [[]]
+    for i in from..nodes.len() {
+        let .Some(next) = step(arena, mut lead, nodes[i], move current) else { return .None }
+        current = move next
+        if current.is_empty() { return .Some(std.mem.replace(mut lead.done, [])) }
+    }
+    .None
+}
+
+priv struct Reach { before: Extent, after: Extent }
+
+priv fn deepest(done: [Back]) -> u64 {
+    let deep: u64 = 0
+    for found in done { deep = std.num.max(deep, found.back) }
+    deep
+}
+
+priv fn window_of(arena: Arena, node: u32, words: [str]) -> Option<Reach> {
+    match arena.shapes[node.to_u64()] {
+        .Capture { sub } => window_of(arena, sub, words),
+        .Alt { subs } => {
+            let all = Reach { before: zero(), after: zero() }
+            for sub in subs {
+                let .Some(one) = window_of(arena, sub, words) else { return .None }
+                all = Reach { before: either_extent(all.before, one.before), after: either_extent(all.after, one.after) }
+            }
+            if bounded(all.before) && bounded(all.after) { .Some(all) } else { .None }
+        },
+        .Repeat { sub, min, .. } => {
+            if min == 0 { return .None }
+            let .Some(one) = window_of(arena, sub, words) else { return .None }
+            let after = then(one.after, extent_at(arena, node))
+            if bounded(after) { .Some(Reach { before: one.before, after }) } else { .None }
+        },
+        .Concat { subs } => {
+            let before = zero()
+            for i in 0..subs.len() {
+                if lead_of(arena, subs, i, words) is .Some(done) {
+                    let start = then(before, Extent { bytes: .Some(deepest(done)), lines: .Some(0) })
+                    let after = extent_of(arena, subs, i)
+                    if bounded(start) && bounded(after) { return .Some(Reach { before: start, after }) }
+                }
+                if window_of(arena, subs[i], words) is .Some(inner) {
+                    let start = then(before, inner.before)
+                    let after = then(inner.after, extent_of(arena, subs, i + 1))
+                    if bounded(start) && bounded(after) { return .Some(Reach { before: start, after }) }
+                }
+                before = then(before, extent_at(arena, subs[i]))
+                if !bounded(before) { return .None }
+            }
+            .None
+        },
+        .Empty => alone(arena, node, words),
+        .Set { .. } => alone(arena, node, words),
+    }
+}
+
+priv fn alone(arena: Arena, node: u32, words: [str]) -> Option<Reach> {
+    let single: Vec<u32> = [node]
+    let .Some(done) = lead_of(arena, single, 0, words) else { return .None }
+    .Some(Reach {
+        before: Extent { bytes: .Some(deepest(done)), lines: .Some(0) },
+        after: extent_at(arena, node),
+    })
+}
+
+priv fn flatten(arena: Arena, node: u32, mut out: Vec<u32>) {
+    match arena.shapes[node.to_u64()] {
+        .Empty => {},
+        .Capture { sub } => flatten(arena, sub, mut out),
+        .Concat { subs } => {
+            for sub in subs { flatten(arena, sub, mut out) }
+        },
+        _ => out.push(node),
+    }
+}
+
+priv fn spread(arena: Arena, move nodes: Vec<u32>, mut out: Vec<Vec<u32>>) {
+    if out.len() > MAX_PATHS { return }
+    if nodes.len() > 0 {
+        if arena.shapes[nodes[0].to_u64()] is .Alt { subs } {
+            for sub in subs {
+                let next: Vec<u32> = []
+                flatten(arena, sub, mut next)
+                for i in 1..nodes.len() { next.push(nodes[i]) }
+                spread(arena, move next, mut out)
+            }
+            return
+        }
+    }
+    out.push(move nodes)
+}
+
+@overflow(wrap)
+priv fn product(a: u64, b: u64) -> u64 { a * b }
+
+@overflow(wrap)
+priv fn total(a: u64, b: u64) -> u64 { a + b }
+
+priv fn fixed_length(arena: Arena, node: u32) -> Option<u64> {
+    match arena.shapes[node.to_u64()] {
+        .Empty => .Some(0),
+        .Set { spans } => {
+            for span in spans {
+                if span.high >= 0x80 { return .None }
+            }
+            .Some(1)
+        },
+        .Capture { sub } => fixed_length(arena, sub),
+        .Repeat { sub, min, max } => {
+            let .Some(limit) = max else { return .None }
+            if limit != min { return .None }
+            let .Some(length) = fixed_length(arena, sub) else { return .None }
+            .Some(product(length, min.to_u64()))
+        },
+        .Concat { subs } => {
+            let sum: u64 = 0
+            for sub in subs {
+                let .Some(length) = fixed_length(arena, sub) else { return .None }
+                sum = total(sum, length)
+            }
+            .Some(sum)
+        },
+        .Alt { subs } => {
+            if subs.is_empty() { return .None }
+            let .Some(first) = fixed_length(arena, subs[0]) else { return .None }
+            for sub in subs {
+                let .Some(length) = fixed_length(arena, sub) else { return .None }
+                if length != first { return .None }
+            }
+            .Some(first)
+        },
+    }
+}
+
+priv struct Grown { texts: Vec<Vec<u8>>, whole: bool }
+
+priv fn has_text(texts: [Vec<u8>], text: [u8]) -> bool {
+    for i in 0..texts.len() {
+        if std.slice.eq(texts[i].view_of(), text) { return true }
+    }
+    false
+}
+
+priv fn long_enough(texts: [Vec<u8>]) -> bool {
+    for i in 0..texts.len() {
+        if texts[i].len() < LITERAL { return false }
+    }
+    true
+}
+
+priv fn grow(arena: Arena, node: u32, move input: Vec<Vec<u8>>) -> Grown {
+    if long_enough(input) { return Grown { texts: move input, whole: true } }
+    match arena.shapes[node.to_u64()] {
+        .Empty => Grown { texts: move input, whole: true },
+        .Capture { sub } => grow(arena, sub, move input),
+        .Concat { subs } => {
+            let current = move input
+            for sub in subs {
+                let next = grow(arena, sub, move current)
+                if !next.whole { return move next }
+                current = std.mem.replace(mut next.texts, [])
+            }
+            Grown { texts: move current, whole: true }
+        },
+        .Alt { subs } => {
+            let out: Vec<Vec<u8>> = []
+            let whole = true
+            for sub in subs {
+                let fresh: Vec<Vec<u8>> = []
+                copied(input, mut fresh)
+                let next = grow(arena, sub, move fresh)
+                whole = whole && next.whole
+                for i in 0..next.texts.len() {
+                    if !has_text(out, next.texts[i]) { out.push(next.texts[i].clone()) }
+                }
+            }
+            if out.len() > MAX_WORDS / 2 { Grown { texts: move input, whole: false } } else { Grown { texts: move out, whole } }
+        },
+        .Repeat { sub, min, max } => {
+            if min == 0 {
+                let once = false
+                if max is .Some(limit) { once = limit == 1 }
+                if !once { return Grown { texts: move input, whole: false } }
+                let fresh: Vec<Vec<u8>> = []
+                copied(input, mut fresh)
+                let next = grow(arena, sub, move fresh)
+                if !next.whole { return Grown { texts: move input, whole: false } }
+                for i in 0..input.len() {
+                    if !has_text(next.texts, input[i]) { next.texts.push(input[i].clone()) }
+                }
+                if next.texts.len() > MAX_WORDS / 2 { Grown { texts: move input, whole: false } } else { move next }
+            } else {
+                let next = grow(arena, sub, move input)
+                if next.whole && min > 1 {
+                    let again = grow(arena, sub, std.mem.replace(mut next.texts, []))
+                    Grown { texts: std.mem.replace(mut again.texts, []), whole: false }
+                } else {
+                    let once = false
+                    if max is .Some(limit) { once = limit == 1 }
+                    next.whole = next.whole && once
+                    move next
+                }
+            }
+        },
+        .Set { spans } => {
+            let .Some(set) = letters(spans, 10) else { return Grown { texts: move input, whole: false } }
+            if set.len() * input.len() > MAX_WORDS / 2 { return Grown { texts: move input, whole: false } }
+            let out: Vec<Vec<u8>> = []
+            for i in 0..input.len() {
+                if input[i].len() >= LITERAL {
+                    out.push(input[i].clone())
+                    continue
+                }
+                for letter in set { out.push(extended(input[i], letter)) }
+            }
+            Grown { texts: move out, whole: true }
+        },
+    }
+}
+
+priv fn is_common(byte: u8) -> bool {
+    (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || byte == ' ' || byte == '"' || byte == '.'
+}
+
+priv fn rare_first(arena: Arena, node: u32) -> Option<Vec<u8>> {
+    let .Set { spans } = arena.shapes[node.to_u64()] else { return .None }
+    let bytes: Vec<u8> = []
+    for span in spans {
+        if span.high >= 0x80 || span.high - span.low > 3 { return .None }
+        for scalar in span.low..(span.high + 1) { bytes.push(scalar.to_u8()) }
+    }
+    if bytes.is_empty() || bytes.len() > 4 { return .None }
+    for byte in bytes {
+        if is_common(byte) { return .None }
+    }
+    .Some(move bytes)
+}
+
+priv fn cost_of(words: [Vec<u8>]) -> Option<u64> {
+    let sum: u64 = 0
+    for i in 0..words.len() {
+        if words[i].len() < 2 { return .None }
+        let cost: u64 = 1 << 24
+        for byte in words[i] { cost = cost * h56m.detector.weight(byte) / 400 }
+        sum += cost + 1
+    }
+    .Some(sum)
+}
+
+@derive(Copy, Eq)
+priv struct Origin { exact: bool, back: u64, count: u32, first: u32 }
+
+priv struct Candidate { cost: u64, words: Vec<Vec<u8>>, origin: Origin }
+
+priv fn anchor(arena: Arena, path: [u32]) -> Option<Candidate> {
+    let first: Option<Vec<u8>> = .None
+    if path.len() > 0 { first = rare_first(arena, path[0]) }
+    let before: Option<u64> = .Some(0)
+    let exact = true
+    let best: Option<Candidate> = .None
+    for i in 0..path.len() {
+        let .Some(back) = before else { break }
+        if back > MAX_PREFIX { break }
+        let origin: Option<Origin> = .None
+        if exact {
+            origin = .Some(Origin { exact: true, back, count: 0, first: 0 })
+        } else if first is .Some(bytes) {
+            let packed: u32 = 0
+            for k in 0..4u64 {
+                let byte = if k < bytes.len() { bytes[k] } else { bytes[0] }
+                packed |= byte.to_u32() << (k * 8).to_u32()
+            }
+            origin = .Some(Origin { exact: false, back, count: bytes.len().to_u32(), first: packed })
+        }
+        if origin is .Some(found) {
+            let words: Vec<Vec<u8>> = [[]]
+            for k in i..path.len() {
+                let next = grow(arena, path[k], move words)
+                words = std.mem.replace(mut next.texts, [])
+                if !next.whole { break }
+            }
+            if cost_of(words) is .Some(cost) {
+                let better = true
+                if best is .Some(least) { better = cost < least.cost }
+                if better { best = .Some(Candidate { cost, words: move words, origin: found }) }
+            }
+        }
+        before = add(before, extent_at(arena, path[i]).bytes)
+        exact = exact && fixed_length(arena, path[i]).is_some()
+    }
+    match move best {
+        .Some(found) => if found.cost <= MAX_COST { .Some(move found) } else { .None },
+        .None => .None,
+    }
+}
+
+pub struct Anchors {
+    reach: u64
+    literals: Literals
+    words: Vec<str>
+    origins: Vec<Vec<Origin>>
+}
+
+priv struct Listed { word: str, origin: Origin }
+
+priv fn anchors_of(arena: Arena, root: u32) -> Option<Anchors> fails { h56m.Refused } {
+    let nodes: Vec<u32> = []
+    flatten(arena, root, mut nodes)
+    let all: Vec<Vec<u32>> = []
+    spread(arena, move nodes, mut all)
+    if all.len() > MAX_PATHS { return .None }
+    let found: Vec<Listed> = []
+    for i in 0..all.len() {
+        let .Some(chosen) = anchor(arena, all[i]) else { return .None }
+        for k in 0..chosen.words.len() {
+            found.push(Listed { word: std.text.from_utf8_lossy(chosen.words[k]), origin: chosen.origin })
+        }
+    }
+    if found.is_empty() || found.len() > MAX_WORDS { return .None }
+    let order: Vec<u64> = [i for i in 0..found.len()]
+    for i in 1..order.len() {
+        let moved = order[i]
+        let j = i
+        while j > 0 && found[order[j - 1]].word > found[moved].word {
+            order[j] = order[j - 1]
+            j -= 1
+        }
+        order[j] = moved
+    }
+    let words: Vec<str> = []
+    let origins: Vec<Vec<Origin>> = []
+    for at in order {
+        if words.len() == 0 || !found[at].word.starts_with(words[words.len() - 1]) {
+            words.push(found[at].word.clone())
+            origins.push([])
+        }
+    }
+    for at in order {
+        for id in 0..words.len() {
+            if found[at].word.starts_with(words[id]) {
+                if !origins[id].contains(found[at].origin) { origins[id].push(found[at].origin) }
+                break
+            }
+        }
+    }
+    let reach: u64 = 0
+    for list in origins {
+        for origin in list { reach = std.num.max(reach, origin.back) }
+    }
+    let ids: Vec<u32> = [id.to_u32() for id in 0..words.len()]
+    let literals = Literals.new(words, ids)?
+    .Some(Anchors { reach, literals: move literals, words: move words, origins: move origins })
+}
+
+pub enum Plan {
+    Starts { backs: Vec<Back> }
+    Anchors { anchors: Anchors }
+    Window { before: Extent, after: Extent }
+    Whole
+}
+
+pub fn Plan.new(node: h56m.pattern.Node, keywords: [str]) -> Plan fails { h56m.Refused } {
+    let arena = Arena { shapes: [] }
+    let root = convert(mut arena, node)
+    let usable = keywords.len() > 0
+    for i in 0..keywords.len() {
+        if keywords[i].is_empty() { usable = false }
+    }
+    let single: Vec<u32> = [root]
+    if usable {
+        if lead_of(arena, single, 0, keywords) is .Some(backs) { return .Starts { backs: move backs } }
+    }
+    if anchors_of(arena, root)? is .Some(anchors) { return .Anchors { anchors: move anchors } }
+    if usable {
+        if window_of(arena, root, keywords) is .Some(found) { return .Window { before: found.before, after: found.after } }
+    }
+    .Whole
+}
+
+priv fn rare(origin: Origin, byte: u8) -> bool {
+    (origin.first & 0xFF).to_u8() == byte || ((origin.first >> 8u32) & 0xFF).to_u8() == byte || ((origin.first >> 16u32) & 0xFF).to_u8() == byte || (origin.first >> 24u32).to_u8() == byte
+}
+
+pub fn Anchors.starts(anchors: Anchors, text: [u8], lowered: [u8], mut out: Vec<u64>) {
+    let found: Vec<Word> = []
+    anchors.literals.each(lowered, mut found)
+    for word in found {
+        let id = word.id.to_u64()
+        for i in 0..anchors.origins[id].len() {
+            let origin = anchors.origins[id][i]
+            if origin.exact {
+                if origin.back <= word.at { out.push(word.at - origin.back) }
+            } else {
+                let from: u64 = if word.at > origin.back { word.at - origin.back } else { 0 }
+                for at in from..word.at {
+                    if rare(origin, text[at]) { out.push(at) }
+                }
+            }
+        }
+    }
+    out.sort_u64()
+    out.dedup()
+}

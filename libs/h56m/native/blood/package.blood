@@ -1,0 +1,14 @@
+Package {
+    name: "h56m"
+    entry: "h56m"
+    caps: [.Clock, .Env, .Fs, .Process, .Scheduler]
+    test_caps: [.Clock, .Env, .Fs, .Process, .Scheduler]
+    deps: [
+        Dep { name: "regex", source: .Blood, caps: [] }
+        Dep { name: "toml", source: .Blood, caps: [] }
+    ]
+    ffi: Ffi {
+        symbols: ["h56m_*", "napi_register_module_v1"]
+        common: Link { c_sources: ["napi.c", "tables.c"], include_dirs: ["tables"] }
+    }
+}

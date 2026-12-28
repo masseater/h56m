@@ -1,0 +1,93 @@
+namespace h56m.expr
+
+priv fn parse_refusal(source: str) -> str {
+    let found: Result<Parsed, h56m.Refused> = try parsed(source)
+    match move found {
+        .Ok(_) => "",
+        .Err(refusal) => refusal.message.clone(),
+    }
+}
+
+test "says how to write what it does not support" {
+    let cases: [(str, str); 27] = [
+        ("a | trim()", "write trim(x) for x | trim()"),
+        ("1..3", ".. is not supported"),
+        ("2 ** 3", "** is not supported"),
+        ("2 ^ 3", "^ is not supported"),
+        ("a::b", ":: is not supported"),
+        ("if a { 1 } else { 2 }", "write condition ? one : other"),
+        ("a not in b", "write !(a in b) for a not in b"),
+        ("a ?: b", "a ?: b is not supported, write a ? a : b"),
+        ("a; b", "; only ends the value of a let"),
+        ("let a = let b = 1; b; a", "; only ends the value of a let"),
+        ("1 < 2 < 3", "write a < b && b < c for a < b < c"),
+        ("a ?? b == c", "write (a ?? b) == c"),
+        ("{a: 1}", "a map is not supported"),
+        ("any(a, {.b})", "unexpected ."),
+        ("a.trim()", "x.trim() is not supported"),
+        ("finding?.secret", "finding is never nil, write finding.secret"),
+        ("attributes?.[\"path\"]", "attributes is never nil, write attributes.path"),
+        ("let in = 1; in", "let cannot take the name in"),
+        ("let 1 = 2; 3", "expected a name after let: unexpected a number"),
+        ("finding[", "unexpected the end"),
+        ("(1", "expected ): unexpected the end"),
+        ("[1 2]", "expected ,: unexpected a number"),
+        ("1 2", "unexpected a number"),
+        ("a.\"b\"", "expected a name: unexpected a text"),
+        ("", "unexpected the end"),
+        ("1 ? 2", "expected :: unexpected the end"),
+        ("let a 1", "expected =: unexpected a number"),
+    ]
+    for index in 0..27 {
+        let refusal = parse_refusal(cases[index].0)
+        assert refusal.contains(cases[index].1)
+    }
+}
+
+priv fn repeated(part: str, count: u64) -> str {
+    let out: str = ""
+    for index in 0..count {
+        out.push(part)
+    }
+    out
+}
+
+priv fn joined(part: str, glue: str, count: u64) -> str {
+    let out: str = ""
+    for index in 0..count {
+        if index > 0 {
+            out.push(glue)
+        }
+        out.push(part)
+    }
+    out
+}
+
+priv fn nested(open: str, close: str, levels: u64) -> str {
+    let out = repeated(open, levels)
+    out.push("a")
+    let closing = repeated(close, levels)
+    out.push(closing)
+    out
+}
+
+priv fn accepted(source: str) -> bool { parse_refusal(source).is_empty() }
+
+priv fn too_deep(source: str) -> bool { parse_refusal(source) == "an expression has at most 100 levels" }
+
+test "an expression may be long but not deep" {
+    assert accepted(joined("a", " && ", 20000))
+    assert accepted(joined("a", " or ", 20000))
+    let items = joined("a", ", ", 20000)
+    assert accepted("[$items]")
+    assert accepted(nested("(", ")", 99))
+    assert accepted(joined("a", " + ", 100))
+    assert too_deep(nested("(", ")", 100))
+    assert too_deep(nested("(", ")", 200000))
+    assert too_deep(nested("[", "]", 200000))
+    assert too_deep(nested("len(", ")", 200000))
+    assert too_deep(nested("!", "", 200000))
+    assert too_deep(nested("a ? b : ", "", 200000))
+    assert too_deep(joined("a", " + ", 101))
+    assert too_deep(nested("a", "[0]", 100))
+}

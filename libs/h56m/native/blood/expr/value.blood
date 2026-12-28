@@ -1,0 +1,115 @@
+namespace h56m.expr
+
+priv const LARGEST: u64 = 1_000_000
+
+@derive(Copy, Eq)
+enum Tag { Nil, Bool, Int, Float, Text, List, Captures }
+
+@derive(Copy, Eq)
+enum Place { Scratch, Program, Secret, Whole, Line, Fragment, RuleId, Description, Confidence, Path }
+
+@derive(Copy)
+struct Value { tag: Tag, place: Place, start: u64, end: u64, number: i64, real: f64 }
+
+priv fn nil_value() -> Value { Value { tag: .Nil, place: .Program, start: 0, end: 0, number: 0, real: 0.0 } }
+
+priv fn bool_value(flag: bool) -> Value {
+    Value { tag: .Bool, place: .Program, start: 0, end: 0, number: if flag { 1 } else { 0 }, real: 0.0 }
+}
+
+priv fn int_value(number: i64) -> Value { Value { tag: .Int, place: .Program, start: 0, end: 0, number, real: 0.0 } }
+
+priv fn float_value(real: f64) -> Value { Value { tag: .Float, place: .Program, start: 0, end: 0, number: 0, real } }
+
+priv fn text_value(place: Place, start: u64, end: u64) -> Value {
+    Value { tag: .Text, place, start, end, number: 0, real: 0.0 }
+}
+
+priv fn list_value(place: Place, start: u64, end: u64) -> Value {
+    Value { tag: .List, place, start, end, number: 0, real: 0.0 }
+}
+
+priv fn captures_value(present: bool) -> Value {
+    Value { tag: .Captures, place: .Program, start: 0, end: if present { 1 } else { 0 }, number: 0, real: 0.0 }
+}
+
+fn Value.is_nil(value: Value) -> bool { value.tag == Tag.Nil || (value.tag == Tag.Captures && value.end == 0) }
+
+fn Value.flag(value: Value) -> bool fails { h56m.Refused } {
+    if value.tag != Tag.Bool {
+        fail refused("expected true or false")
+    }
+    value.number != 0
+}
+
+fn Value.whole(value: Value) -> i64 fails { h56m.Refused } {
+    if value.tag != Tag.Int {
+        fail refused("expected a whole number")
+    }
+    value.number
+}
+
+fn Value.numeric(value: Value) -> f64 fails { h56m.Refused } {
+    if value.tag == Tag.Int {
+        return value.number.to_f64()
+    }
+    if value.tag != Tag.Float {
+        fail refused("expected a number")
+    }
+    value.real
+}
+
+@overflow(wrap)
+priv fn wrapping_negation(number: i64) -> i64 { 0 - number }
+
+@overflow(wrap)
+priv fn wrapping_sum(one: i64, other: i64) -> i64 { one + other }
+
+@overflow(wrap)
+priv fn wrapping_difference(one: i64, other: i64) -> i64 { one - other }
+
+@overflow(wrap)
+priv fn wrapping_product(one: i64, other: i64) -> i64 { one * other }
+
+priv fn negated(value: Value) -> Value fails { h56m.Refused } {
+    if value.tag == Tag.Int {
+        return int_value(wrapping_negation(value.number))
+    }
+    float_value(-value.numeric()?)
+}
+
+priv fn calculated(op: Op, left: Value, right: Value) -> Value fails { h56m.Refused } {
+    let whole = left.tag == Tag.Int && right.tag == Tag.Int
+    if whole && op == Op.Add {
+        return int_value(wrapping_sum(left.number, right.number))
+    }
+    if whole && op == Op.Subtract {
+        return int_value(wrapping_difference(left.number, right.number))
+    }
+    if whole && op == Op.Multiply {
+        return int_value(wrapping_product(left.number, right.number))
+    }
+    if op == Op.Remainder {
+        let one = left.whole()?
+        let other = right.whole()?
+        if other == 0 {
+            fail refused("% cannot divide by 0")
+        }
+        return int_value(if other == -1 { 0 } else { one % other })
+    }
+    let one = left.numeric()?
+    let other = right.numeric()?
+    let real: f64 = if op == Op.Add {
+        one + other
+    } else if op == Op.Subtract {
+        one - other
+    } else if op == Op.Multiply {
+        one * other
+    } else if op == Op.Divide {
+        one / other
+    } else {
+        let sign = op.sign()
+        fail refused("$sign is not a calculation")
+    }
+    float_value(real)
+}

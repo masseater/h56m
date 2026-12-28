@@ -1,0 +1,171 @@
+namespace h56m.expr
+
+priv const NOTHING: u32 = 0
+
+priv const NIL: u32 = 1
+
+priv const BOOL: u32 = 2
+
+priv const INT: u32 = 3
+
+priv const FLOAT: u32 = 4
+
+priv const TEXT: u32 = 5
+
+priv const CAPTURES: u32 = 6
+
+priv const SIMPLE: u64 = 7
+
+priv const LIST: u8 = 7
+
+priv const MAYBE: u8 = 8
+
+@derive(Copy)
+struct Shape { tag: u8, inner: u32 }
+
+struct Kinds { shapes: Vec<Shape> }
+
+fn Kinds.new() -> Kinds { Kinds { shapes: [] } }
+
+fn Kinds.tag(kinds: Kinds, kind: u32) -> u8 {
+    if kind.to_u64() < SIMPLE { kind.to_u8() } else { kinds.shapes[kind.to_u64() - SIMPLE].tag }
+}
+
+fn Kinds.inner(kinds: Kinds, kind: u32) -> u32 { kinds.shapes[kind.to_u64() - SIMPLE].inner }
+
+fn Kinds.wrapped(mut kinds: Kinds, tag: u8, inner: u32) -> u32 {
+    for index in 0..kinds.shapes.len() {
+        if kinds.shapes[index].tag == tag && kinds.shapes[index].inner == inner {
+            return (index + SIMPLE).to_u32()
+        }
+    }
+    kinds.shapes.push(Shape { tag, inner })
+    (kinds.shapes.len() - 1 + SIMPLE).to_u32()
+}
+
+fn Kinds.list(mut kinds: Kinds, item: u32) -> u32 { kinds.wrapped(LIST, item) }
+
+fn Kinds.maybe(mut kinds: Kinds, kind: u32) -> u32 {
+    if kind == NIL || kinds.tag(kind) == MAYBE {
+        kind
+    } else if kind == NOTHING {
+        NIL
+    } else {
+        kinds.wrapped(MAYBE, kind)
+    }
+}
+
+fn Kinds.known(kinds: Kinds, kind: u32) -> u32 {
+    if kind == NIL {
+        NOTHING
+    } else if kinds.tag(kind) == MAYBE {
+        kinds.inner(kind)
+    } else {
+        kind
+    }
+}
+
+fn Kinds.joined(mut kinds: Kinds, one: u32, other: u32) -> Option<u32> {
+    if one == other {
+        return .Some(one)
+    }
+    if one == NOTHING {
+        return .Some(other)
+    }
+    if other == NOTHING {
+        return .Some(one)
+    }
+    if one == CAPTURES || other == CAPTURES {
+        return .None
+    }
+    let first = kinds.tag(one)
+    let second = kinds.tag(other)
+    if first == LIST && second == LIST {
+        let left = kinds.inner(one)
+        let right = kinds.inner(other)
+        let .Some(item) = kinds.joined(left, right) else { return .None }
+        return .Some(kinds.list(item))
+    }
+    if one == NIL || first == MAYBE || other == NIL || second == MAYBE {
+        let left = kinds.known(one)
+        let right = kinds.known(other)
+        let .Some(known) = kinds.joined(left, right) else { return .None }
+        return .Some(kinds.maybe(known))
+    }
+    .None
+}
+
+fn Kinds.shown(kinds: Kinds, kind: u32) -> str {
+    let tag = kinds.tag(kind)
+    if tag == MAYBE {
+        let known = kinds.shown(kinds.inner(kind))
+        return "$known or nil"
+    }
+    if tag == LIST {
+        let item = kinds.inner(kind)
+        return if item == NOTHING {
+            "an empty list"
+        } else if item == BOOL {
+            "a list of true or false"
+        } else if item == INT {
+            "a list of whole numbers"
+        } else if item == FLOAT {
+            "a list of decimal numbers"
+        } else if item == TEXT {
+            "a list of texts"
+        } else {
+            "a list of lists or nil"
+        }
+    }
+    if kind == NOTHING {
+        "nothing"
+    } else if kind == NIL {
+        "nil"
+    } else if kind == BOOL {
+        "true or false"
+    } else if kind == INT {
+        "a whole number"
+    } else if kind == FLOAT {
+        "a decimal number"
+    } else if kind == TEXT {
+        "a text"
+    } else {
+        "the captures"
+    }
+}
+
+@derive(Copy, Eq)
+enum Want { Bool, Int, Number, Text, Words, TextOrWords, NumberOrText, Single, Sized }
+
+fn Kinds.accepts(kinds: Kinds, want: Want, kind: u32) -> bool {
+    if kind == NOTHING {
+        return true
+    }
+    let number = kind == INT || kind == FLOAT
+    let words = kinds.tag(kind) == LIST && (kinds.inner(kind) == TEXT || kinds.inner(kind) == NOTHING)
+    match want {
+        .Bool => kind == BOOL,
+        .Int => kind == INT,
+        .Number => number,
+        .Text => kind == TEXT,
+        .Words => words,
+        .TextOrWords => words || kind == TEXT,
+        .NumberOrText => number || kind == TEXT,
+        .Single => number || kind == TEXT || kind == BOOL,
+        .Sized => kind == TEXT || kind == CAPTURES || kinds.tag(kind) == LIST,
+    }
+}
+
+fn Want.shown(want: Want) -> str {
+    match want {
+        .Bool => "true or false",
+        .Int => "a whole number",
+        .Number => "a number",
+        .Text => "a text",
+        .Words => "a list of texts",
+        .TextOrWords => "a text or a list of texts",
+        .NumberOrText => "a number or a text",
+        .Single => "a text, a number, true or false",
+        .Sized => "a text, a list or the captures",
+    }
+}

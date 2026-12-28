@@ -1,0 +1,103 @@
+namespace h56m.text
+
+priv const MANTISSA: u64 = 0x000f_ffff_ffff_ffff
+
+priv const HALF: u64 = 0x3fe0_0000_0000_0000
+
+priv const FRAC_1_SQRT_2_BITS: u64 = 0x3fe6_a09e_667f_3bcd
+
+priv const LOG2_E_BITS: u64 = 0x3ff7_1547_652b_82fe
+
+priv const LN_2_HIGH_BITS: u64 = 0x3fe6_2e42_fee0_0000
+
+priv const LN_2_LOW_BITS: u64 = 0x3dea_39ef_3579_3c76
+
+priv const ODD_BITS: [u64; 4] = [0x3fe5_5555_5555_5593, 0x3fd2_4924_9422_9359, 0x3fc7_4664_96cb_03de, 0x3fc2_f112_df3e_5244]
+
+priv const EVEN_BITS: [u64; 3] = [0x3fd9_9999_9997_fa04, 0x3fcc_71c5_1d8e_78af, 0x3fc3_9a09_d078_c69f]
+
+priv fn series(parts: [u64], x: f64) -> f64 {
+    let sum: f64 = 0.0
+    let at = parts.len()
+    while at > 0 {
+        at -= 1
+        sum = std.f64.from_bits(parts[at]) + x * sum
+    }
+    sum
+}
+
+priv fn natural(mantissa: f64) -> f64 {
+    let low = mantissa < std.f64.from_bits(FRAC_1_SQRT_2_BITS)
+    let fraction: f64 = if low { mantissa * 2.0 } else { mantissa }
+    let twos: f64 = if low { -1.0 } else { 0.0 }
+    let over = fraction - 1.0
+    let ratio = over / (2.0 + over)
+    let square = ratio * ratio
+    let fourth = square * square
+    let rest = square * series(ODD_BITS, fourth) + fourth * series(EVEN_BITS, fourth)
+    let half = 0.5 * over * over
+    twos * std.f64.from_bits(LN_2_HIGH_BITS)
+        - ((half - (ratio * (half + rest) + twos * std.f64.from_bits(LN_2_LOW_BITS))) - over)
+}
+
+fn log2(share: f64) -> f64 {
+    let bits = share.to_bits()
+    let exponent = (bits >> 52).to_i64() - 1022
+    let mantissa = bits & MANTISSA
+    if mantissa == 0 {
+        return (exponent - 1).to_f64()
+    }
+    natural(std.f64.from_bits(mantissa | HALF)) * std.f64.from_bits(LOG2_E_BITS) + exponent.to_f64()
+}
+
+pub fn entropy(text: [u8]) -> f64 {
+    let counts: [u32; 256] = [0; 256]
+    for byte in text {
+        counts[byte.to_u64()] += 1
+    }
+    let all = text.len().to_f64()
+    let sum: f64 = 0.0
+    for place in 0..256 {
+        let count = counts[place]
+        if count > 0 {
+            let share = count.to_f64() / all
+            sum = sum - share * log2(share)
+        }
+    }
+    sum
+}
+
+pub fn letter_entropy(bytes: [u8]) -> f64 {
+    let narrow: [u32; 128] = [0; 128]
+    let wide: Map<u32, u32> = Map.new()
+    let counts: Vec<u32> = []
+    let at: u64 = 0
+    while at < bytes.len() {
+        let rune = rune_at(bytes, at)
+        at += rune.width
+        let known: u32 = if rune.scalar < 128 {
+            narrow[rune.scalar.to_u64()]
+        } else {
+            wide.lookup(rune.scalar) ?? 0
+        }
+        if known == 0 {
+            counts.push(1)
+            let place = counts.len().to_u32()
+            if rune.scalar < 128 {
+                narrow[rune.scalar.to_u64()] = place
+            } else {
+                wide.insert(rune.scalar, place)
+            }
+        } else {
+            let place = (known - 1).to_u64()
+            counts[place] += 1
+        }
+    }
+    let one = 1.0 / bytes.len().to_f64()
+    let sum: f64 = 0.0
+    for count in counts {
+        let share = count.to_f64() * one
+        sum = sum - share * log2(share)
+    }
+    sum
+}

@@ -1,0 +1,45 @@
+namespace h56m.expr
+
+struct Wanted { sources: Vec<str>, searched: bool }
+
+pub struct Entry { priv built: bool, priv matchers: Vec<h56m.pattern.Matcher>, priv terms: Vec<Terms> }
+
+pub struct Pool { priv wanted: Vec<Wanted>, priv entries: Vec<Entry> }
+
+fn Pool.new(move wanted: Vec<Wanted>) -> Pool {
+    let entries: Vec<Entry> = []
+    for _ in 0..wanted.len() { entries.push(Entry { built: false, matchers: [], terms: [] }) }
+    Pool { wanted: move wanted, entries: move entries }
+}
+
+pub fn Pool.is_built(pool: Pool, id: u32) -> bool { pool.entries[id.to_u64()].built }
+
+pub fn Pool.made(pool: Pool, id: u32) -> Entry {
+    let sources: [str] = pool.wanted[id.to_u64()].sources
+    let entry = Entry { built: true, matchers: [], terms: [] }
+    if pool.wanted[id.to_u64()].searched {
+        if lowered_terms(sources) is .Some(words) { entry.terms.push(terms_of(words)) }
+        return entry
+    }
+    let found: Result<h56m.pattern.Matcher, h56m.Refused> = try h56m.pattern.Matcher.any_of(sources)
+    match move found {
+        .Ok(matcher) => entry.matchers.push(move matcher),
+        .Err(_) => {},
+    }
+    entry
+}
+
+pub fn Pool.put(mut pool: Pool, id: u32, move entry: Entry) { pool.entries[id.to_u64()] = move entry }
+
+priv fn terms_of(words: [str]) -> Terms {
+    let needles: Vec<str> = [word.clone() for word in words]
+    let terms = Terms { words: needles.clone(), automata: [] }
+    if words.len() > 1 {
+        if regex.aho_build(needles) is .Some(automaton) { terms.automata.push(move automaton) }
+    }
+    terms
+}
+
+pub fn Program.entries(program: Program) -> [u32] { program.entries }
+
+pub fn Program.weighs(program: Program) -> bool { program.weighs }

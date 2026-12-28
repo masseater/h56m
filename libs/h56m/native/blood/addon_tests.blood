@@ -1,0 +1,50 @@
+namespace h56m
+
+priv const ONE_RULE: str = "{\"rules\":[{\"id\":\"a\",\"description\":\"d\",\"regex\":\"key_[0-9]{4}\",\"keywords\":[\"key_\"]}]}"
+
+priv fn config_of(number: u64) -> str { "{\"rules\":[{\"id\":\"r$number\",\"description\":\"d\",\"regex\":\"key_[0-9]{4}\",\"keywords\":[\"key_\"]}]}" }
+
+priv fn holders(mut all: Vec<Compiled>, config: str) -> u64 needs { std.sys.Fs, std.tasks.Tasks } {
+    let made: Result<std.sync.Shared<h56m.detector.Engine>, Refused> = try engine_in(mut all, config)
+    match move made {
+        .Ok(engine) => {
+            let count = engine.strong_count()
+            h56m.detector.close_shared(move engine)
+            count
+        },
+        .Err(_) => 0,
+    }
+}
+
+test "one configuration is compiled once" {
+    provide { std.tasks.PoolTasks, std.sys.SystemFs, std.os.Libc } {
+        let all: Vec<Compiled> = []
+        assert holders(mut all, ONE_RULE) == 2
+        assert all.len() == 1
+        let kept = all[0].engine.share()
+        assert holders(mut all, ONE_RULE) == 3
+        assert all.len() == 1
+        for number in 0..MOST_IDLE + 3 { assert holders(mut all, config_of(number)) == 2 }
+        assert all.len() == MOST_IDLE
+        assert holders(mut all, ONE_RULE) == 3
+        assert all.len() == MOST_IDLE
+        h56m.detector.close_shared(move kept)
+        close_all_compiled(move all)
+    }
+}
+
+test "a broken configuration leaves the cache as it was" {
+    provide { std.tasks.PoolTasks, std.sys.SystemFs, std.os.Libc } {
+        let all: Vec<Compiled> = []
+        let broken: Result<std.sync.Shared<h56m.detector.Engine>, Refused> = try engine_in(mut all, "{\"rules\":[{\"id\":\"a\",\"description\":\"d\",\"regex\":\"(\"}]}")
+        match move broken {
+            .Ok(engine) => {
+                h56m.detector.close_shared(move engine)
+                assert false
+            },
+            .Err(refusal) => assert !refusal.message.is_empty(),
+        }
+        assert all.is_empty()
+        close_all_compiled(move all)
+    }
+}

@@ -1,5 +1,5 @@
 use mimalloc::MiMalloc;
-use vpa_lintframe::{Context, Finding, Rule, plugin};
+use vpa_lintframe::{Context, Finding, NoOptions, Refused, Rule, plugin};
 
 #[global_allocator]
 static ALLOCATOR: MiMalloc = MiMalloc;
@@ -10,10 +10,11 @@ pub struct NoMarker;
 
 impl Rule for NoMarker {
     type Read = serde_json::Value;
+    type Options = NoOptions;
     const NAME: &'static str = "no-marker";
     const DESCRIPTION: &'static str = "Leaves no h56m test marker in a file";
 
-    fn check(&self, context: &mut Context<'_, Self::Read>) {
+    fn check(&self, context: &mut Context<'_, Self>) -> Result<(), Refused> {
         for file in context.files() {
             for (text, line) in file.text.lines().zip(1..) {
                 if text.contains(MARKER) {
@@ -26,6 +27,7 @@ impl Rule for NoMarker {
                 }
             }
         }
+        Ok(())
     }
 }
 
