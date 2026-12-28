@@ -45,6 +45,8 @@ Both stay silent on a variable, on a sample or a name made of words such as `<to
 
 ## Skills
 
+The package ships agent skills in `skills/`. Add `permissions: { "@r_masseater/h56m-rules": { skills: true } }` to `pnpm-workspace.yaml` and `vp install` links them into the skill directories of your agents.
+
 - [enable-betterleaks-rules](skills/enable-betterleaks-rules/SKILL.md)
 
 ## License

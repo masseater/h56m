@@ -45,6 +45,8 @@ Keep `--no-cache` for `commits` and `staged`: `vp run` does not notice a new com
 
 ## Skills
 
+The package ships agent skills in `skills/`. Add `permissions: { "@r_masseater/h56m": { skills: true } }` to `pnpm-workspace.yaml` and `vp install` links them into the skill directories of your agents.
+
 - [configure-secret-rules](skills/configure-secret-rules/SKILL.md)
 - [scan-for-secrets](skills/scan-for-secrets/SKILL.md)
 

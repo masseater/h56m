@@ -14,14 +14,13 @@ catalog:
   "@effect/platform-node": 4.2.2
   "@effect/platform-node-shared": 4.2.2
   "@effect/vitest": 4.2.2
-  "@r_masseater/msch": 0.203.0
+  "@r_masseater/msch": 0.212.0
   "@r_masseater/glossary": 0.2.2
   "@r_masseater/node-repo": 0.21.0
   "@r_masseater/quinvaro": 0.5.3
   "@r_masseater/vpa": 0.10.0
   "@r_masseater/vpa-lintframe": 0.14.0
   "@types/node": 26.6.12
-  oxlint-tsgolint: 7.1.2000
   publint: 0.3.25
   smol-toml: 1.9.1
   string-width: 9.0.0
@@ -68,14 +67,11 @@ minimumReleaseAgeExclude:
   - "@effect/*"
   - vite-plus
   - oxlint
-  - oxlint-tsgolint
-  - oxlint-plugin-eslint
   - oxfmt
   - tsrs
   - vitest
   - "@voidzero-dev/*"
   - "@oxlint/*"
-  - "@oxlint-tsgolint/*"
   - "@oxfmt/*"
   - "@oxc-project/*"
   - "@tsrs/*"
