@@ -6,6 +6,9 @@ on:
 
 permissions: {}
 
+env:
+  TAKUMI_GUARD_TOKEN: ${{ secrets.TAKUMI_GUARD_TOKEN }}
+
 jobs:
   probe:
     strategy:
@@ -13,11 +16,11 @@ jobs:
       matrix:
         include:
           - runner: windows-latest
-            asset: blood-0.0.25-windows-x86_64.zip
+            file: win32-x64-msvc
           - runner: macos-latest
-            asset: blood-0.0.25-macos-arm64.tar.gz
+            file: darwin-arm64
           - runner: ubuntu-latest
-            asset: blood-0.0.25-linux-x86_64.tar.gz
+            file: linux-x64-gnu
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
@@ -29,46 +32,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: Install Blood
+      - uses: masseater/ecosystems/.github/shared-actions/setup@4d39213865b4f9b6960db907a304d5fcd7863e8e
+        with:
+          cache: "false"
+          toolchain: tools
+      - run: vp run -r native:release
+      - run: vp exec node "./libs/h56m/native/release/h56m.$FILE.node"
         env:
-          ASSET: ${{ matrix.asset }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/blood"
-          cd "$RUNNER_TEMP/blood"
-          url="https://github.com/anomalyco/blood/releases/download/v0.0.25/$ASSET"
-          curl -fsSL -o "$ASSET" "$url"
-          node -e '
-            const { createHash } = require("node:crypto");
-            const { readFileSync } = require("node:fs");
-            const [lock, url, file] = process.argv.slice(1);
-            const found = createHash("sha256").update(readFileSync(file)).digest("hex");
-            if (JSON.parse(readFileSync(lock, "utf8"))[url] !== found) throw new Error("the digest differs");
-          ' "$GITHUB_WORKSPACE/vpa-lock.json" "$url" "$ASSET"
-          case "$ASSET" in
-            *.zip) unzip -q "$ASSET" ;;
-            *) tar xzf "$ASSET" ;;
-          esac
-          ls -R . | head -20
-          find "$PWD" -maxdepth 3 -type f \( -name blood -o -name blood.exe \) | head -1 > "$RUNNER_TEMP/blood-path"
-          cat "$RUNNER_TEMP/blood-path"
-          clang --version || true
-          node --version
-      - name: Build
-        working-directory: libs/h56m/native/blood
-        run: |
-          time "$(cat "$RUNNER_TEMP/blood-path")" build --emit cdylib --release -o "$GITHUB_WORKSPACE/h56m.node"
-          ls -l "$GITHUB_WORKSPACE/h56m.node"
-      - name: Load
-        run: |
-          node -e '
-            const addon = require("./h56m.node");
-            console.log(Object.keys(addon));
-            const root = process.cwd();
-            const staged = new addon.GitChanges({ root, source: { type: "staged" } });
-            console.log(staged.paths().length, staged.commits());
-            const history = new addon.GitChanges({ root, source: { type: "history", head: "HEAD" } });
-            console.log(history.paths().length, history.commits());
-            console.log(history.texts({ paths: history.paths().slice(0, 20) }).length);
-            try { new addon.SecretDetector({ config: {}, ignored: [] }); } catch (error) { console.log("refused", error.message); }
-          '
+          FILE: ${{ matrix.file }}
