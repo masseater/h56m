@@ -1,15 +1,53 @@
+use std::any::type_name;
 use std::collections::HashSet;
+use std::fmt;
+use std::marker::PhantomData;
 
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{IgnoredAny, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::pattern;
 
 const MAX_EXTEND_DEPTH: usize = 2;
 const DEFAULT_DECODE_DEPTH: usize = 5;
+
+struct Object<T>(T);
+
+struct ObjectVisitor<T>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
+    type Value = Object<T>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let path = type_name::<T>();
+        write!(f, "struct {}", path.rsplit("::").next().unwrap_or(path))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        T::deserialize(MapAccessDeserializer::new(map)).map(Object)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(ObjectVisitor(PhantomData))
+    }
+}
+
+fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<T, D::Error> {
+    Object::deserialize(deserializer).map(|Object(value)| value)
+}
+
+fn objects<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Vec<T>, D::Error> {
+    let objects = Vec::<Object<T>>::deserialize(deserializer)?;
+    Ok(objects.into_iter().map(|Object(value)| value).collect())
+}
 
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -24,11 +62,11 @@ struct Raw {
     prefilter: String,
     #[serde(default)]
     filter: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "objects")]
     rules: Vec<RuleConfig>,
     #[serde(default)]
     max_decode_depth: Option<usize>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "object")]
     extend: Extend,
 }
 
@@ -67,7 +105,7 @@ pub struct RuleConfig {
     pub value_group: usize,
     #[serde(default)]
     pub confidence: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "objects")]
     pub components: Vec<ComponentConfig>,
     #[serde(default, rename = "tags")]
     _tags: IgnoredAny,
@@ -110,7 +148,7 @@ fn joined(base: String, current: String) -> String {
 fn resolve(mut raw: Raw, depth: usize) -> Result<Raw> {
     let mut ids = HashSet::new();
     for rule in &raw.rules {
-        if !ids.insert(rule.id.clone()) {
+        if !ids.insert(rule.id.as_str()) {
             bail!("duplicate rule ID {:?}", rule.id);
         }
     }
@@ -132,15 +170,11 @@ fn resolve(mut raw: Raw, depth: usize) -> Result<Raw> {
         toml::from_str(&source).with_context(|| format!("load extended config {path:?}"))?;
     let base =
         resolve(base, depth + 1).with_context(|| format!("load extended config {path:?}"))?;
-    let disabled: HashSet<&String> = raw.extend.disabled_rules.iter().collect();
-    let mut rules = std::mem::take(&mut raw.rules);
-    for rule in base.rules {
-        if !disabled.contains(&rule.id) && !ids.contains(&rule.id) {
-            rules.push(rule);
-        }
-    }
-    rules.sort_by(|a, b| a.id.cmp(&b.id));
-    raw.rules = rules;
+    ids.extend(raw.extend.disabled_rules.iter().map(String::as_str));
+    let mut added = base.rules;
+    added.retain(|rule| !ids.contains(rule.id.as_str()));
+    raw.rules.extend(added);
+    raw.rules.sort_by(|a, b| a.id.cmp(&b.id));
     raw.prefilter = joined(base.prefilter, raw.prefilter);
     raw.filter = joined(base.filter, raw.filter);
     raw.max_decode_depth = raw.max_decode_depth.or(base.max_decode_depth);
@@ -150,13 +184,12 @@ fn resolve(mut raw: Raw, depth: usize) -> Result<Raw> {
 fn check_patterns(rule: &RuleConfig) -> Result<()> {
     for pattern in [&rule.regex, &rule.path] {
         if !pattern.is_empty() {
-            pattern::translated(pattern)
-                .and_then(|pattern| pattern::check(&pattern))
+            pattern::read(pattern)
                 .with_context(|| format!("{}: invalid regex {pattern:?}", rule.id))?;
         }
     }
     if rule.value_group > 0 {
-        let groups = pattern::parse(&pattern::translated(&rule.regex)?)?
+        let groups = pattern::read(&rule.regex)?
             .properties()
             .explicit_captures_len();
         if rule.value_group > groups {
@@ -192,7 +225,7 @@ fn validate(config: &Config) -> Result<()> {
 }
 
 pub fn load(value: &Value) -> Result<Config> {
-    let raw: Raw = serde_json::from_value(value.clone()).context("invalid h56m config")?;
+    let raw = object(value).context("invalid h56m config")?;
     let raw = resolve(raw, 0)?;
     let mut config = Config {
         prefilter: raw.prefilter,
@@ -207,4 +240,39 @@ pub fn load(value: &Value) -> Result<Config> {
     }
     validate(&config)?;
     Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::load;
+
+    #[test]
+    fn refuses_a_list_in_place_of_an_object() {
+        for (config, name) in [
+            (json!([]), "Raw"),
+            (json!({"extend": ["base.toml"]}), "Extend"),
+            (json!({"rules": [["x", "d", "re"]]}), "RuleConfig"),
+            (
+                json!({"rules": [{"id": "a", "regex": "a", "components": [["b"]]}]}),
+                "ComponentConfig",
+            ),
+        ] {
+            let refusal = format!("{:#}", load(&config).unwrap_err());
+            assert_eq!(
+                refusal,
+                format!("invalid h56m config: invalid type: sequence, expected struct {name}")
+            );
+        }
+    }
+
+    #[test]
+    fn names_the_struct_when_another_type_stands_in_its_place() {
+        let refusal = format!("{:#}", load(&json!({"rules": ["x"]})).unwrap_err());
+        assert_eq!(
+            refusal,
+            "invalid h56m config: invalid type: string \"x\", expected struct RuleConfig"
+        );
+    }
 }

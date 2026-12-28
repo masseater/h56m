@@ -74,7 +74,8 @@ impl Value {
 
     pub fn len(&self) -> Result<usize> {
         Ok(match self {
-            Self::Text(bytes) => text::length(bytes),
+            Self::Text(bytes) => std::str::from_utf8(bytes)
+                .map_or_else(|_| text::length(bytes), |text| text.chars().count()),
             Self::List(items) => items.len(),
             Self::Captures(named) => named.as_ref().map_or(0, |named| named.len()),
             _ => bail!("expected a text or a list"),
@@ -207,4 +208,27 @@ pub fn confidence(level: &[u8]) -> Result<&str> {
         .into_iter()
         .find(|known| known.as_bytes() == level)
         .ok_or_else(|| anyhow::anyhow!("setConfidence takes low, medium or high"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Value;
+    use crate::random::Pcg;
+    use crate::text;
+
+    #[test]
+    fn counts_the_letters_of_any_bytes() {
+        let mut rng = Pcg(7);
+        for _ in 0..2_000 {
+            let mut bytes = Vec::new();
+            for _ in 0..rng.below(40) {
+                let part = rng.pick(&["a", "b\n", "\u{e9}", "\u{65e5}", "\u{1f600}"]);
+                bytes.extend_from_slice(part.as_bytes());
+            }
+            let end = rng.below(bytes.len() + 1);
+            for cut in [&bytes[..], &bytes[..end], &bytes[end..]] {
+                assert_eq!(Value::text(cut).len().unwrap(), text::length(cut));
+            }
+        }
+    }
 }

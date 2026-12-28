@@ -129,7 +129,7 @@ impl Rule {
     fn pattern(&self) -> Result<&Pattern> {
         self.regex
             .get(|| {
-                let hir = pattern::parse(&pattern::translated(&self.config.regex)?)?;
+                let hir = pattern::read(&self.config.regex)?;
                 Ok(Pattern {
                     plan: Plan::new(&hir, &self.config.keywords)?,
                     hir,

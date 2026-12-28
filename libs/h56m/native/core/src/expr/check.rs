@@ -138,9 +138,9 @@ fn literals(expr: &Expr) -> Vec<&str> {
 fn check_literals(name: &str, last: &Expr) -> Result<()> {
     for written in literals(last) {
         match name {
-            "matchesAny" | "findMatch" | "matches" => pattern::translated(written)
-                .and_then(|pattern| pattern::check(&pattern))
-                .with_context(|| format!("invalid regex {written:?}"))?,
+            "matchesAny" | "findMatch" | "matches" => {
+                pattern::read(written).with_context(|| format!("invalid regex {written:?}"))?;
+            }
             "containsAny" => ensure!(!written.is_empty(), "containsAny cannot look for \"\""),
             "setConfidence" => {
                 confidence(written.as_bytes())
@@ -163,6 +163,11 @@ fn listed(input: &str, known: &[(&str, Kind)], name: &str) -> Result<Kind> {
 fn alike(one: &Kind, other: &Kind) -> bool {
     let numbers = Want::Number.accepts(one) && Want::Number.accepts(other);
     numbers || one.clone().joined(other.clone()).is_some()
+}
+
+fn paired(what: &str, one: Kind, other: Kind) -> Result<Kind> {
+    let refusal = format!("{what} takes two values of one kind, not {one} and {other}");
+    one.joined(other).context(refusal)
 }
 
 struct Checker {
@@ -221,7 +226,7 @@ impl Checker {
             Expr::Binary(op, left, right) => self.binary(*op, left, right)?,
             Expr::Choice(test, one, other) => {
                 self.takes(test, Want::Bool, "the condition of ?")?;
-                self.pair("? :", one, other)?
+                paired("? :", self.kind(one)?, self.kind(other)?)?
             }
             Expr::Let(name, value, body) => self.binding(name, value, body)?,
             Expr::Closure(_) => bail!("a closure only stands in {}", CLOSURES.join(", ")),
@@ -242,12 +247,6 @@ impl Checker {
             _ if UNSUPPORTED.contains(&name) => bail!("{name} is not supported"),
             _ => bail!("unknown name {name}"),
         }
-    }
-
-    fn pair(&mut self, what: &str, one: &Expr, other: &Expr) -> Result<Kind> {
-        let (one, other) = (self.kind(one)?, self.kind(other)?);
-        let refusal = format!("{what} takes two values of one kind, not {one} and {other}");
-        one.joined(other).context(refusal)
     }
 
     fn list(&mut self, items: &[Expr]) -> Result<Kind> {
@@ -406,9 +405,8 @@ impl Checker {
             let [one, other] = args else {
                 bail!("{name} takes 2 values, not {}", args.len());
             };
-            self.takes(one, Want::Number, name)?;
-            self.takes(other, Want::Number, name)?;
-            return self.pair(name, one, other);
+            let one = self.takes(one, Want::Number, name)?;
+            return paired(name, one, self.takes(other, Want::Number, name)?);
         }
         let Some((wanted, least, gives)) = signature(name) else {
             ensure!(!UNSUPPORTED.contains(&name), "{name} is not supported");
@@ -584,6 +582,20 @@ mod tests {
             let refusal = mistake(source);
             assert!(refusal.contains(expected), "{source}: {refusal}");
         }
+    }
+
+    #[test]
+    fn checks_every_level_of_a_nested_max_once() {
+        let nested = |levels: usize, innermost: &str| {
+            let (open, close) = ("max(1, ".repeat(levels), ")".repeat(levels));
+            format!("{open}{innermost}{close} == 1")
+        };
+        assert!(check_filter(&parse(&nested(98, "1")).unwrap()).is_ok());
+        let refusal = mistake(&nested(98, "1.5"));
+        assert_eq!(
+            refusal,
+            "max takes two values of one kind, not a whole number and a decimal number"
+        );
     }
 
     #[test]

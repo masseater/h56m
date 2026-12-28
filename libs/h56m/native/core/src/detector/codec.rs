@@ -23,19 +23,19 @@ pub struct Segment {
     decoded: Range,
 }
 
-const PERCENT: u8 = 1;
-const UNICODE: u8 = 2;
-const HEX: u8 = 4;
-const BASE64: u8 = 8;
-
-const fn precedence(kind: u8) -> u8 {
-    match kind {
-        PERCENT => 4,
-        UNICODE => 3,
-        HEX => 2,
-        _ => 1,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Base64,
+    Hex,
+    Unicode,
+    Percent,
 }
+
+type Found = (Kind, Range);
+
+const BLOCK: usize = 32;
+const SHORTEST_RUN: usize = 16;
+const SHORTEST_HEX: usize = 32;
 
 const fn is_hex(c: u8) -> bool {
     c.is_ascii_hexdigit()
@@ -55,232 +55,168 @@ const fn printable(b: u8) -> bool {
     b > 0x08 && b < 0x7f
 }
 
-fn hex_value(c: u8) -> Option<u8> {
-    (c as char).to_digit(16).map(|d| d as u8)
+fn hex_value(c: u8) -> u8 {
+    char::from(c).to_digit(16).map_or(0, |digit| digit as u8)
 }
 
-fn unicode_escape(d: &[u8], j: usize) -> Option<usize> {
-    let n = d.len();
-    if j + 6 < n
-        && d[j] == b'\\'
-        && d[j + 1] == b'\\'
-        && matches!(d[j + 2], b'u' | b'U')
-        && d[j + 3..j + 7].iter().all(|c| is_hex(*c))
-    {
-        return Some(j + 7);
+fn hex_digits(d: &[u8], at: usize, count: usize) -> bool {
+    d.get(at..at + count)
+        .is_some_and(|digits| digits.iter().all(|c| is_hex(*c)))
+}
+
+fn percent_at(d: &[u8], at: usize) -> bool {
+    d[at] == b'%' && hex_digits(d, at + 1, 2)
+}
+
+fn code_point_at(d: &[u8], at: usize) -> bool {
+    d[at..].starts_with(b"U+")
+        && hex_digits(d, at + 2, 4)
+        && d.get(at + 6).is_none_or(|c| is_space(*c))
+}
+
+fn escape_at(d: &[u8], at: usize) -> Option<usize> {
+    let slashes = d[at..].iter().take(2).take_while(|c| **c == b'\\').count();
+    let end = at + slashes + 5;
+    (slashes > 0 && matches!(d.get(at + slashes), Some(b'u' | b'U')) && hex_digits(d, end - 4, 4))
+        .then_some(end)
+}
+
+fn percents(d: &[u8], start: usize) -> usize {
+    let line = memchr::memchr(b'\n', &d[start..]).map_or(d.len(), |at| start + at);
+    memchr::memrchr_iter(b'%', &d[start..line])
+        .find(|at| percent_at(d, start + at))
+        .map_or(start, |at| start + at + 3)
+}
+
+fn code_points(d: &[u8], start: usize) -> usize {
+    let mut end = start + 6;
+    loop {
+        let spaces = d[end..].iter().take_while(|c| is_space(**c)).count();
+        let next = end + spaces;
+        if spaces == 0 || !code_point_at(d, next) {
+            return end;
+        }
+        end = next + 6;
     }
-    if j + 5 < n
-        && d[j] == b'\\'
-        && matches!(d[j + 1], b'u' | b'U')
-        && d[j + 2..j + 6].iter().all(|c| is_hex(*c))
-    {
-        return Some(j + 6);
+}
+
+fn escapes(d: &[u8], first: usize) -> usize {
+    std::iter::successors(Some(first), |end| escape_at(d, *end))
+        .last()
+        .unwrap_or(first)
+}
+
+fn bits(flags: &[u8; BLOCK]) -> u64 {
+    flags.as_chunks::<8>().0.iter().rev().fold(0, |bits, word| {
+        bits << 8 | (u64::from_le_bytes(*word).wrapping_mul(0x0102_0408_1020_4080) >> 56)
+    })
+}
+
+fn block_bits(block: &[u8; BLOCK + 1]) -> (u64, u64) {
+    let mut runs = [0; BLOCK];
+    let mut marks = [0; BLOCK];
+    for at in 0..BLOCK {
+        let (byte, next) = (block[at], block[at + 1]);
+        runs[at] = u8::from((byte | 0x20).wrapping_sub(b'a') < 26)
+            | u8::from(byte.wrapping_sub(b'0') < 10)
+            | u8::from(byte == b'/')
+            | u8::from(byte == b'-')
+            | u8::from(byte == b'+')
+            | u8::from(byte == b'_');
+        marks[at] = u8::from(byte == b'%')
+            | (u8::from(byte == b'\\') & u8::from(next | 0x20 == b'u'))
+            | (u8::from(byte == b'U') & u8::from(next == b'+'));
     }
-    None
+    let marks = if marks == [0; BLOCK] { 0 } else { bits(&marks) };
+    (bits(&runs), marks)
 }
 
-fn code_point_at(d: &[u8], j: usize) -> bool {
-    j + 5 < d.len()
-        && d[j] == b'U'
-        && d[j + 1] == b'+'
-        && d[j + 2..j + 6].iter().all(|c| is_hex(*c))
-}
-
-fn encoded_run(d: &[u8], start: usize) -> (usize, Option<(u8, Range)>) {
-    let n = d.len();
-    let mut i = start + 1;
-    let mut all_hex = is_hex(d[start]);
-    if all_hex {
-        while i < n && is_hex(d[i]) {
-            i += 1;
+fn each_start(d: &[u8], mut found: impl FnMut(usize)) {
+    let mut tail = [0; BLOCK + 1];
+    let (mut runs, mut marks) = (0, 0);
+    for at in (0..d.len() + BLOCK - 1).step_by(BLOCK) {
+        let rest = d.get(at..).unwrap_or_default();
+        let block = rest.first_chunk().unwrap_or_else(|| {
+            tail = [0; BLOCK + 1];
+            tail[..rest.len()].copy_from_slice(rest);
+            &tail
+        });
+        let (new_runs, new_marks) = block_bits(block);
+        runs = runs >> BLOCK | new_runs << BLOCK;
+        marks = marks >> BLOCK | new_marks << BLOCK;
+        let pairs = runs & runs >> 1;
+        let fours = pairs & pairs >> 2;
+        let eights = fours & fours >> 4;
+        let long = eights & eights >> 8 & !(runs << 1);
+        let mut starts = (long | marks) & 0x1_ffff_fffe;
+        while starts != 0 {
+            found(at + starts.trailing_zeros() as usize - BLOCK);
+            starts &= starts - 1;
         }
     }
-    if i < n && is_b64(d[i]) {
-        all_hex = false;
-        while i < n && is_b64(d[i]) {
-            i += 1;
+}
+
+fn marked(d: &[u8], at: usize, from: usize) -> Option<Found> {
+    let (kind, start, end) = match d[at] {
+        b'%' if percent_at(d, at) => (Kind::Percent, at, percents(d, at)),
+        b'U' if code_point_at(d, at) => (Kind::Unicode, at, code_points(d, at)),
+        b'\\' => {
+            let doubled = at > from && d[at - 1] == b'\\' && at + 6 < d.len();
+            let start = at - usize::from(doubled);
+            (Kind::Unicode, start, escapes(d, escape_at(d, start)?))
         }
-    }
-    let run = i - start;
-    let mut end = i;
-    let mut eq = 0;
-    while eq < 2 && end < n && d[end] == b'=' {
-        eq += 1;
-        end += 1;
-    }
-    let found = if all_hex && run >= 32 {
-        Some((
-            HEX,
-            Range {
-                start,
-                end: start + run,
-            },
-        ))
-    } else if run >= 16 && possible_base64_prefix(&d[start..end]) {
-        Some((BASE64, Range { start, end }))
-    } else {
-        None
+        _ => return None,
     };
-    (i, found)
+    Some((kind, Range { start, end }))
 }
 
-const BLOCK: usize = 32;
-const SHORTEST_RUN: u32 = 16;
-
-fn is_quiet(block: &[u8; BLOCK], run: &mut u32) -> bool {
-    let mut marks = 0;
-    let mut flags = [0_u8; BLOCK];
-    for (flag, byte) in flags.iter_mut().zip(block) {
-        let byte = *byte;
-        marks |= u8::from(byte == b'%') | u8::from(byte == b'\\') | u8::from(byte == b'+');
-        let letter = u8::from((byte | 0x20).wrapping_sub(b'a') < 26);
-        let digit = u8::from(byte.wrapping_sub(b'0') < 10);
-        let sign = u8::from(byte == b'/') | u8::from(byte == b'-') | u8::from(byte == b'_');
-        *flag = 0_u8.wrapping_sub(letter | digit | sign);
+fn encoded_run(d: &[u8], start: usize) -> Option<Found> {
+    let run = &d[start..];
+    let first = run.first_chunk::<SHORTEST_RUN>()?;
+    let count = |is: fn(u8) -> bool| run.iter().take_while(|c| is(**c)).count();
+    let digits = count(is_hex);
+    if digits >= SHORTEST_HEX && !run.get(digits).is_some_and(|c| is_b64(*c)) {
+        let end = start + digits;
+        return Some((Kind::Hex, Range { start, end }));
     }
-    if marks != 0 {
-        return false;
+    if !group(&first[..4]).iter().all(|c| printable(*c)) {
+        return None;
     }
-    let (words, _) = flags.as_chunks::<8>();
-    for word in words {
-        let gaps = !u64::from_le_bytes(*word);
-        if gaps == 0 {
-            *run += 8;
-        } else {
-            if *run + gaps.trailing_zeros() / 8 >= SHORTEST_RUN {
-                return false;
-            }
-            *run = gaps.leading_zeros() / 8;
-        }
-        if *run >= SHORTEST_RUN {
-            return false;
-        }
-    }
-    true
-}
-
-fn skip_quiet(d: &[u8], from: usize) -> usize {
-    let mut run = 0;
-    let (blocks, _) = d[from..].as_chunks::<BLOCK>();
-    let quiet = blocks
+    let digits = count(is_b64);
+    let padding = run[digits..]
         .iter()
-        .take_while(|block| is_quiet(block, &mut run))
+        .take(2)
+        .take_while(|c| **c == b'=')
         .count();
-    let mut at = from + quiet * BLOCK;
-    while at > from && is_b64(d[at - 1]) {
-        at -= 1;
-    }
-    at
+    let end = start + digits + padding;
+    (digits >= SHORTEST_RUN).then_some((Kind::Base64, Range { start, end }))
 }
 
-fn find_matches(data: &str) -> Vec<(u8, Range)> {
-    let d = data.as_bytes();
-    let n = d.len();
+fn find_matches(d: &[u8]) -> Vec<Found> {
     let mut all = Vec::new();
-    let mut i = 0;
-    let mut gate = 0;
-    while i < n {
-        if i >= gate {
-            i = skip_quiet(d, i);
-            gate = i + BLOCK + BLOCK / 2;
-            if i >= n {
-                break;
-            }
+    let mut from = 0;
+    each_start(d, |at| {
+        if at < from || d[at] == b'U' && at > from && is_b64(d[at - 1]) {
+            return;
         }
-        let c = d[i];
-        if c == b'%' && i + 2 < n && is_hex(d[i + 1]) && is_hex(d[i + 2]) {
-            let start = i;
-            let mut last = i + 3;
-            let mut j = i + 3;
-            while j < n && d[j] != b'\n' {
-                if d[j] == b'%' && j + 2 < n && is_hex(d[j + 1]) && is_hex(d[j + 2]) {
-                    last = j + 3;
-                }
-                j += 1;
-            }
-            all.push((PERCENT, Range { start, end: last }));
-            i = last;
-            continue;
+        let Some(found) = marked(d, at, from) else {
+            all.extend(encoded_run(d, at));
+            return;
+        };
+        all.push(found);
+        from = found.1.end;
+        if !d[from..].starts_with(b"U+") {
+            all.extend(encoded_run(d, from));
         }
-        if c == b'U' && code_point_at(d, i) {
-            let after = i + 6;
-            if after >= n || is_space(d[after]) {
-                let start = i;
-                let mut end = after;
-                let mut j = after;
-                while j < n && is_space(d[j]) {
-                    let mut ws = j;
-                    while ws < n && is_space(d[ws]) {
-                        ws += 1;
-                    }
-                    if code_point_at(d, ws) && (ws + 6 >= n || is_space(d[ws + 6])) {
-                        end = ws + 6;
-                        j = end;
-                        continue;
-                    }
-                    break;
-                }
-                all.push((UNICODE, Range { start, end }));
-                i = end;
-                continue;
-            }
-        }
-        if c == b'\\' {
-            let first = if i + 7 < n
-                && d[i + 1] == b'\\'
-                && matches!(d[i + 2], b'u' | b'U')
-                && d[i + 3..i + 7].iter().all(|c| is_hex(*c))
-            {
-                Some(i + 7)
-            } else if i + 5 < n
-                && matches!(d[i + 1], b'u' | b'U')
-                && d[i + 2..i + 6].iter().all(|c| is_hex(*c))
-            {
-                Some(i + 6)
-            } else {
-                None
-            };
-            if let Some(mut end) = first {
-                while let Some(next) = unicode_escape(d, end) {
-                    end = next;
-                }
-                all.push((UNICODE, Range { start: i, end }));
-                i = end;
-                continue;
-            }
-        }
-        if is_b64(c) {
-            let (next, found) = encoded_run(d, i);
-            all.extend(found);
-            i = next;
-            continue;
-        }
-        i += 1;
-    }
-    by_precedence(&all)
+    });
+    all
 }
 
-fn by_precedence(all: &[(u8, Range)]) -> Vec<(u8, Range)> {
-    if all.len() <= 1 {
-        return all.to_vec();
-    }
-    let mut filtered = Vec::with_capacity(all.len());
-    for (i, m) in all.iter().enumerate() {
-        if i > 0 {
-            let prev = all[i - 1];
-            if m.1.overlaps(prev.1) && precedence(prev.0) > precedence(m.0) {
-                continue;
-            }
-        }
-        if let Some(next) = all.get(i + 1)
-            && m.1.overlaps(next.1)
-            && precedence(next.0) > precedence(m.0)
-        {
-            continue;
-        }
-        filtered.push(*m);
-    }
-    filtered
+fn outranked(all: &[Found], index: usize) -> bool {
+    let (kind, range) = all[index];
+    let near = &all[index.saturating_sub(1)..(index + 2).min(all.len())];
+    near.iter()
+        .any(|(other, at)| *other > kind && range.overlaps(*at))
 }
 
 const fn b64_value(c: u8) -> u8 {
@@ -289,25 +225,16 @@ const fn b64_value(c: u8) -> u8 {
         b'a'..=b'z' => c - b'a' + 26,
         b'0'..=b'9' => c - b'0' + 52,
         b'+' | b'-' => 62,
-        b'/' | b'_' => 63,
-        _ => 0xff,
+        _ => 63,
     }
 }
 
-const fn possible_base64_prefix(v: &[u8]) -> bool {
-    if v.len() < 4 {
-        return true;
-    }
-    let (a, b, c, d) = (
-        b64_value(v[0]),
-        b64_value(v[1]),
-        b64_value(v[2]),
-        b64_value(v[3]),
-    );
-    if a | b | c | d == 0xff {
-        return true;
-    }
-    printable(a << 2 | b >> 4) && printable(b << 4 | c >> 2) && printable(c << 6 | d)
+fn group(digits: &[u8]) -> [u8; 3] {
+    let bits = digits
+        .iter()
+        .fold(0_u32, |bits, c| bits << 6 | u32::from(b64_value(*c)));
+    let [_, bytes @ ..] = (bits << (6 * (4 - digits.len()))).to_be_bytes();
+    bytes
 }
 
 const fn has_valid_padding(len: usize, padding: usize) -> bool {
@@ -318,7 +245,12 @@ const fn has_valid_padding(len: usize, padding: usize) -> bool {
     }
 }
 
-fn decode_base64(v: &str) -> String {
+fn push_printable(byte: u8, out: &mut String) -> bool {
+    out.push(char::from(byte));
+    printable(byte)
+}
+
+fn decode_base64(v: &str, out: &mut String) -> bool {
     let digits = v.trim_end_matches('=').as_bytes();
     let (mut standard, mut url, mut number) = (false, false, false);
     for c in digits {
@@ -326,164 +258,90 @@ fn decode_base64(v: &str) -> String {
         url |= matches!(c, b'-' | b'_');
         number |= c.is_ascii_digit();
     }
-    if standard && url
-        || !(standard || url || number)
-        || !has_valid_padding(v.len(), v.len() - digits.len())
-    {
-        return String::new();
-    }
-    let mut out = String::with_capacity(digits.len() / 4 * 3 + 2);
-    for group in digits.chunks(4) {
-        let bits = group
+    !(standard && url)
+        && (standard || url || number)
+        && has_valid_padding(v.len(), v.len() - digits.len())
+        && digits.chunks(4).all(|chunk| {
+            group(chunk)[..chunk.len() - 1]
+                .iter()
+                .all(|byte| push_printable(*byte, out))
+        })
+}
+
+fn decode_hex(v: &str, out: &mut String) -> bool {
+    let (pairs, rest) = v.as_bytes().as_chunks::<2>();
+    rest.is_empty()
+        && v.bytes().any(|c| c.is_ascii_digit())
+        && pairs
             .iter()
-            .fold(0_u32, |bits, c| bits << 6 | u32::from(b64_value(*c)))
-            << (6 * (4 - group.len()));
-        for byte in &bits.to_be_bytes()[1..group.len()] {
-            if !printable(*byte) {
-                return String::new();
-            }
-            out.push(*byte as char);
-        }
-    }
-    out
+            .all(|[x, y]| push_printable(hex_value(*x) << 4 | hex_value(*y), out))
 }
 
-fn decode_hex(v: &str) -> String {
-    let b = v.as_bytes();
-    if !b.len().is_multiple_of(2) || !b.iter().any(u8::is_ascii_digit) {
-        return String::new();
+fn decode_percent(v: &str, out: &mut String) -> bool {
+    let d = v.as_bytes();
+    let mut at = 0;
+    for percent in memchr::memchr_iter(b'%', d) {
+        if percent_at(d, percent) {
+            out.push_str(&v[at..percent]);
+            let byte = hex_value(d[percent + 1]) << 4 | hex_value(d[percent + 2]);
+            if !push_printable(byte, out) {
+                return false;
+            }
+            at = percent + 3;
+        }
     }
-    let mut out = Vec::with_capacity(b.len() / 2);
-    for pair in b.chunks(2) {
-        let (Some(x), Some(y)) = (hex_value(pair[0]), hex_value(pair[1])) else {
-            return String::new();
+    out.push_str(&v[at..]);
+    true
+}
+
+fn decode_unicode(v: &str, out: &mut String) -> bool {
+    let d = v.as_bytes();
+    let mut at = 0;
+    while at < d.len() {
+        let end = if code_point_at(d, at) {
+            Some(at + 6)
+        } else {
+            escape_at(d, at)
         };
-        let byte = x << 4 | y;
-        if !printable(byte) {
-            return String::new();
-        }
-        out.push(byte);
-    }
-    String::from_utf8(out).unwrap_or_default()
-}
-
-fn decode_percent(v: &str) -> String {
-    let b = v.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let (Some(x), Some(y)) = (hex_value(b[i + 1]), hex_value(b[i + 2]))
-        {
-            let byte = x << 4 | y;
-            if !printable(byte) {
-                return String::new();
-            }
-            out.push(byte);
-            i += 3;
+        let Some(end) = end else {
+            out.push(char::from(d[at]));
+            at += 1;
             continue;
-        }
-        out.push(b[i]);
-        i += 1;
+        };
+        let scalar = d[end - 4..end]
+            .iter()
+            .fold(0, |scalar, c| scalar << 4 | u32::from(hex_value(*c)));
+        out.push(char::from_u32(scalar).unwrap_or(char::REPLACEMENT_CHARACTER));
+        at = end + usize::from(matches!(d[end..], [b' ' | b'\t', b'U', ..]));
     }
-    String::from_utf8(out).unwrap_or_default()
+    true
 }
 
-fn hex4(b: &[u8], at: usize) -> Option<char> {
-    let s = std::str::from_utf8(b.get(at..at + 4)?).ok()?;
-    Some(char::from_u32(u32::from_str_radix(s, 16).ok()?).unwrap_or('\u{fffd}'))
-}
-
-fn decode_unicode(v: &str) -> String {
-    let b = v.as_bytes();
-    let n = b.len();
-    let mut out = String::with_capacity(n);
-    let mut i = 0;
-    let mut pending: Vec<u8> = Vec::new();
-    let flush = |pending: &mut Vec<u8>, out: &mut String| {
-        out.push_str(&String::from_utf8_lossy(pending));
-        pending.clear();
-    };
-    if v.contains("U+") {
-        while i < n {
-            if i + 5 < n
-                && b[i] == b'U'
-                && b[i + 1] == b'+'
-                && let Some(r) = hex4(b, i + 2)
-            {
-                flush(&mut pending, &mut out);
-                out.push(r);
-                i += 6;
-                if i < n
-                    && (b[i] == b' ' || b[i] == b'\t')
-                    && i + 6 < n
-                    && b[i + 1] == b'U'
-                    && b[i + 2] == b'+'
-                {
-                    i += 1;
-                }
-                continue;
-            }
-            pending.push(b[i]);
-            i += 1;
-        }
-    } else if v.contains("\\u") || v.contains("\\U") {
-        while i < n {
-            if b[i] == b'\\' {
-                if i + 6 < n
-                    && b[i + 1] == b'\\'
-                    && matches!(b[i + 2], b'u' | b'U')
-                    && let Some(r) = hex4(b, i + 3)
-                {
-                    flush(&mut pending, &mut out);
-                    out.push(r);
-                    i += 7;
-                    continue;
-                }
-                if i + 5 < n
-                    && matches!(b[i + 1], b'u' | b'U')
-                    && let Some(r) = hex4(b, i + 2)
-                {
-                    flush(&mut pending, &mut out);
-                    out.push(r);
-                    i += 6;
-                    continue;
-                }
-            }
-            pending.push(b[i]);
-            i += 1;
-        }
-    } else {
-        return v.to_owned();
-    }
-    flush(&mut pending, &mut out);
-    out
-}
-
-fn decode_one(kind: u8, v: &str) -> String {
+fn decode_one(kind: Kind, v: &str, out: &mut String) -> bool {
     match kind {
-        PERCENT => decode_percent(v),
-        UNICODE => decode_unicode(v),
-        HEX => decode_hex(v),
-        _ => decode_base64(v),
+        Kind::Percent => decode_percent(v, out),
+        Kind::Unicode => decode_unicode(v, out),
+        Kind::Hex => decode_hex(v, out),
+        Kind::Base64 => decode_base64(v, out),
     }
 }
 
 pub fn decode(data: &str, out: &mut String) -> Vec<Segment> {
     out.clear();
+    let all = find_matches(data.as_bytes());
     let mut segments = Vec::new();
+    let mut value = String::new();
     let mut at = 0;
-    for (kind, range) in find_matches(data) {
-        let value = decode_one(kind, &data[range.start..range.end]);
-        if value.is_empty() {
+    for (index, (kind, range)) in all.iter().enumerate() {
+        value.clear();
+        if outranked(&all, index) || !decode_one(*kind, &data[range.start..range.end], &mut value) {
             continue;
         }
         out.push_str(&data[at..range.start]);
         let start = out.len();
         out.push_str(&value);
         segments.push(Segment {
-            encoded: range,
+            encoded: *range,
             decoded: Range {
                 start,
                 end: out.len(),
@@ -541,7 +399,8 @@ pub fn current_line(near: Range, current: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Range, decode, to_original};
+    use super::{Range, decode, each_start, is_b64, to_original};
+    use crate::random::Pcg;
 
     const SECRET: &str = concat!("sk", "_live_", "abcdefghijklmnop");
 
@@ -600,6 +459,71 @@ mod tests {
     #[test]
     fn leaves_text_without_encodings_alone() {
         assert!(decode("plain words only\n", &mut String::new()).is_empty());
+    }
+
+    #[test]
+    fn reads_escapes_where_one_ends_and_the_next_begins() {
+        for (text, decoded) in [
+            (r"\\u0041.", "A."),
+            (r"\\u0041", r"\A"),
+            (r"\u0041\\u0042", "AB"),
+            ("U+0041 U+0042\tU+0043", "ABC"),
+            ("U+0041  U+0042\nU+0043\n", "A  B\nC\n"),
+            ("%41U+0042", "AU+0042"),
+            (r"\u0041U+0042", "AB"),
+            ("%41 %4 %42", "A %4 B"),
+            (r"\ud800", "\u{fffd}"),
+        ] {
+            let mut out = String::new();
+            decode(text, &mut out);
+            assert_eq!(out, decoded, "{text}");
+        }
+        for text in [r"\u+041", "U++041", "xU+0041", "U+0041x", "%+1"] {
+            assert!(decode(text, &mut String::new()).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn finds_the_starts_that_a_plain_reading_finds() {
+        const PIECES: [&str; 12] = [
+            "%",
+            "\\",
+            "\\u",
+            "U+",
+            "+",
+            "a",
+            "0",
+            "-",
+            "=",
+            "\n",
+            "é",
+            "abcdefghijklmno",
+        ];
+        let mut random = Pcg(7);
+        for _ in 0..2_000 {
+            let text = (0..random.below(40))
+                .map(|_| random.pick(&PIECES))
+                .collect::<String>();
+            let bytes = text.as_bytes();
+            let mut found = Vec::new();
+            each_start(bytes, |at| found.push(at));
+            let plain = (0..bytes.len())
+                .filter(|at| starts_at(bytes, *at))
+                .collect::<Vec<_>>();
+            assert_eq!(found, plain, "{text:?}");
+        }
+    }
+
+    fn starts_at(bytes: &[u8], at: usize) -> bool {
+        let rest = &bytes[at..];
+        let begins = at == 0 || !is_b64(bytes[at - 1]);
+        let long = rest
+            .first_chunk::<16>()
+            .is_some_and(|run| run.iter().all(|c| is_b64(*c)));
+        begins && long
+            || ["%", r"\u", r"\U", "U+"]
+                .iter()
+                .any(|mark| rest.starts_with(mark.as_bytes()))
     }
 
     fn base64_of(text: &str) -> String {

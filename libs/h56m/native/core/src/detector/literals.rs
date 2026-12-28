@@ -19,11 +19,11 @@ pub struct Literals {
 }
 
 impl Literals {
-    pub fn new(words: &[(String, usize)]) -> Result<Self> {
+    pub fn new(words: &[(impl AsRef<[u8]>, usize)]) -> Result<Self> {
         let groups = words
             .chunks(PACKED_LIMIT)
             .map(|chunk| {
-                let texts = chunk.iter().map(|(word, _)| word.as_str());
+                let texts = chunk.iter().map(|(word, _)| word);
                 let packed = aho_corasick::packed::Config::new()
                     .match_kind(PackedKind::LeftmostFirst)
                     .builder()

@@ -1,9 +1,24 @@
 use anyhow::{Result, bail};
 
-const NAMES: [&str; 14] = [
-    "alnum", "alpha", "ascii", "blank", "cntrl", "digit", "graph", "lower", "print", "punct",
-    "space", "upper", "word", "xdigit",
+pub type Letters = &'static [(char, char)];
+
+pub const CLASSES: [(&str, Letters); 14] = [
+    ("alnum", &[('0', '9'), ('A', 'Z'), ('a', 'z')]),
+    ("alpha", &[('A', 'Z'), ('a', 'z')]),
+    ("ascii", &[('\0', '\x7f')]),
+    ("blank", &[('\t', '\t'), (' ', ' ')]),
+    ("cntrl", &[('\0', '\x1f'), ('\x7f', '\x7f')]),
+    ("digit", &[('0', '9')]),
+    ("graph", &[('!', '~')]),
+    ("lower", &[('a', 'z')]),
+    ("print", &[(' ', '~')]),
+    ("punct", &[('!', '/'), (':', '@'), ('[', '`'), ('{', '~')]),
+    ("space", &[('\t', '\r'), (' ', ' ')]),
+    ("upper", &[('A', 'Z')]),
+    ("word", &[('0', '9'), ('A', 'Z'), ('_', '_'), ('a', 'z')]),
+    ("xdigit", &[('0', '9'), ('A', 'F'), ('a', 'f')]),
 ];
+pub const SPACES: Letters = &[('\t', '\n'), ('\x0c', '\r'), (' ', ' ')];
 
 fn first(rest: &str) -> &str {
     rest.chars()
@@ -53,7 +68,12 @@ const fn set_of(escape: &str) -> Option<&str> {
     }
 }
 
-fn named(rest: &str) -> Result<Option<&str>> {
+pub fn letters(name: &str) -> Option<Letters> {
+    let found = CLASSES.iter().find(|(known, _)| *known == name);
+    found.map(|(_, letters)| *letters)
+}
+
+pub fn named(rest: &str) -> Result<Option<&str>> {
     let Some(end) = rest
         .strip_prefix("[:")
         .and_then(|after| after.find(":]"))
@@ -62,7 +82,7 @@ fn named(rest: &str) -> Result<Option<&str>> {
         return Ok(None);
     };
     let name = &rest[2..end - 2];
-    if NAMES.contains(&name.strip_prefix('^').unwrap_or(name)) {
+    if letters(name.strip_prefix('^').unwrap_or(name)).is_some() {
         Ok(Some(&rest[..end]))
     } else {
         bail!("unknown character class [:{name}:]")
@@ -113,20 +133,34 @@ fn push_class(rest: &str, out: &mut String) -> Result<usize> {
     Ok(at)
 }
 
-fn after_number(rest: &str) -> Option<&str> {
+fn number(rest: &str) -> Option<(&str, &str)> {
     let end = rest
         .find(|letter: char| !letter.is_ascii_digit())
         .unwrap_or(rest.len());
-    (end == 1 || end > 1 && !rest.starts_with('0')).then(|| &rest[end..])
+    (end == 1 || end > 1 && !rest.starts_with('0')).then(|| rest.split_at(end))
 }
 
-fn repeats(rest: &str) -> bool {
-    let end = after_number(rest).and_then(|after| match after.strip_prefix(',') {
-        Some(open) if open.starts_with('}') => Some(open),
-        Some(most) => after_number(most),
-        None => Some(after),
-    });
-    end.is_some_and(|end| end.starts_with('}'))
+pub fn count(rest: &str) -> Option<(&str, Option<&str>, &str)> {
+    let (min, after) = number(rest)?;
+    let (max, end) = match after.strip_prefix(',') {
+        Some(open) if open.starts_with('}') => (None, open),
+        Some(most) => number(most).map(|(max, end)| (Some(max), end))?,
+        None => (Some(min), after),
+    };
+    Some((min, max, end.strip_prefix('}')?))
+}
+
+fn head(rest: &str) -> Result<&str> {
+    let inner = rest.strip_prefix("(?").unwrap_or_default();
+    let named = inner.strip_prefix('P').unwrap_or(inner);
+    if matches!(named.as_bytes(), [b'<', next, ..] if !b"=!".contains(next)) {
+        return Ok(rest.find('>').map_or("(", |end| &rest[..=end]));
+    }
+    let end = inner.find(|letter: char| !letter.is_ascii_alphabetic() && letter != '-');
+    match inner[..end.unwrap_or(inner.len())].find('x') {
+        Some(at) => bail!("invalid or unsupported Perl syntax: `{}`", &rest[..at + 3]),
+        None => Ok("("),
+    }
 }
 
 pub fn translated(pattern: &str) -> Result<String> {
@@ -138,7 +172,12 @@ pub fn translated(pattern: &str) -> Result<String> {
         at += atom.len();
         match atom {
             "[" => at += push_class(&rest[1..], &mut out)?,
-            "{" if !repeats(&rest[1..]) => out.push_str("\\{"),
+            "{" if count(&rest[1..]).is_none() => out.push_str("\\{"),
+            "(" => {
+                let head = head(rest)?;
+                out.push_str(head);
+                at += head.len() - 1;
+            }
             "\\b" | "\\B" => {
                 out.push_str("(?-u:");
                 out.push_str(atom);
@@ -240,6 +279,30 @@ mod tests {
         assert!(!matches(r"\s", "\u{b}"));
         assert!(matches(r"é\bfoo", "éfoo"));
         assert!(matches(r"\<a\>", "<a>"));
+    }
+
+    #[test]
+    fn a_group_name_is_no_pattern() {
+        assert!(matches("(?P<a[b>[a-c]+)", "abc"));
+        assert_eq!(
+            translated(r"(?<a[b>[&]\b)").unwrap(),
+            r"(?<a[b>[\&](?-u:\b))"
+        );
+        assert_eq!(translated("(?<=[&])").unwrap(), r"(?<=[\&])");
+    }
+
+    #[test]
+    fn refuses_the_flag_of_comments_like_go() {
+        for (pattern, head) in [
+            ("(?x)a # [", "(?x"),
+            (r"(?i-x:\b)", "(?i-x"),
+            (r"a(?sx) # \b", "(?sx"),
+        ] {
+            let refusal = translated(pattern).unwrap_err().to_string();
+            let expected = format!("invalid or unsupported Perl syntax: `{head}`");
+            assert_eq!(refusal, expected);
+        }
+        assert!(matches(r"(?i:x)\(\?x\)", "X(?x)"));
     }
 
     #[test]

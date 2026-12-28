@@ -38,7 +38,7 @@ const fn is_single(value: &Value) -> bool {
     )
 }
 
-fn sources(value: &Value) -> Option<Vec<String>> {
+fn written(value: &Value) -> Option<Vec<String>> {
     let words = value.words().ok()?;
     words
         .into_iter()
@@ -74,9 +74,21 @@ fn conditions(mut parts: Vec<Expr>, decided: bool, join: fn(Vec<Expr>) -> Expr) 
 pub struct Constants {
     patterns: Interned<Matcher>,
     terms: Interned<AhoCorasick>,
+    names: Vec<(String, Option<Vec<String>>)>,
 }
 
 impl Constants {
+    fn sources(&self, expr: &Expr) -> Option<Vec<String>> {
+        match expr {
+            Expr::Constant(value) => written(value),
+            Expr::Name(name) => {
+                let mut names = self.names.iter().rev();
+                names.find(|(known, _)| known == name)?.1.clone()
+            }
+            _ => None,
+        }
+    }
+
     fn boxed(&mut self, expr: Expr) -> Result<Box<Expr>> {
         self.fold(expr).map(Box::new)
     }
@@ -113,7 +125,11 @@ impl Constants {
                 Expr::Choice(self.boxed(*test)?, self.boxed(*one)?, self.boxed(*other)?)
             }
             Expr::Let(name, value, body) => {
-                Expr::Let(name, self.boxed(*value)?, self.boxed(*body)?)
+                let value = self.boxed(*value)?;
+                self.names.push((name.clone(), self.sources(&value)));
+                let body = self.boxed(*body);
+                self.names.pop();
+                Expr::Let(name, value, body?)
             }
             Expr::Closure(body) => Expr::Closure(self.boxed(*body)?),
             Expr::Call(name, args) => {
@@ -141,16 +157,18 @@ impl Constants {
                 return Ok(Expr::Constant(known));
             }
         }
-        let pattern = constant(&right).filter(|_| op == Op::Matches);
-        Ok(match pattern.and_then(sources) {
-            Some(sources) => Expr::MatchesAny(Box::new(left), intern(&mut self.patterns, sources)),
-            None => Expr::Binary(op, Box::new(left), Box::new(right)),
-        })
+        if op == Op::Matches
+            && let Some(sources) = self.sources(&right)
+        {
+            let shared = intern(&mut self.patterns, sources);
+            return Ok(Expr::MatchesAny(Box::new(left), shared));
+        }
+        Ok(Expr::Binary(op, Box::new(left), Box::new(right)))
     }
 
     fn call(&mut self, name: String, mut args: Vec<Expr>) -> Expr {
         let last = args.get(1).filter(|_| args.len() == 2);
-        let Some(sources) = last.and_then(constant).and_then(sources) else {
+        let Some(sources) = last.and_then(|last| self.sources(last)) else {
             return Expr::Call(name, args);
         };
         let mut target = || Box::new(args.swap_remove(0));
@@ -160,5 +178,43 @@ impl Constants {
             "containsAny" => Expr::ContainsAny(target(), intern(&mut self.terms, sources)),
             _ => Expr::Call(name, args),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Expr, parse};
+    use super::Constants;
+
+    fn body(source: &str) -> Expr {
+        let folded = Constants::default().fold(parse(source).unwrap());
+        match folded.unwrap() {
+            Expr::Let(_, _, body) => *body,
+            other => panic!("{source}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn compiles_the_constant_that_a_let_names_only_once() {
+        for source in [
+            "let list = [\"a\", \"b\"]; matchesAny(finding.secret, list)",
+            "let sign = \"a\"; finding.secret matches sign",
+        ] {
+            assert!(matches!(body(source), Expr::MatchesAny(..)), "{source}");
+        }
+        let source = "let list = [\"a\", \"b\"]; containsAny(finding.secret, list)";
+        assert!(matches!(body(source), Expr::ContainsAny(..)));
+        let source = "let sign = \"a\"; findMatch(finding.secret, sign)";
+        assert!(matches!(body(source), Expr::FindMatch(..)));
+    }
+
+    #[test]
+    fn a_name_has_the_value_of_the_let_around_it() {
+        let source =
+            "let a = (let b = \"x\"; b); (let b = finding.secret; finding.match matches b)";
+        let Expr::Let(_, _, inner) = body(source) else {
+            panic!("{source}");
+        };
+        assert!(matches!(*inner, Expr::Binary(..)));
     }
 }
