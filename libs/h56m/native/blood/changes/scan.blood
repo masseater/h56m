@@ -59,7 +59,7 @@ fn Changes.load(changes: Changes, objects: Objects, mut order: Vec<u32>) -> Vec<
 
 fn path_of(changes: Changes, change: u32) -> view str from { changes } { changes.paths[changes.all[change.to_u64()].path.to_u64()] }
 
-fn Changes.scan_loaded(changes: Changes, detector: h56m.detector.Detector, loaded: [Loaded], mut reports: Vec<Reported>) needs { h56m.detector.Digest, std.tasks.Tasks } fails { h56m.Refused } {
+fn Changes.scan_loaded(changes: Changes, detector: h56m.detector.Detector, loaded: [Loaded], mut reports: Vec<Reported>) needs { h56m.detector.Digest, h56m.text.TableData, std.sys.Fs, std.tasks.Tasks } fails { h56m.Refused } {
     let parts: Vec<h56m.detector.Part> = []
     let origins: Vec<Origin> = []
     for one in loaded {
@@ -99,7 +99,7 @@ fn compare_findings(left: h56m.detector.Finding, right: h56m.detector.Finding) -
     order
 }
 
-pub fn Changes.scan(changes: Changes, detector: h56m.detector.Detector, paths: [str]) -> Vec<h56m.detector.Finding> needs { h56m.detector.Digest, std.sys.Fs, std.tasks.Tasks } fails { h56m.Refused } {
+pub fn Changes.scan(changes: Changes, detector: h56m.detector.Detector, paths: [str]) -> Vec<h56m.detector.Finding> needs { h56m.detector.Digest, h56m.text.TableData, std.sys.Fs, std.tasks.Tasks } fails { h56m.Refused } {
     let maps = map_packs(changes.store)
     defer close_all(move maps)
     let objects = view_objects(changes.store, maps)

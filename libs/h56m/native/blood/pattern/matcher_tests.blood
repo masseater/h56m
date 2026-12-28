@@ -1,0 +1,267 @@
+namespace h56m.pattern
+
+priv fn made(pattern: str) -> Matcher fails { h56m.Refused } { Matcher.new(parse(pattern)?)? }
+
+priv fn made_in(pattern: str, cells: u64) -> Matcher fails { h56m.Refused } {
+    Matcher { machine: h56m.pattern.machine.Machine.sized(h56m.pattern.automaton.built(parse(pattern)?), cells) }
+}
+
+priv fn refusal(pattern: str) -> str {
+    let result: Result<Matcher, h56m.Refused> = try made(pattern)
+    match result {
+        .Ok(_) => "",
+        .Err(refused) => refused.message,
+    }
+}
+
+priv fn found_in(matcher: Matcher, text: str) -> Option<(u64, u64)> { matcher.find(std.bytes.of_str(text)) }
+
+priv fn end_at(pattern: str, text: str, start: u64) -> Option<u64> fails { h56m.Refused } {
+    made(pattern)?.end_of_match(std.bytes.of_str(text), start)
+}
+
+priv fn starts_in(matcher: Matcher, text: [u8], start: u64, end: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    matcher.starts(text, start, end, mut out)
+    move out
+}
+
+priv const PATTERNS: [(str, u64); 9] = [
+    ("(?i)\\b(ab|a)(b*c?)\\b", 0xDB0D_5AD3_56D3_2B96),
+    ("(?:a|b)+?(c[^a]{0,3})", 0xBF58_B33B_AABB_3106),
+    ("(?P<key>[a-c]{2})\\s*[=:]\\s*(?P<value>[^\\s]{2,5})", 0x3551_4B6F_AFB1_F638),
+    ("(?i:[sk]+)(x)?", 0x73F7_1A72_49D1_15C7),
+    ("^a.*c$", 0xBB05_C981_3B0F_9B01),
+    ("(?m)^(b|c)[^\\n]*$", 0xF133_77E4_B741_F9D0),
+    ("(a|ab)(c|bcd)?(d*)", 0x1D8E_A3F5_690B_59CF),
+    ("[^a]\\B(b|c)", 0xE12D_1BE6_FDA2_F904),
+    ("\u{fffd}?(a+)", 0x970C_C2CC_B8B9_CEF7),
+]
+
+@overflow(wrap)
+priv fn sample(seed: u64) -> Vec<u8> {
+    let parts: [str; 16] = ["a", "b", "c", "d", "A", "B", "s", "\u{17f}", "k", "K", "x", " ", "\n", "=", "\u{e9}", "\u{fffd}"]
+    let state = seed * 7919 + 17
+    let out: Vec<u8> = []
+    for _ in 0..seed % 19 {
+        state = (state * 1_103_515_245 + 12345) & 0x7FFF_FFFF
+        out.push_str(parts[(state >> 12) % 16])
+    }
+    move out
+}
+
+@overflow(wrap)
+priv fn added(digest: u64, value: u64) -> u64 { (digest ^ value) * 0x0100_0000_01B3 }
+
+priv fn digest_of(matcher: Matcher, text: Vec<u8>, before: u64, mut scratch: Scratch) -> u64 {
+    let digest = before
+    let starts: Vec<u64> = []
+    for start in 0..text.len() + 1 {
+        if !is_border(text, start) { continue }
+        match matcher.end_of_match(text, start) {
+            .None => { digest = added(digest, NONE) },
+            .Some(end) => {
+                starts.push(start)
+                let groups = matcher.groups(text, start, end, mut scratch)
+                digest = added(digest, groups.count())
+                for group in 0..groups.count() {
+                    let (from, to) = groups.at(group) ?? (NONE, NONE)
+                    digest = added(added(digest, from), to)
+                }
+            },
+        }
+    }
+    let found = starts_in(matcher, text, 0, text.len())
+    assert found == starts
+    for start in found { digest = added(digest, start) }
+    added(digest, if matcher.is_match(text, 0, text.len()) { 1 } else { 0 })
+}
+
+test "agrees with the regex crate on every start and group" {
+    let scratch = Scratch.new()
+    for (pattern, wanted) in PATTERNS {
+        let matcher = made(pattern)?
+        let digest: u64 = 0xCBF2_9CE4_8422_2325
+        for seed in 0..600 { digest = digest_of(matcher, sample(seed), digest, mut scratch) }
+        assert digest == wanted
+    }
+}
+
+test "a match never begins inside a character" {
+    let matcher = made("\\B")?
+    assert !matcher.is_match(std.bytes.of_str("a\u{e9}a"), 0, 4)
+    assert found_in(matcher, "a\u{e9}a") is .None
+    assert found_in(matcher, "a\u{e9}\u{e9}") == .Some((3, 3))
+}
+
+test "any of several patterns finds the first match" {
+    let matcher = Matcher.any_of(["(?P<n>b)+", "(?i)(?P<n>AB)", "c"])?
+    assert found_in(matcher, "xabb") == .Some((1, 3))
+    assert found_in(matcher, "xAbb") == .Some((1, 3))
+    assert found_in(matcher, "xBbb") == .Some((2, 4))
+    assert found_in(matcher, "C") is .None
+}
+
+test "names the groups in order" {
+    let matcher = made("(?P<key>[a-c]{2})\\s*[=:]\\s*(?P<value>[^\\s]{2,5})")?
+    assert matcher.name(0) is .None
+    assert matcher.name(1) == .Some("key")
+    assert matcher.name(2) == .Some("value")
+    assert matcher.name(3) is .None
+}
+
+test "rejects an invalid pattern" { assert refusal("(") != "" }
+
+test "looks see the bytes outside the range" {
+    let text = std.bytes.of_str("xabx ab")
+    let bordered = made("\\bab\\b")?
+    assert !bordered.is_match(text, 1, 3)
+    assert starts_in(bordered, text, 1, 3).is_empty()
+    assert bordered.is_match(text, 5, 7)
+    let anchored = made("^ab$")?
+    assert !anchored.is_match(text, 5, 7)
+    assert starts_in(anchored, text, 5, 7).is_empty()
+}
+
+test "starts come in order and are added to the list" {
+    let out: Vec<u64> = [9]
+    made("a+")?.starts(std.bytes.of_str("aabaa"), 0, 5, mut out)
+    assert out == [9, 0, 1, 3, 4]
+}
+
+test "a range outside the text matches nothing" {
+    let matcher = made("a*")?
+    let text = std.bytes.of_str("aa")
+    assert !matcher.is_match(text, 0, 3)
+    assert !matcher.is_match(text, 2, 1)
+    assert starts_in(matcher, text, 1, 3).is_empty()
+    assert matcher.end_of_match(text, 3) is .None
+    assert matcher.end_of_match(text, 2) == .Some(2)
+}
+
+test "invalid characters are read byte by byte" {
+    let broken: Vec<u8> = ['a', 0xFF, 0xC3, 'a', 0xF0, 0x9F]
+    let some = made("[^a]+")?
+    assert some.is_match(broken, 0, 6)
+    assert starts_in(some, broken, 0, 6) == [2, 4]
+    assert some.end_of_match(broken, 2) == .Some(3)
+    assert some.end_of_match(broken, 4) == .Some(6)
+    assert starts_in(made("\\S\\b")?, broken, 0, 6) == [0, 2, 3]
+    assert starts_in(made("")?, broken, 0, 6) == [0, 1, 2, 3, 4, 6]
+    assert !made("\\B[^a]+")?.is_match(broken, 0, 6)
+    let two = made(".{2}")?
+    assert starts_in(two, broken, 0, 6) == [2, 3]
+    assert two.end_of_match(broken, 2) == .Some(4)
+}
+
+test "an empty text matches only what may be empty" {
+    let empty: Vec<u8> = []
+    assert !made("[^a]+")?.is_match(empty, 0, 0)
+    assert made("")?.find(empty) == .Some((0, 0))
+    assert made("^\\s*$")?.is_match(empty, 0, 0)
+}
+
+test "a long text is searched to its end" {
+    let text: Vec<u8> = []
+    for _ in 0..30_000 { text.push_str("a b\u{e9}\n") }
+    let end = text.len()
+    text.push_str("key = value")
+    let matcher = made("(?P<name>k\\w+)\\s*=\\s*(?P<text>[a-z]{2,9})$")?
+    assert matcher.is_match(text, 0, text.len())
+    assert starts_in(matcher, text, 0, text.len()) == [end]
+    assert matcher.find(text) == .Some((end, end + 11))
+    let scratch = Scratch.new()
+    let whole = made("(?s)(a b\u{e9}\n)+(k)(.*)")?
+    let groups = whole.groups(text, 0, text.len(), mut scratch)
+    assert groups.at(1) == .Some((end - 6, end))
+    assert groups.at(2) == .Some((end, end + 1))
+    assert groups.at(3) == .Some((end + 1, end + 11))
+}
+
+test "the size limit refuses what the Rust version refuses" {
+    let message = "heap usage during NFA compilation exceeded limit of 268435456"
+    let borders: [(str, u64, str); 4] = [("(?:", 8388, "){1000}"), ("(?i)(?:", 3350, "){1000}"), ("^(?:", 8388, "){1000}aaa"), ("(?:", 8388, "){1000}aaaaaaaa")]
+    for (before, many, after) in borders {
+        let fitting = "$before${std.text.repeat("a", many)}$after"
+        h56m.pattern.limit.checked(parse(fitting)?)?
+        assert refusal("$before${std.text.repeat("a", many + 10)}$after") == message
+    }
+}
+
+test "the size of a pattern is counted like the Rust version counts it" {
+    let sizes: [(str, u64); 9] = [("(?i)\\b(ab|a)(b*c?)\\b", 984), ("abc|abd|ab|x|", 612), ("abc|abd|ab|x", 480), ("a{2,5}(?:b|)+", 696), ("[^a]*x", 480), ("^ab", 224), ("(?:a|\\b)*a", 488), ("[\\x{80}-\\x{7ff}]é{0,3}", 696), ("(?P<n>[a-z.]?){3,}(?i)key", 1224)]
+    for (pattern, size) in sizes {
+        let node = parse(pattern)?
+        assert h56m.pattern.limit.weight(node, true) == size
+        assert h56m.pattern.limit.weight(node, false) >= size
+    }
+}
+
+priv const HARD: [str; 4] = [
+    "(?i)\\b(ab|a)(b*c?)\\b",
+    "(a|b)*a(a|b){9}",
+    "(?m)^(b|c)[^\\n]*$|k\\B.{2,7}(s|x)",
+    "[a-c]{3,20}(?:=|\\s)+[^a]{2,}",
+]
+
+priv fn mixed_text(seed: u64) -> Vec<u8> {
+    let text: Vec<u8> = []
+    for i in 0..12u64 { for byte in sample(seed * 31 + i * 7 + 18) { text.push(byte) } }
+    move text
+}
+
+priv fn answers(matcher: Matcher, seed: u64) -> u64 {
+    let scratch = Scratch.new()
+    digest_of(matcher, mixed_text(seed), 1, mut scratch)
+}
+
+priv fn state_count(matcher: Matcher) -> u32 {
+    let cells: [Atomic<u32>] = matcher.machine.cells
+    cells[h56m.pattern.machine.STATE_COUNT].load(.Relaxed)
+}
+
+test "answers stay the same when the table is full" {
+    let many: u32 = 0
+    let few: u32 = 0
+    for pattern in HARD {
+        let wide = made(pattern)?
+        let narrow = made_in(pattern, 700)?
+        for seed in 0..80 { assert answers(wide, seed) == answers(narrow, seed) }
+        many += state_count(wide)
+        few += state_count(narrow)
+    }
+    assert many > 2 * few
+}
+
+test "one matcher shared by parallel tasks answers like a single thread" {
+    provide { std.tasks.PoolTasks } {
+        let seeds: Vec<u64> = []
+        for seed in 0..160u64 { seeds.push(seed) }
+        for round in 0..12u64 {
+            for pattern in HARD {
+                let alone = made(pattern)?
+                let shared = if round % 3 == 0 { made_in(pattern, 700)? } else { made(pattern)? }
+                let wanted: Vec<u64> = []
+                for seed in seeds { wanted.push(answers(alone, seed)) }
+                let found = std.tasks.par_map_dynamic(seeds, 1, { seed => answers(shared, seed) })
+                assert found == wanted
+            }
+        }
+    }
+}
+
+test "regression: an empty match lies at every border" {
+    let matcher = made("|b")?
+    assert starts_in(matcher, std.bytes.of_str("a\u{e9}b"), 0, 4) == [0, 1, 3, 4]
+}
+
+test "regression: a border at the end of the range decides a match of another branch" {
+    assert made("[a-c]|k\\B")?.is_match(std.bytes.of_str("zzka"), 2, 3)
+}
+
+test "regression: a border inside a loop keeps the order of the branches" {
+    assert end_at("=2SE(?:x|\\B|\\Bb)+", "=2SEbC", 0)? == .Some(4)
+    assert end_at("(?:=2SE|\\Bb??)+", "=2SEbC", 0)? == .Some(5)
+    assert end_at("(\\S{4}|\\B.*?)*", "=2SEbC", 0)? == .Some(5)
+    assert end_at("(?:\\b|%)+", "z%", 1)? == .Some(1)
+}

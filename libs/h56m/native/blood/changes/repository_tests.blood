@@ -25,8 +25,8 @@ fn story(root: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoErro
 
 fn changes_in(root: str, source: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { h56m.Refused } {
     let changes = Changes.read(root, source)?
-    let texts = lossy(changes.texts(changes.paths())?)
-    let messages = lossy(changes.messages()?)
+    let texts = lossy(one_array(changes.texts(changes.paths())?))
+    let messages = lossy(one_sheet(changes.messages()?))
     "$texts$messages"
 }
 
@@ -181,6 +181,45 @@ test "a replaced commit is read in place of the original" {
     }
 }
 
+test "replacing commits can be turned off for one repository or for the user" {
+    provide { std.sys.SystemFs, std.os.Libc, std.sys.SystemEnv, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let directory = std.test.TempDir.new()?
+        defer closed(move directory)
+        let root = directory.path()
+        let base = begin(root)?
+        let first = commit(root, "a", "1\n")?
+        let _replaced = git(root, ["replace", first.clone(), base])?
+        assert additions_in(root, up_to("HEAD"))? == "old.ts 1-1"
+        let _off = git(root, ["config", "core.useReplaceRefs", "false"])?
+        assert additions_in(root, up_to("HEAD"))? == "old.ts 1-1, a 1-1"
+        put(root, "off", "[core]\n\tuseReplaceRefs = no\n")?
+        put(root, "on", "[core]\n\tuseReplaceRefs\n")?
+        let files = [std.path.OsPath.from_str("$root/$name") for name in ["missing", "on", "off"]]
+        assert is_replacing(Settings.new(), files[0..1])
+        assert is_replacing(Settings.new(), files)
+        assert !is_replacing(Settings.new(), files[2..])
+        let own = Settings.new()
+        assert own.read("[core]\nuseReplaceRefs = true\n") && is_replacing(own, files[2..])
+    }
+}
+
+test "a history that a replaced commit turns into a circle ends" {
+    provide { std.sys.SystemFs, std.os.Libc, std.sys.SystemEnv, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let directory = std.test.TempDir.new()?
+        defer closed(move directory)
+        let root = directory.path()
+        let base = begin(root)?
+        let _first = commit(root, "a", "1\n")?
+        let last = commit(root, "b", "2\n")?
+        let _replaced = git(root, ["replace", base.clone(), last.clone()])?
+        assert Changes.read(root, up_to(base))?.commit_count() == .Some(3)
+        assert additions_in(root, up_to(base))? == "b 1-1"
+        assert Changes.read(root, up_to("HEAD"))?.commit_count() == .Some(1)
+        let short = lossy(last[0..7])
+        assert refusal_of(root, up_to("HEAD~3")) == "unknown revision \"HEAD~3\": delegate.traverse(NthAncestor(3)) failed, input=\"~3\": Commit $short has 2 ancestors along the first parent and ancestor number 3 is out of range"
+    }
+}
+
 test "an object format other than SHA-1 is refused" {
     provide { std.sys.SystemFs, std.os.Libc, std.sys.SystemEnv, std.sys.SystemProcess, std.tasks.PoolTasks } {
         let directory = std.test.TempDir.new()?
@@ -206,7 +245,7 @@ test "alternates that form a cycle are refused" {
 }
 
 fn text_refusal(changes: Changes) -> str needs { std.sys.Fs, std.tasks.Tasks } {
-    let texts: Result<std.bytes.Bytes, h56m.Refused> = try changes.texts(changes.paths())
+    let texts: Result<Texts, h56m.Refused> = try changes.texts(changes.paths())
     match move texts {
         .Ok(_) => ""
         .Err(refusal) => refusal.message.clone()
@@ -274,7 +313,7 @@ test "a history reads a commit whose committer line is damaged only without a ba
         let broken = git(root, ["hash-object", "-t", "commit", "--literally", "-w", "broken"])?
         let changes = Changes.read(root, up_to(undated))?
         assert changes.commit_count() is .Some(2)
-        let messages: Result<std.bytes.Bytes, h56m.Refused> = try changes.messages()
+        let messages: Result<Vec<std.bytes.Bytes>, h56m.Refused> = try changes.messages()
         assert messages is .Err(h56m.Refused { message }) && message == "object parsing failed"
         assert refusal_of(root, between(base, undated)) == "A commit could not be decoded during traversal: object parsing failed"
         assert refusal_of(root, up_to(broken)) == "A commit could not be decoded during traversal: Invalid actor signature: Closing '>' not found"
@@ -467,4 +506,22 @@ test "settings are read as Git reads its configuration" {
     assert settings.read("[remote \"origin\"]\npartialCloneFilter = blob:none\n")
     assert settings.is_partial()
     assert !settings.read("[core")
+}
+
+test "a hidden history stops at commits that are older than the newest visible one" {
+    provide { std.sys.SystemFs, std.os.Libc, std.sys.SystemEnv, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let directory = std.test.TempDir.new()?
+        defer closed(move directory)
+        let root = directory.path()
+        let last = begin(root)?
+        let tree = git(root, ["rev-parse", "HEAD^{tree}"])?
+        let first = last.clone()
+        for number in 0..12u64 {
+            put(root, "written", "tree $tree\nparent $last\nauthor t <t@example.invalid> $number +0000\ncommitter t <t@example.invalid> $number +0000\n\nmessage\n")?
+            last = git(root, ["hash-object", "-t", "commit", "-w", "written"])?
+        }
+        assert Changes.read(root, between(last, first))?.commit_count() == .Some(1)
+        assert Changes.read(root, between(last, "$last~12"))?.commit_count() == .Some(1)
+        assert Changes.read(root, between("$last~8", first))?.commit_count() == .Some(0)
+    }
 }

@@ -12,11 +12,13 @@ fn digest_of(bytes: [u8]) -> str {
     std.enc.hex_32(digest)
 }
 
-fn detector_of(config: str) -> h56m.detector.Detector needs { h56m.text.TableData, std.sys.Fs, std.tasks.Tasks } fails { h56m.Refused } { h56m.detector.Detector.new(config, [])? }
+fn detector_of(config: str) -> h56m.detector.Detector needs { std.sys.Fs, std.tasks.Tasks } fails { h56m.Refused } { h56m.detector.Detector.new(config, [])? }
 
 fn scanned(config: str, root: str, source: str) -> Vec<h56m.detector.Finding> needs { h56m.detector.Digest, h56m.text.TableData, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { h56m.Refused } {
     let changes = Changes.read(root, source)?
-    changes.scan(detector_of(config)?, changes.paths())?
+    let detector = detector_of(config)?
+    defer detector.close()
+    changes.scan(detector, changes.paths())?
 }
 
 fn found_paths(root: str, source: str) -> Vec<str> needs { h56m.detector.Digest, h56m.text.TableData, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { h56m.Refused } { paths_of(scanned(PRESET, root, source)?) }
@@ -145,7 +147,9 @@ test "a match that needs an unchanged line is not reported" {
         let text = "key:\n\"bbbbbbbbbbbb\"\n"
         let _head = commit(root, "pair.yml", text)?
         assert scanned(paired, root, after(base))?.len() == 0
-        let whole = detector_of(paired)?.scan_parts([h56m.detector.Part { path: "pair.yml", text, file: text }])?
+        let detector = detector_of(paired)?
+        defer detector.close()
+        let whole = detector.scan_parts([h56m.detector.Part { path: "pair.yml", text, file: text }])?
         assert whole.len() == 1
         assert paths_of(whole[0]) == ["pair.yml"]
     }

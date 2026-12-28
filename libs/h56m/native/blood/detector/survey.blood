@@ -1,0 +1,242 @@
+namespace h56m.detector
+
+const FOLDED_REACH: u64 = 12
+
+priv const PAIR_BLOCK: u64 = 32
+
+@derive(Copy, Eq)
+enum Hunt { ByPath, Refused, Starts, Windows, Whole }
+
+@derive(Copy, Eq, Ord)
+struct Span { start: u64, end: u64 }
+
+struct Clue { rule: u32, depth: u32, hunt: Hunt, starts: Vec<u64>, windows: Vec<Span>, matches: Vec<Span>, refusal: str }
+
+priv struct Live { pass: u64, starts: Vec<u64>, windows: Vec<Span>, line: Span }
+
+struct Lane {
+    pass: u64
+    live: Vec<Live>
+    marked: Vec<u32>
+    words: Vec<Word>
+    lowered: Vec<u8>
+    decoded: std.bytes.Bytes
+    folded: Vec<u64>
+    folded_pass: u64
+}
+
+fn Lane.new(rule_count: u64) -> Lane {
+    let live: Vec<Live> = Vec.with_capacity(rule_count)
+    for _ in 0..rule_count { live.push(Live { pass: 0, starts: [], windows: [], line: Span { start: 0, end: 0 } }) }
+    Lane { pass: 0, live: move live, marked: [], words: [], lowered: [], decoded: std.bytes.Bytes.new(), folded: [], folded_pass: 0 }
+}
+
+fn Clue.new(rule: u32, depth: u32, hunt: Hunt) -> Clue { Clue { rule, depth, hunt, starts: [], windows: [], matches: [], refusal: "" } }
+
+fn Clue.refused(rule: u32, depth: u32, refusal: str) -> Clue {
+    let clue = Clue.new(rule, depth, .Refused)
+    clue.refusal = refusal.clone()
+    clue
+}
+
+fn Rules.is_skipped(rules: Rules, at: u64, skipped: [bool]) -> bool {
+    match rules.all[at].gate {
+        .Some(gate) => skipped[gate.to_u64()],
+        .None => false,
+    }
+}
+
+priv fn Lane.enter(mut lane: Lane, at: u64) {
+    if lane.live[at].pass == lane.pass { return }
+    lane.live[at].pass = lane.pass
+    lane.live[at].starts.clear()
+    lane.live[at].windows.clear()
+    lane.live[at].line = Span { start: 0, end: 0 }
+    lane.marked.push(at.to_u32())
+}
+
+priv fn Live.offer(mut live: Live, text: [u8], route: Route, order: u64, at: u64, length: u64) {
+    if route.way == .Starts {
+        for back in route.backs {
+            if back.word == order && back.back <= at { live.starts.push(at - back.back) }
+        }
+    } else if route.way == .Window {
+        live.widen(text, route.before, route.after, at, length)
+    }
+}
+
+priv fn Live.widen(mut live: Live, text: [u8], before: Extent, after: Extent, at: u64, length: u64) {
+    let is_same_line = live.line.start <= at && at < live.line.end
+    let count = live.windows.len()
+    if is_same_line && after.bytes.is_none() && count > 0 { return }
+    let start = match before.bytes {
+        .Some(bytes) => if at > bytes { at - bytes } else { 0 },
+        .None => if is_same_line && count > 0 { live.windows[count - 1].start } else { lines_before(text, at, before.lines ?? 0) },
+    }
+    let end = match after.bytes {
+        .Some(bytes) => std.num.min(text.len(), at + bytes),
+        .None => lines_after(text, at + length, after.lines ?? 0),
+    }
+    if before.bytes.is_none() || after.bytes.is_none() { live.line = Span { start: line_start(text, at), end: line_end(text, at) } }
+    if count > 0 && start <= live.windows[count - 1].end && end >= live.windows[count - 1].start {
+        let last = live.windows[count - 1]
+        live.windows[count - 1] = Span { start: std.num.min(last.start, start), end: std.num.max(last.end, end) }
+    } else {
+        live.windows.push(Span { start, end })
+    }
+}
+
+priv fn merged(mut windows: Vec<Span>) -> Vec<Span> {
+    windows.sort_unstable()
+    let out: Vec<Span> = Vec.with_capacity(windows.len())
+    for window in windows {
+        let count = out.len()
+        if count > 0 && window.start <= out[count - 1].end {
+            out[count - 1].end = std.num.max(out[count - 1].end, window.end)
+        } else {
+            out.push(window)
+        }
+    }
+    out
+}
+
+priv fn note_folded(text: [u8], at: u64, mut out: Vec<u64>) {
+    if text[at] == 0xC5 && text[at + 1] == 0xBF { out.push(at) }
+    if at + 2 < text.len() && text[at] == 0xE2 && text[at + 1] == 0x84 && text[at + 2] == 0xAA { out.push(at) }
+}
+
+fn folded_letters(text: [u8], mut out: Vec<u64>) {
+    out.clear()
+    let at: u64 = 0
+    while at + PAIR_BLOCK < text.len() {
+        let first = std.simd.u8x32.load(text, at)
+        let second = std.simd.u8x32.load(text, at + 1)
+        let long_s = (first == std.simd.u8x32.splat(0xC5)) & (second == std.simd.u8x32.splat(0xBF))
+        let kelvin = (first == std.simd.u8x32.splat(0xE2)) & (second == std.simd.u8x32.splat(0x84))
+        let mask = (long_s | kelvin).bitmask()
+        while mask != 0 {
+            note_folded(text, at + mask.trailing_zeros().to_u64(), mut out)
+            mask = mask & (mask - 1)
+        }
+        at += PAIR_BLOCK
+    }
+    while at + 1 < text.len() {
+        note_folded(text, at, mut out)
+        at += 1
+    }
+}
+
+fn anchored_starts(anchors: Anchors, text: [u8], lowered: [u8], folded: [u64], mut out: Vec<u64>) {
+    let far = anchors.reach + FOLDED_REACH
+    for at in folded {
+        let from: u64 = if at > far { at - far } else { 0 }
+        for start in from..at + 1 { out.push(start) }
+    }
+    anchors.starts(text, lowered, mut out)
+}
+
+fn is_matched(matcher: h56m.pattern.Matcher, text: [u8]) -> bool { matcher.is_match(text, 0, text.len()) }
+
+fn keep_borders(text: [u8], mut starts: Vec<u64>) { starts.retain({ start => is_border(text, start) }) }
+
+priv fn Rules.clue(rules: Rules, at: u32, path: str, text: [u8], depth: u32, mut lane: Lane, mut clues: Vec<Clue>) {
+    let index = at.to_u64()
+    if rules.all[index].is_silent { return }
+    if rules.all[index].has_path {
+        if path.is_empty() && !rules.all[index].has_regex { return }
+        if rules.all[index].paths.len() == 0 {
+            if rules.all[index].has_regex || depth == 0 { clues.push(Clue.refused(at, depth, rules.all[index].path_refusal)) }
+            return
+        }
+        if !is_matched(rules.all[index].paths[0], path) { return }
+    }
+    if !rules.all[index].has_regex {
+        if depth == 0 { clues.push(Clue.new(at, depth, .ByPath)) }
+        return
+    }
+    let way = rules.all[index].route.way
+    if way == .Nowhere {
+        clues.push(Clue.refused(at, depth, rules.all[index].plan_refusal))
+        return
+    }
+    if way == .Whole {
+        clues.push(Clue.new(at, depth, .Whole))
+        return
+    }
+    if way == .Window {
+        let clue = Clue.new(at, depth, .Windows)
+        clue.windows = merged(mut lane.live[index].windows)
+        clues.push(move clue)
+        return
+    }
+    let starts = std.mem.replace(mut lane.live[index].starts, [])
+    if way == .Anchors {
+        if lane.folded_pass != lane.pass {
+            folded_letters(text, mut lane.folded)
+            lane.folded_pass = lane.pass
+        }
+        starts.clear()
+        anchored_starts(rules.all[index].route.anchors[0], text, lane.lowered, lane.folded, mut starts)
+    } else {
+        starts.sort_u64()
+        starts.dedup()
+    }
+    keep_borders(text, mut starts)
+    if starts.is_empty() {
+        lane.live[index].starts = move starts
+        return
+    }
+    let clue = Clue.new(at, depth, .Starts)
+    clue.starts = move starts
+    clues.push(move clue)
+}
+
+priv fn Rules.mark(rules: Rules, path: str, text: [u8], depth: u32, skipped: [bool], mut lane: Lane, mut clues: Vec<Clue>) {
+    lower_into(text, mut lane.lowered)
+    lane.words.clear()
+    rules.keywords.each(lane.lowered, mut lane.words)
+    lane.pass += 1
+    lane.marked.clear()
+    let refused: Option<u32> = .None
+    for i in 0..lane.words.len() {
+        let word = lane.words[i]
+        let id = word.id.to_u64()
+        for k in 0..rules.markers[id].len() {
+            let marker = rules.markers[id][k]
+            let at = marker.rule.to_u64()
+            if rules.is_skipped(at, skipped) { continue }
+            lane.enter(at)
+            if !rules.all[at].has_regex { continue }
+            if rules.all[at].route.way == .Nowhere {
+                refused = .Some(marker.rule)
+            } else {
+                lane.live[at].offer(text, rules.all[at].route, marker.order.to_u64(), word.at, rules.keywords.length(id))
+            }
+        }
+    }
+    for at in rules.always {
+        if !rules.is_skipped(at.to_u64(), skipped) { lane.enter(at.to_u64()) }
+    }
+    if refused is .Some(rule) {
+        clues.push(Clue.refused(rule, depth, rules.all[rule.to_u64()].plan_refusal))
+        return
+    }
+    lane.marked.sort_unstable()
+    for i in 0..lane.marked.len() { rules.clue(lane.marked[i], path, text, depth, mut lane, mut clues) }
+}
+
+fn Rules.survey(rules: Rules, source: Source, mut job: Job, mut lane: Lane) {
+    let path = source.path(job.at)
+    let clues = std.mem.replace(mut job.clues, [])
+    let depth: u64 = 0
+    loop {
+        rules.mark(path, job.text(source, depth), depth.to_u32(), job.skipped, mut lane, mut clues)
+        if depth == rules.max_decode_depth { break }
+        let segments = decode(job.text(source, depth), mut lane.decoded)
+        if segments.is_empty() { break }
+        job.levels.push(move segments)
+        job.texts.push(std.mem.replace(mut lane.decoded, std.bytes.Bytes.new()))
+        depth += 1
+    }
+    job.clues = move clues
+}

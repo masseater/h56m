@@ -19,7 +19,7 @@ jobs:
           - runner: macos-latest
           - runner: ubuntu-latest
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     permissions:
       contents: read
     defaults:
@@ -34,4 +34,5 @@ jobs:
           cache: "false"
           toolchain: tools
       - run: vp run -r native:release
-      - run: vp exec node ./libs/h56m/native/h56m.probe.node
+      - run: vp run -r blood-test
+      - run: vp run -r test

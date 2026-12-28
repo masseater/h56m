@@ -1,0 +1,51 @@
+namespace h56m.text
+
+struct Sampler { state: u64 }
+
+@overflow(wrap)
+priv fn draw(mut sampler: Sampler, below: u64) -> u64 {
+    sampler.state = sampler.state ^ (sampler.state << 13)
+    sampler.state = sampler.state ^ (sampler.state >> 7)
+    sampler.state = sampler.state ^ (sampler.state << 17)
+    (sampler.state >> 11) % below
+}
+
+@overflow(wrap)
+priv fn seeded(seed: u64) -> Sampler { Sampler { state: (seed * 0x9e37_79b9_7f4a_7c15) | 1 } }
+
+@overflow(wrap)
+priv fn folded(digest: u64, count: u64) -> u64 { (digest ^ count) * 0x0100_0000_01b3 }
+
+test "counts as many tokens as the official encoder" {
+    provide { TableData } {
+        let parts: [str; 44] = [
+            "a", "e", "s", "S", "t", "re", "VE", "ll", "D", "m", "the", "Token", "key", "ing", "xQ",
+            "Zk9", "0", "7", "12", "345", "'", "'", "\"", " ", " ", "  ", "\t", "\n", "\r\n", "\r",
+            "-", "_", "/", "+", "==", "$(", ".", "\u{0}", "ſ", "é", "日本", "٣", "\u{a0}", "🎄",
+        ]
+        let tables = Tables.load()
+        let digest: u64 = 0xcbf2_9ce4_8422_2325
+        let total: u64 = 0
+        let text = std.bytes.Bytes.new()
+        for seed in 0..60000 {
+            let sampler = seeded(seed)
+            text.clear()
+            let last = draw(mut sampler, 24)
+            for step in 0..=last {
+                text.push_str(parts[draw(mut sampler, 44)])
+            }
+            let count = count_tokens(tables.ranks, text.view_of())
+            total += count
+            digest = folded(digest, count)
+        }
+        assert total == 780128
+        assert digest == 0x47a3_3a2d_4d60_669f
+    }
+}
+
+test "counts no token in an empty text" {
+    provide { TableData } {
+        let tables = Tables.load()
+        assert count_tokens(tables.ranks, "") == 0
+    }
+}

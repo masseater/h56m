@@ -1,0 +1,582 @@
+namespace h56m.pattern.machine
+
+pub const SPECIAL: u32 = 0x8000_0000
+
+pub const NOW: u32 = 0x4000_0000
+
+pub const EARLIER: u32 = 0x2000_0000
+
+pub const HOME: u32 = 0x1000_0000
+
+pub const OFFSET: u32 = 0x0FFF_FFFF
+
+pub const EXISTS: u32 = 0
+
+pub const ANCHORED: u32 = 1
+
+pub const REVERSE: u32 = 2
+
+priv const SMALL: u64 = 512
+
+priv const SMALL_CELLS: u64 = 32000
+
+priv const LARGE_CELLS: u64 = 65536
+
+priv const MOST_CELLS: u64 = 4194304
+
+priv const CELLS_PER_STATE: u64 = 32
+
+priv const NEXT_ROW: u64 = 16
+
+priv const POOL_END: u64 = 17
+
+priv const INDEX: u64 = 18
+
+priv const FULL: u64 = 19
+
+pub const STATE_COUNT: u64 = 20
+
+priv const HELD: u32 = 64
+
+priv const UNKNOWN: u8 = 4
+
+priv const PENDING_BIT: u32 = 16
+
+priv const STATE_WORDS: u64 = 3
+
+priv const SKIPPING_SHARE: u32 = 150
+
+priv const FEW: u64 = 24
+
+pub struct Machine {
+    automaton: h56m.pattern.automaton.Automaton
+    cells: Vec<Atomic<u32>>
+    lock: std.sync.Semaphore
+    keeps: [bool; 3]
+    rooted: [bool; 3]
+    blank: bool
+    first: std.bytes.ByteSet
+    skips: bool
+}
+
+pub struct Work {
+    marks: Vec<u32>
+    epoch: u32
+    stack: Vec<u32>
+    source: Vec<u32>
+    next: Vec<u32>
+    code: Vec<u32>
+    bits: Vec<u64>
+    pending: bool
+    met: bool
+    ordered: bool
+    held: Vec<u32>
+    held_head: u32
+}
+
+pub fn Work.new() -> Work { Work { marks: [], epoch: 0, stack: [], source: [], next: [], code: [], bits: [], pending: false, met: false, ordered: false, held: [], held_head: 0 } }
+
+pub fn Machine.new(node: h56m.pattern.Node) -> Machine {
+    let automaton = h56m.pattern.automaton.built(node)
+    let states = std.num.max(automaton.onward.states.len(), automaton.backward.states.len())
+    let size = if states <= SMALL { SMALL_CELLS } else { std.num.min(LARGE_CELLS + CELLS_PER_STATE * states, MOST_CELLS) }
+    Machine.sized(move automaton, size)
+}
+
+pub fn Machine.sized(move automaton: h56m.pattern.automaton.Automaton, size: u64) -> Machine {
+    let cells: Vec<Atomic<u32>> = Vec.zeroed_atomic_u32(size)
+    cells[NEXT_ROW].store(HELD + automaton.count.to_u32() + 2, .Relaxed)
+    cells[POOL_END].store(size.to_u32(), .Relaxed)
+    let m = Machine { automaton: move automaton, cells: move cells, lock: std.sync.Semaphore.new(1), keeps: [false; 3], rooted: [false; 3], blank: false, first: std.bytes.ByteSet.new(), skips: false }
+    let work = Work.new()
+    if m.automaton.has_empty {
+        work.begin(m)
+        m.blank = m.opened(mut work, REVERSE, h56m.pattern.automaton.OTHER, UNKNOWN) && !work.met
+    }
+    if m.automaton.looks {
+        for kind in [EXISTS, REVERSE] {
+            let alive = false
+            work.met = false
+            for context in [h56m.pattern.automaton.LINE, h56m.pattern.automaton.WORD, h56m.pattern.automaton.OTHER] {
+                work.begin(m)
+                if m.opened(mut work, kind, context, UNKNOWN) || !work.next.is_empty() { alive = true }
+                if work.met { m.keeps[kind.to_u64()] = true }
+            }
+            m.rooted[kind.to_u64()] = !alive
+        }
+    }
+    if !m.automaton.has_empty && !m.rooted[EXISTS.to_u64()] {
+        let bytes = m.first_bytes(mut work)
+        m.first = std.bytes.ByteSet.from_bitmap(bytes)
+        m.skips = share_of(bytes) <= SKIPPING_SHARE
+    }
+    move m
+}
+
+priv fn share_of_byte(byte: u8) -> u32 {
+    if byte == ' ' { return 120 }
+    if byte == '\n' { return 30 }
+    if byte >= 'a' && byte <= 'z' {
+        let frequent: [u8; 8] = ['a', 'e', 'i', 'n', 'o', 'r', 's', 't']
+        for letter in frequent {
+            if byte == letter { return 50 }
+        }
+        return 15
+    }
+    if byte >= '0' && byte <= '9' { return 8 }
+    if byte >= 'A' && byte <= 'Z' { return 4 }
+    if byte > ' ' && byte < 0x7F { 7 } else { 1 }
+}
+
+priv fn share_of(bytes: [u64; 4]) -> u32 {
+    let share: u32 = 0
+    for byte in 0..256u32 {
+        if (bytes[(byte >> 6).to_u64()] >> (byte & 63)) & 1 == 0 { continue }
+        share += share_of_byte(byte.to_u8())
+    }
+    share
+}
+
+priv fn Machine.first_bytes(m: Machine, mut work: Work) -> [u64; 4] {
+    let bytes: [u64; 4] = [0; 4]
+    let count = m.automaton.count
+    let words = m.automaton.words
+    let begins: [bool; 256] = [false; 256]
+    work.begin(m)
+    work.stack.push(m.automaton.onward.lead)
+    while !work.stack.is_empty() {
+        let id = work.stack.pop() ?? 0
+        if work.marks[id.to_u64()] == work.epoch { continue }
+        work.marks[id.to_u64()] = work.epoch
+        let state = m.automaton.onward.states[id.to_u64()]
+        let kind = h56m.pattern.automaton.kind_of(state)
+        if kind == h56m.pattern.automaton.MATCH { return [u64.MAX; 4] }
+        if kind != h56m.pattern.automaton.BYTE {
+            work.stack.push(h56m.pattern.automaton.next_of(state))
+            if kind == h56m.pattern.automaton.SPLIT { work.stack.push(h56m.pattern.automaton.payload_of(state)) }
+            continue
+        }
+        let set = h56m.pattern.automaton.payload_of(state)
+        for class in 0..count {
+            if (m.automaton.accept[class * words + (set >> 6).to_u64()] >> (set & 63)) & 1 == 1 { begins[class] = true }
+        }
+    }
+    for byte in 0..256u64 {
+        if begins[m.automaton.classes[byte].to_u64()] { bytes[byte >> 6] |= 1 << (byte & 63) }
+    }
+    bytes
+}
+
+priv fn Work.begin(mut work: Work, m: Machine) {
+    if work.marks.is_empty() { work.marks = Vec.filled(std.num.max(m.automaton.onward.states.len(), m.automaton.backward.states.len()), 0) }
+    work.epoch += 1
+    work.next.clear()
+    work.pending = false
+}
+
+priv fn Work.without_splits(mut work: Work, m: Machine) {
+    if !work.ordered { return }
+    let many: u64 = 0
+    for i in 0..work.next.len() {
+        let id = work.next[i]
+        if h56m.pattern.automaton.kind_of(m.automaton.onward.states[id.to_u64()]) != h56m.pattern.automaton.SPLIT {
+            work.next[many] = id
+            many += 1
+        }
+    }
+    work.next.truncate(many)
+}
+
+@derive(Copy)
+priv enum Answer { Holds, Fails, Later }
+
+@inline(always)
+priv fn answer(holds: bool) -> Answer { if holds { .Holds } else { .Fails } }
+
+priv fn decided(look: u32, behind: u8, ahead: u8) -> Answer {
+    if look == 0 { return answer(behind == h56m.pattern.automaton.EDGE) }
+    if look == 2 { return answer(behind <= h56m.pattern.automaton.LINE) }
+    if ahead == UNKNOWN { return .Later }
+    if look == 1 { return answer(ahead == h56m.pattern.automaton.EDGE) }
+    if look == 3 { return answer(ahead <= h56m.pattern.automaton.LINE) }
+    let border = (behind == h56m.pattern.automaton.WORD) != (ahead == h56m.pattern.automaton.WORD)
+    answer(border == (look == h56m.pattern.automaton.LOOK_WORD))
+}
+
+@inline(always)
+priv fn Machine.graph(m: Machine, kind: u32) -> view h56m.pattern.automaton.Graph { if kind == REVERSE { m.automaton.backward } else { m.automaton.onward } }
+
+priv fn Machine.opened(m: Machine, mut work: Work, kind: u32, behind: u8, ahead: u8) -> bool {
+    let graph = m.graph(kind)
+    reached(graph.states, mut work, kind, if kind == ANCHORED { graph.entry } else { graph.lead }, behind, ahead)
+}
+
+priv fn reached(states: [u64], mut work: Work, kind: u32, from: u32, behind: u8, ahead: u8) -> bool {
+    let epoch = work.epoch
+    let matched = false
+    let id = from
+    while true {
+        while work.marks[id.to_u64()] != epoch {
+            work.marks[id.to_u64()] = epoch
+            let state = states[id.to_u64()]
+            let step = h56m.pattern.automaton.kind_of(state)
+            if step == h56m.pattern.automaton.BYTE {
+                work.next.push(id)
+                break
+            }
+            if step == h56m.pattern.automaton.MATCH {
+                matched = true
+                if kind == REVERSE { break }
+                work.stack.clear()
+                return true
+            }
+            if step == h56m.pattern.automaton.SPLIT {
+                work.stack.push(h56m.pattern.automaton.payload_of(state))
+                if work.ordered { work.next.push(id) }
+            } else if step == h56m.pattern.automaton.LOOK {
+                work.met = true
+                let found = decided(h56m.pattern.automaton.payload_of(state), behind, ahead)
+                if found is .Later {
+                    work.pending = true
+                    work.next.push(id)
+                }
+                if !(found is .Holds) { break }
+            }
+            id = h56m.pattern.automaton.next_of(state)
+        }
+        let left = work.stack.len()
+        if left == 0 { return matched }
+        id = work.stack[left - 1]
+        work.stack.truncate(left - 1)
+    }
+    matched
+}
+
+@inline(always)
+pub fn Machine.start(m: Machine, mut work: Work, kind: u32, context: u8) -> u32 {
+    let cell = m.cells[(kind * 4 + context.to_u32()).to_u64()].load(.Relaxed)
+    if cell != 0 { cell } else { m.started(mut work, kind, context) }
+}
+
+@inline(never)
+priv fn Machine.started(m: Machine, mut work: Work, kind: u32, context: u8) -> u32 {
+    work.begin(m)
+    work.ordered = kind == ANCHORED
+    let flags = if m.opened(mut work, kind, context, UNKNOWN) { NOW } else { 0 }
+    let cell: u32 = if kind == ANCHORED {
+        m.placed(mut work, kind, context, flags)
+    } else if (kind == EXISTS && flags != 0) || (m.rooted[kind.to_u64()] && work.next.is_empty()) {
+        SPECIAL | flags
+    } else {
+        work.next.clear()
+        work.pending = false
+        m.placed(mut work, kind, context, flags)
+    }
+    if (cell & OFFSET) != HELD { m.cells[(kind * 4 + context.to_u32()).to_u64()].store(cell, .Release) }
+    cell
+}
+
+@inline(never)
+pub fn Machine.advance(m: Machine, mut work: Work, state: u32, class: u32) -> u32 {
+    std.sync.fence(.Acquire)
+    let cells: [Atomic<u32>] = m.cells
+    let count = m.automaton.count.to_u32()
+    let at = cells[(state + count + 1).to_u64()].load(.Relaxed).to_u64()
+    let head = if at == 0 { work.held_head } else { cells[at + 1].load(.Relaxed) }
+    let kind = head & 3
+    let behind = ((head >> 2) & 3).to_u8()
+    let length = (head >> 5).to_u64()
+    work.ordered = kind == ANCHORED
+    let ahead = m.automaton.contexts[class.to_u64()]
+    let implicit = kind != ANCHORED && !(m.rooted[kind.to_u64()] && behind != h56m.pattern.automaton.EDGE)
+    let direct = implicit && (at == 0 || length == 0)
+    let shared: u32 = 0
+    if implicit && !direct {
+        let root = m.start(mut work, kind, behind) & OFFSET
+        if root == HELD || root == 0 {
+            direct = true
+        } else {
+            shared = cells[(root + class).to_u64()].load(.Relaxed)
+            if shared == 0 { shared = m.advance(mut work, root, class) }
+            if (shared & OFFSET) == HELD {
+                direct = true
+                shared = 0
+            } else if kind == EXISTS && ((shared & EARLIER) != 0 || ((shared & NOW) != 0 && (head & PENDING_BIT) == 0)) {
+                cells[(state + class).to_u64()].store(shared, .Release)
+                return shared
+            }
+        }
+    }
+    work.source.clear()
+    if at == 0 {
+        std.mem.swap(mut work.source, mut work.held)
+    } else {
+        unpacked(cells, at + STATE_WORDS, length, mut work.source)
+    }
+    let flags = shared & (NOW | EARLIER)
+    if direct || (head & PENDING_BIT) != 0 {
+        if m.resolved(mut work, kind, behind, ahead, direct) { flags |= EARLIER }
+        std.mem.swap(mut work.source, mut work.next)
+    }
+    if class == count || (kind == EXISTS && flags != 0) {
+        let cell = SPECIAL | flags
+        if at != 0 { cells[(state + class).to_u64()].store(cell, .Release) }
+        return cell
+    }
+    work.begin(m)
+    if m.consumed(mut work, kind, class, ahead) { flags |= NOW }
+    if kind == REVERSE && m.blank { flags |= NOW }
+    if kind == EXISTS && flags != 0 {
+        if at != 0 { cells[(state + class).to_u64()].store(SPECIAL | flags, .Release) }
+        return SPECIAL | flags
+    }
+    if (shared & OFFSET) != 0 { m.merged(mut work, shared & OFFSET) }
+    let cell = m.placed(mut work, kind, ahead, flags)
+    if at != 0 && (cell & OFFSET) != HELD { cells[(state + class).to_u64()].store(cell, .Release) }
+    cell
+}
+
+priv fn Machine.resolved(m: Machine, mut work: Work, kind: u32, behind: u8, ahead: u8, direct: bool) -> bool {
+    work.begin(m)
+    let matched = direct && m.opened(mut work, kind, behind, ahead)
+    if matched && kind == EXISTS { return true }
+    let states: [u64] = m.graph(kind).states
+    for i in 0..work.source.len() {
+        if reached(states, mut work, kind, work.source[i], behind, ahead) {
+            matched = true
+            if kind != REVERSE { break }
+        }
+    }
+    work.without_splits(m)
+    matched
+}
+
+priv fn Machine.consumed(m: Machine, mut work: Work, kind: u32, class: u32, behind: u8) -> bool {
+    let words = m.automaton.words
+    let accept: [u64] = m.automaton.accept.view_of()[class.to_u64() * words..(class.to_u64() + 1) * words]
+    let states: [u64] = m.graph(kind).states
+    let matched = false
+    for i in 0..work.source.len() {
+        let state = states[work.source[i].to_u64()]
+        let set = h56m.pattern.automaton.payload_of(state).to_u64()
+        if (accept[set >> 6] >> (set & 63)) & 1 == 0 { continue }
+        if reached(states, mut work, kind, h56m.pattern.automaton.next_of(state), behind, UNKNOWN) {
+            matched = true
+            if kind != REVERSE { break }
+        }
+    }
+    matched
+}
+
+priv fn Machine.merged(m: Machine, mut work: Work, row: u32) {
+    let cells: [Atomic<u32>] = m.cells
+    let at = cells[row.to_u64() + m.automaton.count + 1].load(.Relaxed).to_u64()
+    let head = cells[at + 1].load(.Relaxed)
+    if (head & PENDING_BIT) != 0 { work.pending = true }
+    work.source.clear()
+    unpacked(cells, at + STATE_WORDS, (head >> 5).to_u64(), mut work.source)
+    for i in 0..work.source.len() {
+        let id = work.source[i]
+        if work.marks[id.to_u64()] != work.epoch {
+            work.marks[id.to_u64()] = work.epoch
+            work.next.push(id)
+        }
+    }
+}
+
+priv fn Work.sort(mut work: Work, states: u64) {
+    let many = work.next.len()
+    let words = states / 64 + 1
+    if many > FEW && many * 8 > words {
+        if work.bits.is_empty() { work.bits = Vec.filled(words, 0) }
+        for id in work.next { work.bits[(id >> 6).to_u64()] |= 1 << (id & 63).to_u64() }
+        work.next.clear()
+        for at in 0..words {
+            let word = work.bits[at]
+            if word == 0 { continue }
+            work.bits[at] = 0
+            while word != 0 {
+                work.next.push(at.to_u32() * 64 + word.trailing_zeros().to_u32())
+                word &= word - 1
+            }
+        }
+        return
+    }
+    if many > FEW {
+        work.next.sort_unstable()
+        return
+    }
+    for i in 1..many {
+        let id = work.next[i]
+        let at = i
+        while at > 0 && work.next[at - 1] > id {
+            work.next[at] = work.next[at - 1]
+            at -= 1
+        }
+        work.next[at] = id
+    }
+}
+
+@overflow(wrap)
+priv fn packed(ids: [u32], mut code: Vec<u32>) {
+    code.clear()
+    let word: u32 = 0
+    let shift: u32 = 0
+    let last = u32.MAX
+    for id in ids {
+        let step = id - last
+        last = id
+        let left = (step << 1) ^ (0 - (step >> 31))
+        while left != 0 {
+            let more = left >> 7
+            word |= ((left & 0x7F) | (if more != 0 { 0x80 } else { 0 })) << shift
+            left = more
+            shift += 8
+            if shift == 32 {
+                code.push(word)
+                word = 0
+                shift = 0
+            }
+        }
+    }
+    if shift > 0 { code.push(word) }
+}
+
+@overflow(wrap)
+priv fn unpacked(cells: [Atomic<u32>], from: u64, words: u64, mut out: Vec<u32>) {
+    let id = u32.MAX
+    let left: u32 = 0
+    let bits: u32 = 0
+    for at in from..from + words {
+        let word = cells[at].load(.Relaxed)
+        for _ in 0..4 {
+            left |= (word & 0x7F) << bits
+            if (word & 0x80) != 0 {
+                bits += 7
+            } else if left != 0 {
+                id += (left >> 1) ^ (0 - (left & 1))
+                out.push(id)
+                left = 0
+                bits = 0
+            }
+            word >>= 8
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn mixed(head: u32, ids: [u32]) -> u32 {
+    let hash: u64 = head.to_u64() * 0x9E37_79B9_7F4A_7C15
+    for id in ids { hash = (hash.rotate_left(5) ^ id.to_u64()) * 0x517C_C1B7_2722_0A95 }
+    (hash >> 32).to_u32()
+}
+
+priv fn Machine.placed(m: Machine, mut work: Work, kind: u32, context: u8, flags: u32) -> u32 {
+    let mark: u32 = if flags != 0 { SPECIAL | flags } else { 0 }
+    let implicit = kind != ANCHORED && !(m.rooted[kind.to_u64()] && context != h56m.pattern.automaton.EDGE)
+    if !work.pending { work.without_splits(m) }
+    if work.next.is_empty() && !implicit { return SPECIAL | flags }
+    if kind != ANCHORED { work.sort(work.marks.len()) }
+    let behind = if work.pending || (implicit && m.keeps[kind.to_u64()]) { context } else { h56m.pattern.automaton.OTHER }
+    packed(work.next, mut work.code)
+    let head = kind | (behind.to_u32() << 2) | (if work.pending { PENDING_BIT } else { 0 }) | (work.code.len().to_u32() << 5)
+    let hash = mixed(head, work.code)
+    let code: [u32] = work.code
+    let row = m.known(hash, head, code)
+    if row == 0 && m.cells[FULL].load(.Relaxed) == 0 { row = m.lock.with_permit(1, { => m.interned(hash, head, code) }) }
+    if row != 0 { return if kind == EXISTS && m.skips && code.is_empty() { SPECIAL | HOME | row } else { mark | row } }
+    work.held_head = head
+    std.mem.swap(mut work.held, mut work.next)
+    mark | HELD
+}
+
+priv const INDEX_BITS: u32 = 24
+
+priv fn Machine.known(m: Machine, hash: u32, head: u32, code: [u32]) -> u32 {
+    let cells: [Atomic<u32>] = m.cells
+    let found = cells[INDEX].load(.Acquire)
+    if found == 0 { return 0 }
+    let index = (found & ((1 << INDEX_BITS) - 1)).to_u64()
+    let mask = (1u64 << (found >> INDEX_BITS).to_u64()) - 1
+    let slot = hash.to_u64() & mask
+    while true {
+        let at = cells[index + slot].load(.Acquire).to_u64()
+        if at == 0 { return 0 }
+        if cells[at].load(.Relaxed) == hash && cells[at + 1].load(.Relaxed) == head {
+            let equal = for i in 0..code.len() {
+                if cells[at + STATE_WORDS + i].load(.Relaxed) != code[i] { break false }
+            } else {
+                true
+            }
+            if equal { return cells[at + 2].load(.Relaxed) }
+        }
+        slot = (slot + 1) & mask
+    }
+    0
+}
+
+priv fn Machine.interned(m: Machine, hash: u32, head: u32, code: [u32]) -> u32 {
+    let row = m.known(hash, head, code)
+    if row != 0 { return row }
+    let cells: [Atomic<u32>] = m.cells
+    let stride = m.automaton.count + 2
+    row = cells[NEXT_ROW].load(.Relaxed)
+    let after = row.to_u64() + stride
+    let end = cells[POOL_END].load(.Relaxed).to_u64()
+    let size = STATE_WORDS + code.len()
+    let many = cells[STATE_COUNT].load(.Relaxed).to_u64() + 1
+    let index = cells[INDEX].load(.Relaxed)
+    let bits = index >> INDEX_BITS
+    let more = if index == 0 { 5 } else if many * 2 > 1u64 << bits.to_u64() { bits + 2 } else { 0 }
+    let room = size + if more != 0 { 1u64 << more.to_u64() } else { 0 }
+    if after + room > end {
+        if after + stride > end || more != 0 { cells[FULL].store(1, .Relaxed) }
+        return 0
+    }
+    let at = end - size
+    cells[POOL_END].store(at.to_u32(), .Relaxed)
+    cells[NEXT_ROW].store(after.to_u32(), .Relaxed)
+    cells[STATE_COUNT].store(many.to_u32(), .Relaxed)
+    cells[at].store(hash, .Relaxed)
+    cells[at + 1].store(head, .Relaxed)
+    cells[at + 2].store(row, .Relaxed)
+    for i in 0..code.len() { cells[at + STATE_WORDS + i].store(code[i], .Relaxed) }
+    cells[row.to_u64() + stride - 1].store(at.to_u32(), .Relaxed)
+    if more != 0 { m.indexed(more) }
+    m.listed(cells[INDEX].load(.Relaxed), at.to_u32())
+    row
+}
+
+priv fn Machine.listed(m: Machine, found: u32, at: u32) {
+    let cells: [Atomic<u32>] = m.cells
+    let index = (found & ((1 << INDEX_BITS) - 1)).to_u64()
+    let mask = (1u64 << (found >> INDEX_BITS).to_u64()) - 1
+    let slot = cells[at.to_u64()].load(.Relaxed).to_u64() & mask
+    while cells[index + slot].load(.Relaxed) != 0 { slot = (slot + 1) & mask }
+    cells[index + slot].store(at, .Release)
+}
+
+priv fn Machine.indexed(m: Machine, bits: u32) {
+    let cells: [Atomic<u32>] = m.cells
+    let old = cells[INDEX].load(.Relaxed)
+    let from = (old & ((1 << INDEX_BITS) - 1)).to_u64()
+    let start = cells[POOL_END].load(.Relaxed) - (1 << bits)
+    let new = start | (bits << INDEX_BITS)
+    cells[POOL_END].store(start, .Relaxed)
+    if old != 0 {
+        for i in from..from + (1u64 << (old >> INDEX_BITS).to_u64()) {
+            let at = cells[i].load(.Relaxed)
+            if at != 0 { m.listed(new, at) }
+        }
+    }
+    cells[INDEX].store(new, .Release)
+}
+
+pub fn Machine.pending(m: Machine, state: u32) -> bool {
+    if !m.automaton.looks { return false }
+    std.sync.fence(.Acquire)
+    let at = m.cells[state.to_u64() + m.automaton.count + 1].load(.Relaxed).to_u64()
+    if at == 0 { return true }
+    let head = m.cells[at + 1].load(.Relaxed)
+    (head & PENDING_BIT) != 0 || m.keeps[(head & 3).to_u64()]
+}

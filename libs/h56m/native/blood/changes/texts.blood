@@ -5,6 +5,9 @@ const BINARY_PROBE: u64 = 8_000
 const JOIN_CHUNK: u64 = 4 * 1_024 * 1_024
 const HELD_CONTENTS: u64 = 4
 const LARGEST_HELD: u64 = 32 * 1_024 * 1_024
+const VALUES_IN_TEXT: u64 = 4
+const VALUES_IN_ADDED_LINES: u64 = 3
+const VALUES_IN_MESSAGE: u64 = 3
 
 struct Held { id: Id, is_used: bool, clock: u64, bytes: Vec<u8> }
 
@@ -13,12 +16,12 @@ struct Contents { reader: Reader, held: Vec<Held>, clock: u64 }
 struct Work { contents: Contents, comparison: Comparison, spans: Vec<Span>, writer: TextWriter }
 
 @derive(Copy)
-struct Piece { change: u32, start: u64, end: u64 }
+pub struct Piece { change: u32, start: u64, end: u64 }
 
-struct Fragment { out: std.bytes.Bytes, pieces: Vec<Piece>, failure: Option<h56m.Refused> }
+pub struct Fragment { out: std.bytes.Bytes, pieces: Vec<Piece>, values: u64, failure: Option<h56m.Refused> }
 
 @derive(Copy)
-struct PieceAt { fragment: u32, start: u64, end: u64, at: u64 }
+pub struct PieceAt { fragment: u32, start: u64, end: u64, at: u64 }
 
 fn Contents.new() -> Contents {
     let held: Vec<Held> = []
@@ -142,7 +145,7 @@ fn Changes.write_change(changes: Changes, objects: Objects, change: Change, mut 
 
 fn Changes.write_batches(changes: Changes, objects: Objects, order: [u32], next: std.sync.Atomic<u64>) -> Fragment needs { std.sys.Fs } {
     let work = Work.new()
-    let fragment = Fragment { out: std.bytes.Bytes.new(), pieces: [], failure: .None }
+    let fragment = Fragment { out: std.bytes.Bytes.new(), pieces: [], values: 0, failure: .None }
     loop {
         let first = next.fetch_add(JOBS_PER_BATCH, .Relaxed)
         if first >= order.len { return fragment }
@@ -155,7 +158,11 @@ fn Changes.write_batches(changes: Changes, objects: Objects, order: [u32], next:
                 next.store(order.len, .Relaxed)
                 return fragment
             }
-            if fragment.out.len() > start { fragment.pieces.push(Piece { change: order[index], start, end: fragment.out.len() }) }
+            if fragment.out.len() > start {
+                fragment.pieces.push(Piece { change: order[index], start, end: fragment.out.len() })
+                fragment.values += VALUES_IN_TEXT + VALUES_IN_ADDED_LINES * work.spans.len()
+                if changes.all[order[index].to_u64()].commit != NO_COMMIT { fragment.values += 1 }
+            }
         }
     }
 }
@@ -180,24 +187,49 @@ fn put_pieces(mut chunk: [u8], chunk_start: u64, fragments: [Fragment], places: 
     }
 }
 
-fn joined(fragments: [Fragment], change_count: u64) -> std.bytes.Bytes needs { std.tasks.Tasks } {
+@derive(Copy)
+pub struct Stretch { first: u64, after: u64, length: u64 }
+
+pub struct Texts { fragments: Vec<Fragment>, places: Vec<PieceAt>, stretches: Vec<Stretch>, values: u64 }
+
+fn Texts.of(move fragments: Vec<Fragment>, change_count: u64, most_bytes: u64) -> Texts {
+    let values: u64 = 1
+    for fragment in fragments { values += fragment.values }
     let by_change: Vec<PieceAt> = Vec.filled(change_count, PieceAt { fragment: 0, start: 0, end: 0, at: 0 })
-    for number in 0..fragments.len { for piece in fragments[number].pieces { by_change[piece.change.to_u64()] = PieceAt { fragment: number.to_u32(), start: piece.start, end: piece.end, at: 0 } } }
+    for number in 0..fragments.len() { for piece in fragments[number].pieces { by_change[piece.change.to_u64()] = PieceAt { fragment: number.to_u32(), start: piece.start, end: piece.end, at: 0 } } }
     let places: Vec<PieceAt> = []
+    let stretches: Vec<Stretch> = []
+    let first: u64 = 0
     let length: u64 = 0
     for place in by_change {
         if place.end == place.start { continue }
+        let size = place.end - place.start
+        if length > 0 && length + size >= most_bytes {
+            stretches.push(Stretch { first, after: places.len(), length })
+            first = places.len()
+            length = 0
+        }
         places.push(PieceAt { fragment: place.fragment, start: place.start, end: place.end, at: length })
-        length += 1 + place.end - place.start
+        length += 1 + size
     }
-    if places.len() == 0 { return std.bytes.Bytes.from_vec(std.bytes.of_str("[]")) }
-    let out = Vec.zeroed_u8(length + 1)
-    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), JOIN_CHUNK, { number, mut chunk => put_pieces(mut chunk, number * JOIN_CHUNK, fragments, places) })
-    out[length] = ']'
+    if places.len() > first { stretches.push(Stretch { first, after: places.len(), length }) }
+    Texts { fragments: move fragments, places: move places, stretches: move stretches, values }
+}
+
+pub fn Texts.count(texts: Texts) -> u64 { texts.stretches.len() }
+
+pub fn Texts.value_count(texts: Texts) -> u64 { texts.values }
+
+pub fn Texts.array(texts: Texts, number: u64) -> std.bytes.Bytes needs { std.tasks.Tasks } {
+    let stretch = texts.stretches[number]
+    let places = texts.places[stretch.first..stretch.after]
+    let out = Vec.zeroed_u8(stretch.length + 1)
+    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), JOIN_CHUNK, { chunk_number, mut chunk => put_pieces(mut chunk, chunk_number * JOIN_CHUNK, texts.fragments, places) })
+    out[stretch.length] = ']'
     std.bytes.Bytes.from_vec(move out)
 }
 
-pub fn Changes.texts(changes: Changes, paths: [str]) -> std.bytes.Bytes needs { std.sys.Fs, std.tasks.Tasks } fails { h56m.Refused } {
+pub fn Changes.texts(changes: Changes, paths: [str]) -> Texts needs { std.sys.Fs, std.tasks.Tasks } fails { h56m.Refused } {
     let maps = map_packs(changes.store)
     defer close_all(move maps)
     let objects = view_objects(changes.store, maps)
@@ -205,16 +237,14 @@ pub fn Changes.texts(changes: Changes, paths: [str]) -> std.bytes.Bytes needs { 
     let next = std.sync.Atomic.new(0u64)
     let fragments = std.tasks.run_workers(workers_for((order.len() + JOBS_PER_BATCH - 1) / JOBS_PER_BATCH), { _worker => changes.write_batches(objects, order, next) })
     for number in 0..fragments.len() { if fragments[number].failure is .Some(refusal) { fail refused(refusal.message) } }
-    joined(fragments, changes.all.len())
+    Texts.of(move fragments, changes.all.len(), h56m.SHEET_BYTES)
 }
 
-pub fn Changes.messages(changes: Changes) -> std.bytes.Bytes needs { std.sys.Fs } fails { h56m.Refused } {
-    let out = std.bytes.Bytes.new()
-    out.push_byte('[')
-    let .Some(commits) = changes.commits else {
-        out.push_byte(']')
-        return out
-    }
+pub fn Changes.message_value_count(changes: Changes) -> u64 { 1 + VALUES_IN_MESSAGE * (if changes.commits is .Some(commits) { commits.len() } else { 0 }) }
+
+pub fn Changes.messages(changes: Changes) -> Vec<std.bytes.Bytes> needs { std.sys.Fs } fails { h56m.Refused } {
+    let sheets: Vec<std.bytes.Bytes> = []
+    let .Some(commits) = changes.commits else { return sheets }
     let maps = map_packs(changes.store)
     defer close_all(move maps)
     let objects = view_objects(changes.store, maps)
@@ -222,16 +252,24 @@ pub fn Changes.messages(changes: Changes) -> std.bytes.Bytes needs { std.sys.Fs 
     let writer = TextWriter.new()
     let data: Vec<u8> = []
     let parents: Vec<Id> = []
+    let out = std.bytes.Bytes.new()
     for commit in commits {
         let _kind = reader.read(objects, commit, mut data)?
         let message = message_of(data, mut parents)?
-        if out.len() > 1 { out.push_byte(',') }
+        out.push_byte(if out.len() > 0 { ',' } else { '[' })
         out.push_bytes("{\"commit\":\"")
         commit.write_hex(mut out)
         out.push_bytes("\",\"text\":")
         writer.write(message, mut out)
         out.push_byte('}')
+        if out.len() >= h56m.SHEET_BYTES {
+            out.push_byte(']')
+            sheets.push(std.mem.replace(mut out, std.bytes.Bytes.new()))
+        }
     }
-    out.push_byte(']')
-    out
+    if out.len() > 0 {
+        out.push_byte(']')
+        sheets.push(move out)
+    }
+    sheets
 }

@@ -10,10 +10,10 @@ test "history covers only commits after the base" {
         let changes = Changes.read(root, after(base))?
         assert changes.paths() == ["new.ts"]
         assert changes.commit_count() == .Some(1)
-        let texts = lossy(changes.texts(changes.paths())?)
+        let texts = lossy(one_array(changes.texts(changes.paths())?))
         assert texts == "[{\"added\":[[1,1]],\"commit\":\"$head\",\"path\":\"new.ts\",\"text\":${std.json.encode(declared("u"))}}]"
         let none = changes.texts(["old.ts"])?
-        assert lossy(none) == "[]"
+        assert none.count() == 0
     }
 }
 
@@ -27,7 +27,7 @@ test "staged reads the index" {
         let _added = git(root, ["add", "staged.ts"])?
         let changes = Changes.read(root, STAGED)?
         assert changes.commit_count() == .None
-        let texts = lossy(changes.texts(changes.paths())?)
+        let texts = lossy(one_array(changes.texts(changes.paths())?))
         assert texts == "[{\"added\":[[1,1]],\"path\":\"staged.ts\",\"text\":${std.json.encode(declared("s"))}}]"
     }
 }
@@ -153,9 +153,9 @@ test "a message is read in any encoding and only commits have one" {
         let _committed = git(root, ["-c", "i18n.commitEncoding=ISO-8859-1", "commit", "-q", "--allow-empty", "-F", "message"])?
         let head = git(root, ["rev-parse", "HEAD"])?
         let messages = Changes.read(root, after(base))?.messages()?
-        assert lossy(messages) == "[{\"commit\":\"$head\",\"text\":\"caf\u{fffd}\\n\\nbody\\n\"}]"
+        assert lossy(one_sheet(messages)) == "[{\"commit\":\"$head\",\"text\":\"caf\u{fffd}\\n\\nbody\\n\"}]"
         let none = Changes.read(root, STAGED)?.messages()?
-        assert lossy(none) == "[]"
+        assert none.is_empty()
     }
 }
 

@@ -1,0 +1,124 @@
+namespace h56m.pattern
+
+priv const KEY_BITS: u64 = 44
+
+priv const RESTORE: u64 = 0x8000_0000_0000_0000
+
+@overflow(wrap)
+priv fn slot_of(key: u64, size: u64) -> u64 { ((key * 0x9E37_79B9_7F4A_7C15) >> 20) & (size - 1) }
+
+priv fn renewed(mut scratch: Scratch) {
+    scratch.stack.clear()
+    scratch.many = 0
+    scratch.epoch += 1
+    if scratch.visited.is_empty() || scratch.epoch == 1 << (64 - KEY_BITS) {
+        scratch.epoch = 1
+        scratch.visited = Vec.filled(1024, 0)
+    }
+}
+
+priv fn first_visit(mut scratch: Scratch, key: u64) -> bool {
+    let tag = (scratch.epoch << KEY_BITS) | key
+    let mask = scratch.visited.len() - 1
+    let slot = slot_of(key, mask + 1)
+    while true {
+        let found = scratch.visited[slot]
+        if found == tag { return false }
+        if found >> KEY_BITS != scratch.epoch { break }
+        slot = (slot + 1) & mask
+    }
+    scratch.visited[slot] = tag
+    scratch.many += 1
+    if scratch.many * 2 > mask + 1 { widened(mut scratch) }
+    true
+}
+
+priv fn widened(mut scratch: Scratch) {
+    let size = scratch.visited.len() * 4
+    let wider: Vec<u64> = Vec.filled(size, 0)
+    for tag in scratch.visited {
+        if tag >> KEY_BITS != scratch.epoch { continue }
+        let slot = slot_of(tag & ((1 << KEY_BITS) - 1), size)
+        while wider[slot] != 0 { slot = (slot + 1) & (size - 1) }
+        wider[slot] = tag
+    }
+    scratch.visited = move wider
+}
+
+priv fn word_at(text: [u8], at: u64) -> bool {
+    if at >= text.len() { return false }
+    let byte = text[at]
+    (byte >= '0' && byte <= '9') || (byte >= 'A' && byte <= 'Z') || byte == '_' || (byte >= 'a' && byte <= 'z')
+}
+
+priv fn holds(look: u32, text: [u8], at: u64) -> bool {
+    match look {
+        0 => at == 0,
+        1 => at == text.len(),
+        2 => at == 0 || text[at - 1] == '\n',
+        3 => at == text.len() || text[at] == '\n',
+        _ => ((at > 0 && word_at(text, at - 1)) != word_at(text, at)) == (look == h56m.pattern.automaton.LOOK_WORD),
+    }
+}
+
+pub fn Matcher.groups(matcher: Matcher, text: [u8], start: u64, end: u64, mut scratch: Scratch) -> Groups {
+    let slots: Vec<u64> = Vec.filled(2 * matcher.machine.automaton.groups, NONE)
+    slots[0] = start
+    slots[1] = end
+    if slots.len() > 2 && start <= end && end <= text.len() { walked(matcher.machine.automaton, text, start, end, mut slots, mut scratch) }
+    Groups { slots: move slots }
+}
+
+priv fn walked(automaton: h56m.pattern.automaton.Automaton, text: [u8], start: u64, end: u64, mut slots: Vec<u64>, mut scratch: Scratch) {
+    let states: [u64] = automaton.onward.states
+    let many = states.len()
+    renewed(mut scratch)
+    let id = automaton.onward.entry.to_u64()
+    let at = start
+    while true {
+        let state = states[id]
+        let kind = h56m.pattern.automaton.kind_of(state)
+        let alive = true
+        if kind == h56m.pattern.automaton.BYTE {
+            alive = at < end && accepts(automaton, h56m.pattern.automaton.payload_of(state), text[at])
+            at += 1
+        } else if kind == h56m.pattern.automaton.SPLIT {
+            alive = first_visit(mut scratch, (at - start) * many + id)
+            if alive {
+                scratch.stack.push(h56m.pattern.automaton.payload_of(state).to_u64())
+                scratch.stack.push(at)
+            }
+        } else if kind == h56m.pattern.automaton.SAVE {
+            let slot = h56m.pattern.automaton.payload_of(state).to_u64()
+            scratch.stack.push(RESTORE | slot)
+            scratch.stack.push(slots[slot])
+            slots[slot] = at
+        } else if kind == h56m.pattern.automaton.LOOK {
+            alive = holds(h56m.pattern.automaton.payload_of(state), text, at)
+        } else {
+            if at == end { return }
+            alive = false
+        }
+        id = h56m.pattern.automaton.next_of(state).to_u64()
+        while !alive {
+            let left = scratch.stack.len()
+            if left == 0 { return }
+            let entry = scratch.stack[left - 2]
+            let value = scratch.stack[left - 1]
+            scratch.stack.truncate(left - 2)
+            if entry >= RESTORE {
+                slots[entry ^ RESTORE] = value
+            } else {
+                id = entry
+                at = value
+                alive = true
+            }
+        }
+    }
+}
+
+@inline(always)
+priv fn accepts(automaton: h56m.pattern.automaton.Automaton, set: u32, byte: u8) -> bool {
+    let class = automaton.classes[byte.to_u64()].to_u64()
+    (automaton.accept[class * automaton.words + (set >> 6).to_u64()] >> (set & 63)) & 1 == 1
+}

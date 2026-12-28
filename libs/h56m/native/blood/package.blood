@@ -4,7 +4,6 @@ Package {
     caps: [.Clock, .Env, .Fs, .Process, .Scheduler]
     test_caps: [.Clock, .Env, .Fs, .Process, .Scheduler]
     deps: [
-        Dep { name: "git", source: .Blood, caps: [.Env, .Fs] }
         Dep { name: "regex", source: .Blood, caps: [] }
         Dep { name: "toml", source: .Blood, caps: [] }
     ]

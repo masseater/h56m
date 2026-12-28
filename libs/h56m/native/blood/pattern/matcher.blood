@@ -1,31 +1,207 @@
 namespace h56m.pattern
 
-pub struct Matcher { size: u64 }
+pub struct Matcher { machine: h56m.pattern.machine.Machine }
 
-pub struct Scratch { stack: Vec<u64> }
+pub struct Scratch { stack: Vec<u64>, visited: Vec<u64>, epoch: u64, many: u64 }
 
 pub struct Groups { slots: Vec<u64> }
 
 pub const NONE: u64 = 0xFFFF_FFFF_FFFF_FFFF
 
-pub fn Scratch.new() -> Scratch { Scratch { stack: [] } }
+pub fn Scratch.new() -> Scratch { Scratch { stack: [], visited: [], epoch: 0, many: 0 } }
 
 pub fn Groups.count(groups: Groups) -> u64 { groups.slots.len() / 2 }
 
-pub fn Groups.at(groups: Groups, index: u64) -> Option<(u64, u64)> { .None }
+pub fn Groups.at(groups: Groups, index: u64) -> Option<(u64, u64)> {
+    if index >= groups.slots.len() / 2 { return .None }
+    let start = groups.slots[2 * index]
+    let end = groups.slots[2 * index + 1]
+    if start == NONE || end == NONE { return .None }
+    .Some((start, end))
+}
 
-pub fn Matcher.new(node: Node) -> Matcher fails { h56m.Refused } { fail h56m.Refused { message: "" } }
+pub fn Matcher.new(node: Node) -> Matcher fails { h56m.Refused } {
+    h56m.pattern.limit.checked(node)?
+    Matcher { machine: h56m.pattern.machine.Machine.new(node) }
+}
 
-pub fn Matcher.any_of(sources: [str]) -> Matcher fails { h56m.Refused } { fail h56m.Refused { message: "" } }
+pub fn Matcher.any_of(sources: [str]) -> Matcher fails { h56m.Refused } {
+    let nodes: Vec<Node> = Vec.with_capacity(sources.len())
+    for source in sources { nodes.push(parse(source)?) }
+    Matcher.new(without_groups(h56m.pattern.syntax.either(move nodes)))?
+}
 
-pub fn Matcher.name(matcher: Matcher, group: u64) -> Option<view str> { .None }
+pub fn Matcher.name(matcher: Matcher, group: u64) -> Option<view str> {
+    if group >= matcher.machine.automaton.names.len() { return .None }
+    match matcher.machine.automaton.names[group] {
+        .Some(name) => .Some(name),
+        .None => .None,
+    }
+}
 
-pub fn Matcher.is_match(matcher: Matcher, text: [u8], start: u64, end: u64) -> bool { false }
+pub fn Matcher.is_match(matcher: Matcher, text: [u8], start: u64, end: u64) -> bool {
+    if start > end || end > text.len() { return false }
+    let work = h56m.pattern.machine.Work.new()
+    let from = start
+    while true {
+        let found = first_end(matcher.machine, mut work, text, from, end)
+        if found == NONE { return false }
+        if !matcher.machine.automaton.has_empty || is_border(text, found) { return true }
+        from += 1
+        if from > end { return false }
+    }
+    false
+}
 
-pub fn Matcher.end_of_match(matcher: Matcher, text: [u8], start: u64) -> Option<u64> { .None }
+pub fn Matcher.end_of_match(matcher: Matcher, text: [u8], start: u64) -> Option<u64> {
+    if start > text.len() { return .None }
+    let work = h56m.pattern.machine.Work.new()
+    let found = preferred_end(matcher.machine, mut work, text, start)
+    if found == NONE || (matcher.machine.automaton.has_empty && !is_border(text, found)) { return .None }
+    .Some(found)
+}
 
-pub fn Matcher.starts(matcher: Matcher, text: [u8], start: u64, end: u64, mut out: Vec<u64>) { }
+pub fn Matcher.starts(matcher: Matcher, text: [u8], start: u64, end: u64, mut out: Vec<u64>) {
+    if start > end || end > text.len() { return }
+    let work = h56m.pattern.machine.Work.new()
+    let known = out.len()
+    let _ = all_starts(matcher.machine, mut work, text, start, end, true, mut out)
+    let low = known
+    let high = out.len()
+    while low + 1 < high {
+        high -= 1
+        let held = out[low]
+        out[low] = out[high]
+        out[high] = held
+        low += 1
+    }
+}
 
-pub fn Matcher.find(matcher: Matcher, text: [u8]) -> Option<(u64, u64)> { .None }
+pub fn Matcher.find(matcher: Matcher, text: [u8]) -> Option<(u64, u64)> {
+    let work = h56m.pattern.machine.Work.new()
+    let unused: Vec<u64> = []
+    let start = all_starts(matcher.machine, mut work, text, 0, text.len(), false, mut unused)
+    if start == NONE { return .None }
+    match matcher.end_of_match(text, start) {
+        .Some(end) => .Some((start, end)),
+        .None => .None,
+    }
+}
 
-pub fn Matcher.groups(matcher: Matcher, text: [u8], start: u64, end: u64, mut scratch: Scratch) -> Groups { Groups { slots: [start, end] } }
+priv fn is_border(text: [u8], at: u64) -> bool { at >= text.len() || (text[at] & 0xC0) != 0x80 }
+
+@inline(always)
+priv fn context_at(m: h56m.pattern.machine.Machine, text: [u8], at: u64) -> u8 {
+    m.automaton.contexts[m.automaton.classes[text[at].to_u64()].to_u64()]
+}
+
+@inline(always)
+priv fn step(m: h56m.pattern.machine.Machine, mut work: h56m.pattern.machine.Work, state: u32, class: u32) -> u32 {
+    let cell = m.cells[state.to_u64() + class.to_u64()].load(.Relaxed)
+    if cell != 0 { cell } else { m.advance(mut work, state, class) }
+}
+
+priv fn first_end(m: h56m.pattern.machine.Machine, mut work: h56m.pattern.machine.Work, text: [u8], start: u64, end: u64) -> u64 {
+    let next = started(m, mut work, h56m.pattern.machine.EXISTS, text, start)
+    if (next & h56m.pattern.machine.NOW) != 0 { return start }
+    if next == h56m.pattern.machine.SPECIAL { return NONE }
+    let cells: [Atomic<u32>] = m.cells
+    let window = text[..end]
+    let state = next & h56m.pattern.machine.OFFSET
+    let at = start
+    while true {
+        if next >= h56m.pattern.machine.SPECIAL {
+            if (next & h56m.pattern.machine.HOME) == 0 {
+                if (next & h56m.pattern.machine.EARLIER) != 0 { return at - 1 }
+                return if (next & h56m.pattern.machine.NOW) != 0 { at } else { NONE }
+            }
+            let found = m.first.find_first(window, at) ?? NONE
+            if found == NONE { return NONE }
+            if found > at {
+                at = found
+                next = started(m, mut work, h56m.pattern.machine.EXISTS, text, at)
+            }
+        }
+        state = next & h56m.pattern.machine.OFFSET
+        if at == end { break }
+        let class = m.automaton.classes[text[at].to_u64()].to_u32()
+        next = cells[state.to_u64() + class.to_u64()].load(.Relaxed)
+        if next == 0 { next = m.advance(mut work, state, class) }
+        at += 1
+    }
+    if m.pending(state) {
+        let class = if end < text.len() { m.automaton.classes[text[end].to_u64()].to_u32() } else { m.automaton.count.to_u32() }
+        next = step(m, mut work, state, class)
+        if next >= h56m.pattern.machine.SPECIAL && (next & h56m.pattern.machine.EARLIER) != 0 { return end }
+    }
+    NONE
+}
+
+priv fn started(m: h56m.pattern.machine.Machine, mut work: h56m.pattern.machine.Work, kind: u32, text: [u8], at: u64) -> u32 {
+    m.start(mut work, kind, if at == 0 { h56m.pattern.automaton.EDGE } else { context_at(m, text, at - 1) })
+}
+
+priv fn preferred_end(m: h56m.pattern.machine.Machine, mut work: h56m.pattern.machine.Work, text: [u8], start: u64) -> u64 {
+    let context = if start == 0 { h56m.pattern.automaton.EDGE } else { context_at(m, text, start - 1) }
+    let cell = m.start(mut work, h56m.pattern.machine.ANCHORED, context)
+    let last = if (cell & (h56m.pattern.machine.SPECIAL | h56m.pattern.machine.NOW)) == h56m.pattern.machine.SPECIAL | h56m.pattern.machine.NOW { start } else { NONE }
+    let cells: [Atomic<u32>] = m.cells
+    let state = cell & h56m.pattern.machine.OFFSET
+    if state == 0 { return last }
+    let at = start
+    while at < text.len() {
+        let class = m.automaton.classes[text[at].to_u64()].to_u32()
+        let next = cells[state.to_u64() + class.to_u64()].load(.Relaxed)
+        if next == 0 { next = m.advance(mut work, state, class) }
+        if next >= h56m.pattern.machine.SPECIAL {
+            if (next & h56m.pattern.machine.EARLIER) != 0 { last = at }
+            if (next & h56m.pattern.machine.NOW) != 0 { last = at + 1 }
+            next &= h56m.pattern.machine.OFFSET
+            if next == 0 { return last }
+        }
+        state = next
+        at += 1
+    }
+    if m.pending(state) {
+        let next = step(m, mut work, state, m.automaton.count.to_u32())
+        if (next & h56m.pattern.machine.EARLIER) != 0 { last = text.len() }
+    }
+    last
+}
+
+priv fn all_starts(m: h56m.pattern.machine.Machine, mut work: h56m.pattern.machine.Work, text: [u8], start: u64, end: u64, keep: bool, mut out: Vec<u64>) -> u64 {
+    let context = if end == text.len() { h56m.pattern.automaton.EDGE } else { context_at(m, text, end) }
+    let cell = m.start(mut work, h56m.pattern.machine.REVERSE, context)
+    let least = NONE
+    if cell >= h56m.pattern.machine.SPECIAL && (cell & h56m.pattern.machine.NOW) != 0 { least = noted(m, text, end, keep, least, mut out) }
+    let cells: [Atomic<u32>] = m.cells
+    let state = cell & h56m.pattern.machine.OFFSET
+    if state == 0 { return least }
+    let at = end
+    while at > start {
+        let class = m.automaton.classes[text[at - 1].to_u64()].to_u32()
+        let next = cells[state.to_u64() + class.to_u64()].load(.Relaxed)
+        if next == 0 { next = m.advance(mut work, state, class) }
+        if next >= h56m.pattern.machine.SPECIAL {
+            if (next & h56m.pattern.machine.EARLIER) != 0 { least = noted(m, text, at, keep, least, mut out) }
+            if (next & h56m.pattern.machine.NOW) != 0 { least = noted(m, text, at - 1, keep, least, mut out) }
+            next &= h56m.pattern.machine.OFFSET
+            if next == 0 { return least }
+        }
+        state = next
+        at -= 1
+    }
+    if m.pending(state) {
+        let class = if start > 0 { m.automaton.classes[text[start - 1].to_u64()].to_u32() } else { m.automaton.count.to_u32() }
+        let next = step(m, mut work, state, class)
+        if next >= h56m.pattern.machine.SPECIAL && (next & h56m.pattern.machine.EARLIER) != 0 { least = noted(m, text, start, keep, least, mut out) }
+    }
+    least
+}
+
+@inline(always)
+priv fn noted(m: h56m.pattern.machine.Machine, text: [u8], at: u64, keep: bool, least: u64, mut out: Vec<u64>) -> u64 {
+    if at == least || (m.automaton.has_empty && !is_border(text, at)) { return least }
+    if keep { out.push(at) }
+    at
+}

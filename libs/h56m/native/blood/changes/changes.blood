@@ -20,7 +20,7 @@ fn read_source(source: [u8]) -> Source fails { h56m.Refused } {
         let kind = cursor.field("type")?.as_str()?
         if kind == "staged" { return .Staged }
         if kind == "history" { return .History { base: cursor.opt_str("base")?, head: cursor.field("head")?.as_str()? } }
-        fail unreadable("unknown variant `$kind`, expected `history` or `staged`")
+        fail refused("unknown variant `$kind`, expected `history` or `staged`")
     } catch {
         h56m.Refused { message } => fail refused(message)
         bad => fail unreadable(bad.format_in(source))

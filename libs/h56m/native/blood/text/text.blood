@@ -1,5 +1,9 @@
 namespace h56m.text
 
+priv const LONGEST_WORD: u64 = 14
+
+priv const SHORT_SECRET: u64 = 20
+
 pub extern service TableData {
     fn ranks(mut out: [u8]) -> u64 = "h56m_ranks"
     fn words(mut out: [u8]) -> u64 = "h56m_words"
@@ -7,32 +11,87 @@ pub extern service TableData {
 
 pub struct Tables { ranks: Vec<u8>, words: Vec<u8> }
 
-pub fn Tables.load() -> Tables needs { TableData } { Tables { ranks: [], words: [] } }
+pub fn Tables.load() -> Tables needs { TableData } {
+    let none: [u8; 0] = []
+    let ranks_size = TableData.ranks(mut none)
+    let words_size = TableData.words(mut none)
+    let ranks = std.bytes.Bytes.zeroed(ranks_size)
+    let words = std.bytes.Bytes.zeroed(words_size)
+    assert TableData.ranks(mut ranks.slice_mut(0, ranks_size)) == ranks_size
+    assert TableData.words(mut words.slice_mut(0, words_size)) == words_size
+    Tables { ranks: ranks.into_vec(), words: words.into_vec() }
+}
 
-pub fn entropy(text: [u8]) -> f64 { 0.0 }
+priv fn broken_short(secret: [u8]) -> bool {
+    if secret.len() >= SHORT_SECRET {
+        return false
+    }
+    for byte in secret {
+        if byte == '\n' || byte == '\r' {
+            return true
+        }
+    }
+    false
+}
 
-pub fn letter_entropy(text: str) -> f64 { 0.0 }
+priv fn without_breaks(secret: [u8]) -> Vec<u8> {
+    let kept: Vec<u8> = Vec.with_capacity(secret.len())
+    for byte in secret {
+        if byte != '\n' && byte != '\r' {
+            kept.push(byte)
+        }
+    }
+    kept
+}
 
-pub fn decimal(number: f64) -> str { "" }
+priv fn ratio_of(tables: Tables, analyzed: [u8]) -> Option<f64> {
+    let tokens: u64 = if std.bytes.is_valid_utf8(analyzed) {
+        count_tokens(tables.ranks, analyzed)
+    } else {
+        let replaced = decoded(analyzed)
+        count_tokens(tables.ranks, replaced)
+    }
+    if tokens > 0 { .Some(analyzed.len().to_f64() / tokens.to_f64()) } else { .None }
+}
 
-pub fn decoded(text: [u8]) -> str { "" }
+pub fn token_ratio(tables: Tables, secret: [u8]) -> f64 {
+    if broken_short(secret) {
+        let kept = without_breaks(secret)
+        ratio_of(tables, kept) ?? 0.0
+    } else {
+        ratio_of(tables, secret) ?? 0.0
+    }
+}
 
-pub fn source_offset(text: [u8], at: u64) -> u64 { at }
+priv fn contains_word(words: [u8], text: [u8], shortest: u64) -> bool {
+    let lowercase = lower(text)
+    let bytes: [u8] = lowercase
+    for start in 0..bytes.len() {
+        let hash = hash_start()
+        let last = std.num.min(bytes.len(), start + LONGEST_WORD)
+        for at in start..last {
+            hash = mixed(hash, bytes[at])
+            if at + 1 - start >= shortest && lookup(words, bytes[start..at + 1], hash).is_some() {
+                return true
+            }
+        }
+    }
+    false
+}
 
-pub fn length(text: [u8]) -> u64 { 0 }
+priv fn inefficient(tables: Tables, analyzed: [u8]) -> bool {
+    let .Some(ratio) = ratio_of(tables, analyzed) else { return false }
+    if ratio >= 2.5 || contains_word(tables.words, analyzed, 5) {
+        return true
+    }
+    ratio >= 2.1 && analyzed.len() < 12 && contains_word(tables.words, analyzed, 4)
+}
 
-pub fn lower(text: [u8]) -> str { "" }
-
-pub fn upper(text: [u8]) -> str { "" }
-
-pub fn trim(text: [u8]) -> [u8] { text }
-
-pub fn split(text: [u8], separator: [u8]) -> Vec<Vec<u8>> { [] }
-
-pub fn replace(text: [u8], from_text: [u8], to_text: [u8], times: i64) -> Vec<u8> { [] }
-
-pub fn from_base64(text: [u8]) -> Vec<u8> fails { h56m.Refused } { fail h56m.Refused { message: "" } }
-
-pub fn token_ratio(tables: Tables, secret: [u8]) -> f64 { 0.0 }
-
-pub fn fails_token_efficiency(tables: Tables, secret: [u8]) -> bool { false }
+pub fn fails_token_efficiency(tables: Tables, secret: [u8]) -> bool {
+    if broken_short(secret) {
+        let kept = without_breaks(secret)
+        inefficient(tables, kept)
+    } else {
+        inefficient(tables, secret)
+    }
+}

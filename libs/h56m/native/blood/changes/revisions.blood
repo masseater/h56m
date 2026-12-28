@@ -107,12 +107,14 @@ fn Resolver.ancestor(mut resolver: Resolver, repository: Repository, objects: Ob
     let start = resolver.peel(repository, objects, id, .Some(.Commit))?
     let at = resolver.commits.number_of(start)
     let walked: u64 = 0
+    let seen: Vec<u8> = []
+    let _start = is_first_visit(mut seen, at)
     loop {
         let state = resolver.commits.load(objects, mut resolver.reader, at)?
         let parents = resolver.commits.parents_of(at)
         let is_readable = state != LACKING && (state < BROKEN || parents.len > 0)
         if is_readable && walked == distance { return resolver.commits.ids[at.to_u64()] }
-        if !is_readable || parents.len == 0 || resolver.is_root(at) {
+        if !is_readable || parents.len == 0 || resolver.is_root(at) || !is_first_visit(mut seen, parents[0]) {
             fail refused("Commit ${short_id(repository, objects, start)} has $walked ancestors along the first parent and ancestor number $distance is out of range")
         }
         at = parents[0]

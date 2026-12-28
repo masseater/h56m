@@ -1,0 +1,323 @@
+namespace h56m.text
+
+priv const NOT_BASE64: u8 = 0xff
+
+pub fn decimal(number: f64) -> str {
+    if number != number {
+        return "NaN"
+    }
+    if number > std.f64.MAX {
+        return "+Inf"
+    }
+    if number < -std.f64.MAX {
+        return "-Inf"
+    }
+    let shortest: str = ""
+    shortest.push_f64_shortest_compact(number)
+    let written: [u8] = shortest
+    let value: u64 = 0
+    let exponent: i64 = 0
+    let fraction: i64 = 0
+    let after_point = false
+    let at: u64 = 0
+    while at < written.len() {
+        let byte = written[at]
+        at += 1
+        if byte == 'e' {
+            exponent = signed(written[at..written.len()])
+            break
+        }
+        if byte == '.' {
+            after_point = true
+        } else if byte != '-' {
+            value = value * 10 + (byte - '0').to_u64()
+            if after_point {
+                fraction += 1
+            }
+        }
+    }
+    if value == 0 {
+        return shortest
+    }
+    let last = exponent - fraction
+    while value % 10 == 0 {
+        value /= 10
+        last += 1
+    }
+    if halfway_above(number, value, last) {
+        let raised = value + 1
+        let rounded_up = rendered(number < 0.0, raised, last)
+        if (std.num.parse_f64(rounded_up) catch { std.Malformed => 0.0 }) == number {
+            return rounded_up
+        }
+    }
+    rendered(number < 0.0, value, last)
+}
+
+priv fn halfway_above(number: f64, value: u64, last: i64) -> bool {
+    let bits = number.to_bits()
+    let biased = (bits >> 52) & 0x7ff
+    let stored = bits & 0x000f_ffff_ffff_ffff
+    let mantissa: u64 = if biased == 0 { stored } else { stored | 0x0010_0000_0000_0000 }
+    let zeros = mantissa.trailing_zeros()
+    let odd = mantissa >> zeros
+    let power: i64 = std.num.max(biased, 1).to_i64() - 1075 + zeros.to_i64()
+    if power != last - 1 || power > 27 || power < -27 {
+        return false
+    }
+    let middle = value * 10 + 5
+    let fives: u64 = if power < 0 { (-power).to_u64() } else { power.to_u64() }
+    let product: u64 = if power < 0 { odd } else { middle }
+    let wanted: u64 = if power < 0 { middle } else { odd }
+    for step in 0..fives {
+        if product > wanted / 5 {
+            return false
+        }
+        product *= 5
+    }
+    product == wanted
+}
+
+priv fn rendered(negative: bool, value: u64, last: i64) -> str {
+    let whole = value
+    let place = last
+    while whole % 10 == 0 {
+        whole /= 10
+        place += 1
+    }
+    let text: str = ""
+    std.text.push_u64(mut text, whole)
+    let digits: [u8] = text
+    let count = digits.len().to_i64()
+    let exponent = place + count - 1
+    let out = std.bytes.Bytes.new()
+    if negative {
+        out.push_byte('-')
+    }
+    if exponent >= -4 && exponent < 0 {
+        out.push_str("0.")
+        for index in 1..(-exponent).to_u64() {
+            out.push_byte('0')
+        }
+        out.push_bytes(digits)
+    } else if exponent >= 0 && exponent < 6 {
+        for index in 0..digits.len() {
+            if index.to_i64() == exponent + 1 {
+                out.push_byte('.')
+            }
+            out.push_byte(digits[index])
+        }
+        for index in count..exponent + 1 {
+            out.push_byte('0')
+        }
+    } else {
+        out.push_byte(digits[0])
+        if digits.len() > 1 {
+            out.push_byte('.')
+            out.push_bytes(digits[1..digits.len()])
+        }
+        out.push_byte('e')
+        out.push_byte(if exponent < 0 { '-' } else { '+' })
+        let size: u64 = if exponent < 0 { (-exponent).to_u64() } else { exponent.to_u64() }
+        if size < 10 {
+            out.push_byte('0')
+        }
+        out.push_u64(size)
+    }
+    out.into_str_lossy()
+}
+
+priv fn signed(written: [u8]) -> i64 {
+    let value: i64 = 0
+    let negative = false
+    for byte in written {
+        if byte == '-' {
+            negative = true
+        } else if byte != '+' {
+            value = value * 10 + (byte - '0').to_i64()
+        }
+    }
+    if negative { -value } else { value }
+}
+
+priv fn lower_scalar(scalar: u32) -> u32 {
+    std.text.lower_char(std.text.Char(scalar))
+}
+
+priv fn upper_scalar(scalar: u32) -> u32 {
+    std.text.upper_char(std.text.Char(scalar))
+}
+
+pub fn lower(text: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let at: u64 = 0
+    while at < text.len() {
+        let byte = text[at]
+        if byte < 0x80 {
+            out.push_byte(if byte >= 'A' && byte <= 'Z' { byte + 32 } else { byte })
+            at += 1
+        } else {
+            let rune = rune_at(text, at)
+            out.push_scalar(lower_scalar(rune.scalar))
+            at += rune.width
+        }
+    }
+    out.into_str_lossy()
+}
+
+pub fn upper(text: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let at: u64 = 0
+    while at < text.len() {
+        let byte = text[at]
+        if byte < 0x80 {
+            out.push_byte(if byte >= 'a' && byte <= 'z' { byte - 32 } else { byte })
+            at += 1
+        } else {
+            let rune = rune_at(text, at)
+            out.push_scalar(upper_scalar(rune.scalar))
+            at += rune.width
+        }
+    }
+    out.into_str_lossy()
+}
+
+fn is_white_space(scalar: u32) -> bool {
+    if scalar < 0x85 {
+        scalar == 0x20 || (scalar >= 0x09 && scalar <= 0x0d)
+    } else {
+        scalar == 0x85 || scalar == 0xa0 || scalar == 0x1680 || (scalar >= 0x2000 && scalar <= 0x200a)
+            || scalar == 0x2028 || scalar == 0x2029 || scalar == 0x202f || scalar == 0x205f || scalar == 0x3000
+    }
+}
+
+pub fn trim(text: [u8]) -> [u8] {
+    let at: u64 = 0
+    let start: Option<u64> = .None
+    let end: u64 = 0
+    while at < text.len() {
+        let rune = rune_at(text, at)
+        if !is_white_space(rune.scalar) {
+            if start.is_none() {
+                start = .Some(at)
+            }
+            end = at + rune.width
+        }
+        at += rune.width
+    }
+    text[(start ?? end)..end]
+}
+
+pub fn split(text: [u8], separator: [u8]) -> Vec<Vec<u8>> {
+    let parts: Vec<Vec<u8>> = []
+    if separator.is_empty() {
+        let at: u64 = 0
+        while at < text.len() {
+            let width = rune_at(text, at).width
+            parts.push(text[at..at + width].to_vec())
+            at += width
+        }
+        return parts
+    }
+    let from: u64 = 0
+    loop {
+        let at = std.bytes.find(text, from, text.len(), separator)
+        if at == text.len() {
+            break
+        }
+        parts.push(text[from..at].to_vec())
+        from = at + separator.len()
+    }
+    parts.push(text[from..text.len()].to_vec())
+    parts
+}
+
+pub fn replace(text: [u8], from_text: [u8], to_text: [u8], times: i64) -> Vec<u8> {
+    let left: u64 = if times < 0 { std.u64.MAX } else { times.to_u64() }
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    if from_text.is_empty() {
+        let at: u64 = 0
+        if left > 0 {
+            out.push_bytes(to_text)
+            left -= 1
+        }
+        while at < text.len() {
+            let width = rune_at(text, at).width
+            out.push_bytes(text[at..at + width])
+            at += width
+            if left > 0 {
+                out.push_bytes(to_text)
+                left -= 1
+            }
+        }
+        return out.into_vec()
+    }
+    let done: u64 = 0
+    while left > 0 {
+        let at = std.bytes.find(text, done, text.len(), from_text)
+        if at == text.len() {
+            break
+        }
+        out.push_bytes(text[done..at])
+        out.push_bytes(to_text)
+        done = at + from_text.len()
+        left -= 1
+    }
+    out.push_bytes(text[done..text.len()])
+    out.into_vec()
+}
+
+priv fn standard_value(byte: u8) -> u8 {
+    if byte >= 'A' && byte <= 'Z' {
+        byte - 'A'
+    } else if byte >= 'a' && byte <= 'z' {
+        byte - 'a' + 26
+    } else if byte >= '0' && byte <= '9' {
+        byte - '0' + 52
+    } else if byte == '+' {
+        62
+    } else if byte == '/' {
+        63
+    } else {
+        NOT_BASE64
+    }
+}
+
+priv fn not_base64() -> h56m.Refused {
+    h56m.Refused { message: "fromBase64 takes base64 text" }
+}
+
+pub fn from_base64(text: [u8]) -> Vec<u8> fails { h56m.Refused } {
+    let written: Vec<u8> = Vec.with_capacity(text.len())
+    for byte in text {
+        if byte != '\r' && byte != '\n' {
+            written.push(byte)
+        }
+    }
+    if written.len() % 4 != 0 {
+        fail not_base64()
+    }
+    let digits = written.len()
+    while digits > 0 && written[digits - 1] == '=' {
+        digits -= 1
+    }
+    if written.len() - digits > 2 {
+        fail not_base64()
+    }
+    let out: Vec<u8> = Vec.with_capacity(digits / 4 * 3 + 2)
+    let bits: u32 = 0
+    let held: u32 = 0
+    for index in 0..digits {
+        let value = standard_value(written[index])
+        if value == NOT_BASE64 {
+            fail not_base64()
+        }
+        bits = ((bits << 6) | value.to_u32()) & 0xfff
+        held += 6
+        if held >= 8 {
+            held -= 8
+            out.push(((bits >> held) & 0xff).to_u8())
+        }
+    }
+    out
+}

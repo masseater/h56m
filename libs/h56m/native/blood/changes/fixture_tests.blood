@@ -67,9 +67,25 @@ fn after(base: str) -> str { between(base, "HEAD") }
 
 fn up_to(head: str) -> str { "{\"type\":\"history\",\"head\":${std.json.encode(head)}}" }
 
+fn one_sheet(sheets: [std.bytes.Bytes]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for sheet in sheets {
+        let array = sheet.view_of()
+        if out.len() > 0 { out.push_byte(',') }
+        out.push_bytes(array[1..array.len() - 1])
+    }
+    std.bytes.of_str("[${lossy(out)}]")
+}
+
+fn one_array(texts: Texts) -> Vec<u8> needs { std.tasks.Tasks } {
+    let sheets: Vec<std.bytes.Bytes> = []
+    for number in 0..texts.count() { sheets.push(texts.array(number)) }
+    one_sheet(sheets)
+}
+
 fn records(root: str, source: str) -> Vec<TextRecord> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { h56m.Refused, std.json.Bad } {
     let changes = Changes.read(root, source)?
-    let texts = changes.texts(changes.paths())?
+    let texts = one_array(changes.texts(changes.paths())?)
     std.json.decode_bytes<Vec<TextRecord>>(texts)?
 }
 

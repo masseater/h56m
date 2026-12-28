@@ -278,16 +278,41 @@ fn object_directories(objects: std.path.OsPath) -> Vec<std.path.OsPath> needs { 
     directories
 }
 
+fn user_settings() -> Vec<std.path.OsPath> needs { std.sys.Env } {
+    let files: Vec<std.path.OsPath> = []
+    let home: Option<std.path.OsPath> = if std.os.env_bytes("HOME") is .Some(home) { .Some(std.path.OsPath.from_bytes(home)) } else { .None }
+    if std.os.env_bytes("GIT_CONFIG_GLOBAL") is .Some(path) { files.push(std.path.OsPath.from_bytes(path)) } else {
+        if home is .Some(home) { files.push(home.join_str(".gitconfig")) }
+        if std.os.env_bytes("XDG_CONFIG_HOME") is .Some(path) { files.push(std.path.OsPath.from_bytes(path).join_str("git").join_str("config")) } else if home is .Some(home) {
+            files.push(home.join_str(".config").join_str("git").join_str("config"))
+        }
+    }
+    let is_without_system = if std.os.env_bytes("GIT_CONFIG_NOSYSTEM") is .Some(value) { truth_of(value) ?? false } else { false }
+    if !is_without_system { files.push(if std.os.env_bytes("GIT_CONFIG_SYSTEM") is .Some(path) { std.path.OsPath.from_bytes(path) } else { std.path.OsPath.from_str("/etc/gitconfig") }) }
+    files
+}
+
+fn is_replacing(settings: Settings, others: [std.path.OsPath]) -> bool needs { std.sys.Fs } {
+    if settings.last("core", [], "usereplacerefs") is .Some(_) { return settings.is_on("core", "usereplacerefs", true) }
+    for path in others {
+        let .Some(text) = read_file(path) else { continue }
+        let theirs = Settings.new()
+        if theirs.read(text) && theirs.last("core", [], "usereplacerefs") is .Some(_) { return theirs.is_on("core", "usereplacerefs", true) }
+    }
+    true
+}
+
 fn replacements_of(references: References, settings: Settings) -> Vec<Replacement> needs { std.sys.Env, std.sys.Fs } {
-    if std.os.env_bytes("GIT_NO_REPLACE_OBJECTS") is .Some(_) || !settings.is_on("core", "usereplacerefs", true) { return [] }
+    if std.os.env_bytes("GIT_NO_REPLACE_OBJECTS") is .Some(_) { return [] }
     let base = if std.os.env_bytes("GIT_REPLACE_REF_BASE") is .Some(base) { base.view_of().to_vec() } else { b"refs/replace/".to_vec() }
-    if base.len() == 0 || base[base.len() - 1] != '/' { base.push_byte('/') }
+    if base.len() == 0 || base[base.len() - 1] != '/' { return [] }
     let replacements: Vec<Replacement> = []
     for name in references.names_under(base) {
         if Id.from_hex(name[base.len()..]) is .Some(from_id) {
             if references.read(name) is .Some(target) && target is .Object { id } { replacements.push(Replacement { from_id, to_id: id }) }
         }
     }
+    if replacements.len() > 0 && !is_replacing(settings, user_settings()) { return [] }
     replacements.sort_by({ left, right => left.from_id.cmp(right.from_id) })
     replacements
 }

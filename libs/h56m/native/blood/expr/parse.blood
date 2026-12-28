@@ -1,0 +1,530 @@
+namespace h56m.expr
+
+priv const FINDING: str = "finding"
+
+priv const ATTRIBUTES: str = "attributes"
+
+priv const DEEPEST: u64 = 100
+
+priv const OR: u8 = 1
+
+priv const AND: u8 = 2
+
+priv const COMPARE: u8 = 3
+
+priv const ADD: u8 = 4
+
+priv const NOT: u8 = 5
+
+priv const MULTIPLY: u8 = 6
+
+priv const NEGATE: u8 = 7
+
+priv const COALESCE: u8 = 8
+
+@derive(Copy, Eq)
+enum Op {
+    Or, And, Equal, Unequal, Less, LessOrEqual, More, MoreOrEqual, In, Contains, StartsWith, EndsWith,
+    Matches, Add, Subtract, Multiply, Divide, Remainder, Coalesce,
+}
+
+fn Op.sign(op: Op) -> str {
+    match op {
+        .Or => "||",
+        .And => "&&",
+        .Equal => "==",
+        .Unequal => "!=",
+        .Less => "<",
+        .LessOrEqual => "<=",
+        .More => ">",
+        .MoreOrEqual => ">=",
+        .In => "in",
+        .Contains => "contains",
+        .StartsWith => "startsWith",
+        .EndsWith => "endsWith",
+        .Matches => "matches",
+        .Add => "+",
+        .Subtract => "-",
+        .Multiply => "*",
+        .Divide => "/",
+        .Remainder => "%",
+        .Coalesce => "??",
+    }
+}
+
+fn Op.orders(op: Op) -> bool { op is .Less | .LessOrEqual | .More | .MoreOrEqual }
+
+enum Literal {
+    Nil
+    Bool { flag: bool }
+    Int { number: i64 }
+    Float { real: f64 }
+    Text { text: str }
+}
+
+enum Expr {
+    Constant { value: Literal }
+    Finding { name: str }
+    Attribute { name: str }
+    Name { name: str }
+    Item
+    List { items: Vec<u32> }
+    Field { target: u32, name: str, maybe: bool }
+    Key { target: u32, key: u32, maybe: bool }
+    Slice { target: u32, from: u32, to: u32 }
+    Not { value: u32 }
+    Negate { value: u32 }
+    All { parts: Vec<u32> }
+    Any { parts: Vec<u32> }
+    Binary { op: Op, left: u32, right: u32 }
+    Choice { condition: u32, one: u32, other: u32 }
+    Let { name: str, value: u32, body: u32 }
+    Closure { body: u32 }
+    Call { name: str, args: Vec<u32> }
+}
+
+struct Parsed { exprs: Vec<Expr>, root: u32 }
+
+@derive(Copy)
+struct Tree { id: u32, height: u64 }
+
+struct Parser { tokens: Vec<Token>, at: u64, level: u64, exprs: Vec<Expr> }
+
+priv fn reserved(word: str) -> bool {
+    word == "and" || word == "contains" || word == "else" || word == "endsWith" || word == "false" || word == "if"
+        || word == "in" || word == "let" || word == "matches" || word == "nil" || word == "not" || word == "or"
+        || word == "startsWith" || word == "true"
+}
+
+@derive(Copy)
+struct Operator { op: Op, strength: u8 }
+
+priv fn found_operator(op: Op, strength: u8) -> Option<Operator> { .Some(Operator { op, strength }) }
+
+priv fn operator(sign: str) -> Option<Operator> {
+    match sign {
+        "||" | "or" => found_operator(.Or, OR),
+        "&&" | "and" => found_operator(.And, AND),
+        "==" => found_operator(.Equal, COMPARE),
+        "!=" => found_operator(.Unequal, COMPARE),
+        "<" => found_operator(.Less, COMPARE),
+        "<=" => found_operator(.LessOrEqual, COMPARE),
+        ">" => found_operator(.More, COMPARE),
+        ">=" => found_operator(.MoreOrEqual, COMPARE),
+        "in" => found_operator(.In, COMPARE),
+        "contains" => found_operator(.Contains, COMPARE),
+        "startsWith" => found_operator(.StartsWith, COMPARE),
+        "endsWith" => found_operator(.EndsWith, COMPARE),
+        "matches" => found_operator(.Matches, COMPARE),
+        "+" => found_operator(.Add, ADD),
+        "-" => found_operator(.Subtract, ADD),
+        "*" => found_operator(.Multiply, MULTIPLY),
+        "/" => found_operator(.Divide, MULTIPLY),
+        "%" => found_operator(.Remainder, MULTIPLY),
+        "??" => found_operator(.Coalesce, COALESCE),
+        _ => .None,
+    }
+}
+
+priv fn deeper(levels: u64) -> u64 fails { h56m.Refused } {
+    if levels >= DEEPEST {
+        fail refused("an expression has at most $DEEPEST levels")
+    }
+    levels + 1
+}
+
+fn Parser.peek_operator(p: Parser) -> Option<Operator> {
+    match p.tokens[p.at] {
+        .Symbol(sign) => operator(sign),
+        .Name(word) => operator(word),
+        _ => .None,
+    }
+}
+
+fn Parser.sees(p: Parser, sign: str) -> bool {
+    match p.tokens[p.at] {
+        .Symbol(symbol) => symbol == sign,
+        .Name(word) => word == sign,
+        _ => false,
+    }
+}
+
+fn Parser.eat(mut p: Parser, sign: str) -> bool {
+    let found = p.sees(sign)
+    if found {
+        p.at += 1
+    }
+    found
+}
+
+priv fn unexpected_sign(sign: str) -> str {
+    if sign == "|" {
+        "the pipe | is not supported, write trim(x) for x | trim()"
+    } else if sign == ".." || sign == "**" || sign == "^" || sign == "::" {
+        "$sign is not supported"
+    } else if sign == ";" {
+        "; only ends the value of a let"
+    } else if sign == "{" {
+        "{ only opens the closure of any, all, filter or map, a map is not supported"
+    } else {
+        "unexpected $sign"
+    }
+}
+
+priv fn unexpected_word(word: str) -> str {
+    if word == "if" {
+        "if is not supported, write condition ? one : other"
+    } else if word == "not" {
+        "not only stands before a value, write !(a in b) for a not in b"
+    } else {
+        "unexpected $word"
+    }
+}
+
+fn Parser.unexpected(p: Parser) -> h56m.Refused {
+    let message: str = match p.tokens[p.at] {
+        .Symbol(sign) => unexpected_sign(sign),
+        .Name(word) => unexpected_word(word),
+        .Int(_) | .Float(_) => "unexpected a number",
+        .Text(_) => "unexpected a text",
+        .End => "unexpected the end",
+    }
+    refused(message)
+}
+
+fn Parser.expected(p: Parser, what: str) -> h56m.Refused {
+    let found = p.unexpected()
+    let message = found.message.clone()
+    refused("expected $what: $message")
+}
+
+fn Parser.expect(mut p: Parser, sign: str) fails { h56m.Refused } {
+    if !p.eat(sign) {
+        fail p.expected(sign)
+    }
+}
+
+fn Parser.leaf(mut p: Parser, move expr: Expr) -> Tree {
+    p.exprs.push(move expr)
+    Tree { id: (p.exprs.len() - 1).to_u32(), height: 1 }
+}
+
+fn Parser.over(mut p: Parser, height: u64, move expr: Expr) -> Tree fails { h56m.Refused } {
+    let above = deeper(height)?
+    let tree = p.leaf(move expr)
+    Tree { id: tree.id, height: above }
+}
+
+priv fn input_of(exprs: [Expr], id: u32) -> u8 {
+    match exprs[id.to_u64()] {
+        .Name(found) => if found == FINDING { 1 } else if found == ATTRIBUTES { 2 } else { 0 },
+        _ => 0,
+    }
+}
+
+fn Parser.member(mut p: Parser, target: Tree, move name: str, maybe: bool) -> Tree fails { h56m.Refused } {
+    let input = input_of(p.exprs, target.id)
+    if input != 0 {
+        if maybe {
+            let written: str = if input == 1 { FINDING } else { ATTRIBUTES }
+            fail refused("$written is never nil, write $written.$name")
+        }
+        let read: Expr = if input == 1 { .Finding { name } } else { .Attribute { name } }
+        return p.leaf(move read)
+    }
+    p.over(target.height, .Field { target: target.id, name, maybe })?
+}
+
+priv fn written_text(exprs: [Expr], id: u32) -> Option<str> {
+    match exprs[id.to_u64()] {
+        .Constant(value) => match value {
+            .Text(text) => .Some(text.clone()),
+            _ => .None,
+        },
+        _ => .None,
+    }
+}
+
+fn Parser.keyed(mut p: Parser, target: Tree, key: Tree, maybe: bool) -> Tree fails { h56m.Refused } {
+    if written_text(p.exprs, key.id) is .Some(name) {
+        return p.member(target, name.clone(), maybe)?
+    }
+    p.over(std.num.max(target.height, key.height), .Key { target: target.id, key: key.id, maybe })?
+}
+
+priv fn appended(mut exprs: Vec<Expr>, left: u32, right: u32, all: bool) -> bool {
+    let at = left.to_u64()
+    let found = std.mem.replace(mut exprs[at], .Item)
+    match move found {
+        .All(parts) => {
+            if all {
+                parts.push(right)
+            }
+            exprs[at] = .All { parts: move parts }
+            all
+        },
+        .Any(parts) => {
+            if !all {
+                parts.push(right)
+            }
+            exprs[at] = .Any { parts: move parts }
+            !all
+        },
+        other => {
+            exprs[at] = move other
+            false
+        },
+    }
+}
+
+fn Parser.chained(mut p: Parser, op: Op, left: Tree, right: Tree) -> Tree fails { h56m.Refused } {
+    let height = std.num.max(left.height, deeper(right.height)?)
+    let both = std.num.max(left.height, right.height)
+    if op == Op.And || op == Op.Or {
+        if appended(mut p.exprs, left.id, right.id, op == Op.And) {
+            return Tree { id: left.id, height }
+        }
+        let parts: Vec<u32> = [left.id, right.id]
+        let joined: Expr = if op == Op.And { .All { parts } } else { .Any { parts } }
+        return p.over(both, move joined)?
+    }
+    p.over(both, .Binary { op, left: left.id, right: right.id })?
+}
+
+fn Parser.expression(mut p: Parser) -> Tree fails { h56m.Refused } {
+    p.level = deeper(p.level)?
+    let tree = if p.eat("let") { p.binding()? } else { p.choice()? }
+    p.level -= 1
+    tree
+}
+
+fn Parser.named(p: Parser) -> Option<str> {
+    match p.tokens[p.at] {
+        .Name(name) => .Some(name.clone()),
+        _ => .None,
+    }
+}
+
+fn Parser.binding(mut p: Parser) -> Tree fails { h56m.Refused } {
+    let .Some(name) = p.named() else { fail p.expected("a name after let") }
+    if reserved(name) {
+        fail refused("let cannot take the name $name")
+    }
+    p.at += 1
+    p.expect("=")?
+    let value = p.expression()?
+    p.expect(";")?
+    let body = p.expression()?
+    if p.sees(";") {
+        fail p.unexpected()
+    }
+    p.over(std.num.max(value.height, body.height), .Let { name: name.clone(), value: value.id, body: body.id })?
+}
+
+fn Parser.choice(mut p: Parser) -> Tree fails { h56m.Refused } {
+    let condition = p.binary(OR)?
+    if !p.eat("?") {
+        return condition
+    }
+    if p.sees(":") {
+        fail refused("a ?: b is not supported, write a ? a : b")
+    }
+    let one = p.expression()?
+    p.expect(":")?
+    let other = p.expression()?
+    let height = std.num.max(condition.height, std.num.max(one.height, other.height))
+    p.over(height, .Choice { condition: condition.id, one: one.id, other: other.id })?
+}
+
+priv fn refuse_mixture(last: Option<Op>, next: Op) fails { h56m.Refused } {
+    let .Some(before) = last else { return }
+    let sign = next.sign()
+    if before == Op.Coalesce && next != Op.Coalesce {
+        fail refused("?? before $sign needs parentheses, write (a ?? b) $sign c")
+    }
+    if next.orders() && before.orders() {
+        fail refused("two comparisons in a row are not supported, write a < b && b < c for a < b < c")
+    }
+}
+
+fn Parser.binary(mut p: Parser, weakest: u8) -> Tree fails { h56m.Refused } {
+    let left = p.unary()?
+    let last: Option<Op> = .None
+    loop {
+        let .Some(next) = p.peek_operator() else { break }
+        if next.strength < weakest {
+            break
+        }
+        refuse_mixture(last, next.op)?
+        p.at += 1
+        let right = p.binary(next.strength + 1)?
+        left = p.chained(next.op, left, right)?
+        last = .Some(next.op)
+    }
+    left
+}
+
+fn Parser.unary(mut p: Parser) -> Tree fails { h56m.Refused } {
+    let negates = p.sees("-")
+    if !negates && !p.sees("!") && !p.sees("not") {
+        return p.postfix()?
+    }
+    p.at += 1
+    p.level = deeper(p.level)?
+    let value = p.binary(if negates { NEGATE } else { NOT })?
+    p.level -= 1
+    let expr: Expr = if negates { .Negate { value: value.id } } else { .Not { value: value.id } }
+    p.over(value.height, move expr)?
+}
+
+fn Parser.bare(p: Parser) -> Option<Literal> {
+    match p.tokens[p.at] {
+        .Int(number) => .Some(.Int { number }),
+        .Float(real) => .Some(.Float { real }),
+        .Name(word) => if word == "true" {
+            .Some(.Bool { flag: true })
+        } else if word == "false" {
+            .Some(.Bool { flag: false })
+        } else if word == "nil" {
+            .Some(.Nil)
+        } else {
+            .None
+        },
+        _ => .None,
+    }
+}
+
+fn Parser.postfix(mut p: Parser) -> Tree fails { h56m.Refused } {
+    if p.bare() is .Some(value) {
+        let owned = value.clone()
+        p.at += 1
+        return p.leaf(.Constant { value: owned })
+    }
+    let target = p.primary()?
+    loop {
+        if p.eat(".") {
+            target = p.field(target, false)?
+        } else if p.eat("?.") {
+            target = p.maybe(target)?
+        } else if p.eat("[") {
+            target = p.bracket(target)?
+        } else {
+            break
+        }
+    }
+    target
+}
+
+fn Parser.field(mut p: Parser, target: Tree, maybe: bool) -> Tree fails { h56m.Refused } {
+    let .Some(name) = p.named() else { fail p.expected("a name") }
+    p.at += 1
+    if p.sees("(") {
+        fail refused("x.$name() is not supported, a function takes every value in its parentheses")
+    }
+    p.member(target, name.clone(), maybe)?
+}
+
+fn Parser.maybe(mut p: Parser, target: Tree) -> Tree fails { h56m.Refused } {
+    if !p.eat("[") {
+        return p.field(target, true)?
+    }
+    let key = p.expression()?
+    p.expect("]")?
+    p.keyed(target, key, true)?
+}
+
+fn Parser.bracket(mut p: Parser, target: Tree) -> Tree fails { h56m.Refused } {
+    if p.eat(":") {
+        let zero = p.leaf(.Constant { value: .Int { number: 0 } })
+        return p.slice(target, zero)?
+    }
+    let first = p.expression()?
+    if p.eat(":") {
+        return p.slice(target, first)?
+    }
+    p.expect("]")?
+    p.keyed(target, first, false)?
+}
+
+fn Parser.slice(mut p: Parser, target: Tree, from: Tree) -> Tree fails { h56m.Refused } {
+    let to = if p.sees("]") { p.leaf(.Constant { value: .Int { number: std.i64.MAX } }) } else { p.expression()? }
+    p.expect("]")?
+    let height = std.num.max(target.height, std.num.max(from.height, to.height))
+    p.over(height, .Slice { target: target.id, from: from.id, to: to.id })?
+}
+
+fn Parser.written(p: Parser) -> Option<str> {
+    match p.tokens[p.at] {
+        .Text(text) => .Some(text.clone()),
+        _ => .None,
+    }
+}
+
+fn Parser.primary(mut p: Parser) -> Tree fails { h56m.Refused } {
+    if p.written() is .Some(text) {
+        let owned = text.clone()
+        p.at += 1
+        return p.leaf(.Constant { value: .Text { text: owned } })
+    }
+    if p.named() is .Some(found) {
+        if !reserved(found) {
+            let name = found.clone()
+            p.at += 1
+            if !p.eat("(") {
+                return p.leaf(.Name { name })
+            }
+            let args: Vec<u32> = []
+            let height = p.series(")", true, mut args)?
+            return p.over(height, .Call { name, args })?
+        }
+    }
+    if p.eat("#") {
+        return p.leaf(.Item)
+    }
+    if p.eat("(") {
+        let inner = p.expression()?
+        p.expect(")")?
+        return inner
+    }
+    if p.eat("[") {
+        let items: Vec<u32> = []
+        let height = p.series("]", false, mut items)?
+        return p.over(height, .List { items })?
+    }
+    fail p.unexpected()
+}
+
+fn Parser.argument(mut p: Parser) -> Tree fails { h56m.Refused } {
+    if !p.eat("{") {
+        return p.expression()?
+    }
+    let body = p.expression()?
+    p.expect("}")?
+    p.over(body.height, .Closure { body: body.id })?
+}
+
+fn Parser.series(mut p: Parser, close: str, arguments: bool, mut found: Vec<u32>) -> u64 fails { h56m.Refused } {
+    let height: u64 = 0
+    while !p.eat(close) {
+        if !found.is_empty() {
+            p.expect(",")?
+            if p.eat(close) {
+                break
+            }
+        }
+        let tree = if arguments { p.argument()? } else { p.expression()? }
+        height = std.num.max(height, tree.height)
+        found.push(tree.id)
+    }
+    height
+}
+
+priv fn parsed(source: str) -> Parsed fails { h56m.Refused } {
+    let p = Parser { tokens: tokens(source)?, at: 0, level: 0, exprs: [] }
+    let tree = p.expression()?
+    if !(p.tokens[p.at] is .End) {
+        fail p.unexpected()
+    }
+    let Parser { exprs, .. } = move p
+    Parsed { exprs: move exprs, root: tree.id }
+}

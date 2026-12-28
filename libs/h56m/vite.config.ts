@@ -14,15 +14,19 @@ export default defineConfig({
         crate: "h56m",
         release: true,
       })),
-      "blood-test": { command: "blood test native/blood", cache: lockedCache() },
+      "blood-test": {
+        command: "blood pkg fetch && blood test",
+        cwd: "native/blood",
+        dependsOn: ["native"],
+        cache: lockedCache(),
+      },
       native: {
         command: "build-addon --crate native/blood/package.blood --profile dev",
         cache: { ...lockedCache(), output: ["native/*.node"] },
       },
       "native:release": {
-        command: "blood pkg fetch && blood build --emit cdylib --release -o ../h56m.probe.node",
-        cwd: "native/blood",
-        cache: false,
+        command: "build-addon --crate native/blood/package.blood --profile release",
+        cache: { ...lockedCache(), output: ["native/release/*.node"] },
       },
       test: { ...addonTest(), dependsOn: [...addonTest().dependsOn, "blood-test"] },
     },

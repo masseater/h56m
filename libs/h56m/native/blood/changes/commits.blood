@@ -328,7 +328,7 @@ fn hidden_frontier(mut commits: Commits, objects: Objects, mut reader: Reader, b
         let pending: Vec<u32> = [base]
         while pending.try_pop() is .Some(commit) {
             let at = commit.to_u64()
-            if commits.states[at] != PRESENT || seen[at] == 1 { continue }
+            if flags[at] == 0 || seen[at] == 1 { continue }
             seen[at] = 1
             flags[at] = flags[at] | HIDDEN
             if boundary.holds(commits.ids[at]) { continue }
@@ -384,7 +384,7 @@ pub fn Commits.oldest_first(commits: Commits, head: u32, range: [u32]) -> Vec<u3
         if inside[commit.to_u64()] == 0 { continue }
         order.push(commit)
         for parent in commits.parents_of(commit) {
-            let left = children[parent.to_u64()] - 1
+            let left = std.u32.wrapping_sub(children[parent.to_u64()], 1)
             children[parent.to_u64()] = left
             if left == 0 { next.push(parent) }
         }
