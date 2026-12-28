@@ -14,6 +14,7 @@ pub struct Finding {
     end_column: u64
     start: u64
     end: u64
+    excerpt: str
     secret: str
     digest: str
     commit: Option<str>
@@ -38,7 +39,7 @@ priv fn confidence_name(confidence: Confidence) -> view str {
     }
 }
 
-priv const VALUES_IN_FINDING: u64 = 12
+priv const VALUES_IN_FINDING: u64 = 13
 
 pub fn value_count(findings: [Finding]) -> u64 {
     let count = 1 + VALUES_IN_FINDING * findings.len
@@ -63,6 +64,8 @@ pub fn Finding.write(finding: Finding, mut out: std.bytes.Bytes) {
     out.push_u64(finding.end_column)
     out.push_str(",\"endLine\":")
     out.push_u64(finding.end_line)
+    out.push_str(",\"excerpt\":")
+    std.json.push_str(mut out, finding.excerpt)
     out.push_str(",\"line\":")
     out.push_u64(finding.line)
     out.push_str(",\"path\":")

@@ -93,6 +93,7 @@ priv fn Rules.finding(rules: Rules, source: Source, job: Job, hit: Hit) -> Findi
         end_column: utf16_column(given, end)
         start
         end
+        excerpt: ""
         secret: std.text.from_utf8_lossy(hit.secret)
         digest: move digest
         commit: .None
@@ -121,6 +122,7 @@ priv fn Rules.advance(rules: Rules, state: State, ignored: Set<str>, source: Sou
                 if !ignored.contains(finding.digest) { findings.push(move finding) }
             }
             findings.sort_by({ one, other => compare_places(one, other) })
+            write_excerpts(job.given(source), mut findings)
             job.findings = move findings
         },
         .Err(refused) => { job.refusal = .Some(refused.message.clone()) },

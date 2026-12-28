@@ -1,5 +1,6 @@
 mod codec;
 mod config;
+mod excerpt;
 mod keywords;
 mod literals;
 mod plan;
@@ -156,6 +157,7 @@ impl Detector {
             end_column: utf16_column(text, end),
             start_offset: start,
             end_offset: end,
+            excerpt: String::new(),
             digest: digest_of(found),
             secret: hit.secret,
             commit: None,
@@ -182,6 +184,7 @@ impl Detector {
             .filter(|finding| !self.ignored.contains(&finding.digest))
             .collect();
         findings.sort_by_key(|finding| (finding.start_offset, finding.end_offset));
+        excerpt::write_excerpts(text, &mut findings);
         Ok(findings)
     }
 
@@ -275,6 +278,54 @@ mod tests {
             })
             .collect();
         assert_eq!(positions, [(2, 6, 2, 45), (3, 5, 3, 44)]);
+    }
+
+    #[test]
+    fn the_excerpt_hides_every_secret_of_the_line_and_keeps_its_columns() {
+        let text = format!("a\r\nあ = [\"{TOKEN}\", \"{TOKEN}\"] # end\r\n");
+        let found = found(&detector(&defaults()), "a.ts", &text);
+        let hidden = "*".repeat(TOKEN.len());
+        let line = format!("あ = [\"{hidden}\", \"{hidden}\"] # end");
+        assert_eq!(
+            found.iter().map(|one| &one.excerpt).collect::<Vec<_>>(),
+            [&line, &line]
+        );
+        let shown: String = line
+            .chars()
+            .skip(found[0].column - 1)
+            .take(TOKEN.len())
+            .collect();
+        assert_eq!(shown, hidden);
+    }
+
+    #[test]
+    fn the_excerpt_hides_the_first_line_of_a_secret_with_several_lines() {
+        let config = json!({ "rules": [
+            { "id": "block", "description": "Block", "regex": "BEGIN[a-z\\n]+END" }
+        ] });
+        let found = found(&detector(&config), "a.ts", "key: BEGINabc\ndef\nEND\n");
+        assert_eq!(found[0].excerpt, "key: ********");
+    }
+
+    #[test]
+    fn the_excerpt_hides_the_encoded_text() {
+        let encoded = concat!(
+            "a2V5OiBnaHBf",
+            "NEZxOHNMbTJadDlXbjZSYjFZYzNYdjdIazVQZDBKYThRZTJU"
+        );
+        let found = found(&detector(&defaults()), "a.ts", &format!("x {encoded} y\n"));
+        let excerpt = &found[0].excerpt;
+        assert!(excerpt.starts_with("x ") && excerpt.ends_with(" y"));
+        assert!(!excerpt.contains(&encoded[encoded.len() - 40..]));
+    }
+
+    #[test]
+    fn a_file_found_by_its_name_shows_none_of_its_text() {
+        let config = json!({ "rules": [
+            { "id": "key-file", "description": "Key file", "path": "\\.p12$" }
+        ] });
+        let found = found(&detector(&config), "a.p12", "content\n");
+        assert_eq!(found[0].excerpt, "");
     }
 
     #[test]

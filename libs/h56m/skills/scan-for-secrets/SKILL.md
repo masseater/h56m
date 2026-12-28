@@ -28,12 +28,15 @@ const program = makeDetector({ rules: chosenIn("betterleaks", betterleaks()) }).
 
 const findings = await Effect.runPromise(program);
 // [{ rule: "betterleaks/github-pat", path: "src/config.ts", line: 1, column: 12, endLine: 1,
-//    endColumn: 51, confidence: "high", secret: <redacted>, digest: "87eade64…", encoded: false }]
+//    endColumn: 51, confidence: "high", secret: <redacted>, digest: "87eade64…", encoded: false,
+//    excerpt: 'const t = "****************************************";' }]
 ```
 
 The setup works when this prints one `betterleaks/github-pat` finding. `path` is what path filters and path rules see.
 
 `line` and `column` count from 1. `column` and `endColumn` count UTF-16 units, as the index of a JavaScript string does, and include the character at `endColumn`, so on one line `line.slice(column - 1, endColumn)` is the text the rule matched. That text is the value or holds it, such as `apiKey = "…"`; when `encoded` is `true`, it is the encoded text that the value was decoded from.
+
+`excerpt` is the line on which the finding starts, with every value found on it replaced by `*` of the same length, so it can be printed next to the place.
 
 ## Core Patterns
 

@@ -447,9 +447,42 @@ test "folded letters are found at every place of a block" {
 test "the values that findings hand over are counted" {
     provide { StdDigest, h56m.text.TableData, std.sys.SystemFs, std.os.Libc, std.tasks.PoolTasks } {
         let findings = found(r#"{"rules":[{"id":"a","regex":"a"}]}"#, "x", "aba")?
-        assert value_count(findings) == 1 + 2 * 12
+        assert value_count(findings) == 1 + 2 * 13
         findings[1].commit = .Some("c")
-        assert value_count(findings) == 1 + 12 + 13
+        assert value_count(findings) == 1 + 13 + 14
         assert value_count([]) == 1
+    }
+}
+
+test "the excerpt hides every secret of the line and keeps its columns" {
+    provide { std.sys.SystemFs, std.os.Libc, std.tasks.PoolTasks, h56m.text.TableData, StdDigest } {
+        let all = found(DEFAULTS, "a.ts", "a\r\nあ = [\"${token()}\", \"${token()}\"] # end\r\n")?
+        let hidden = std.text.repeat("*", token().len())
+        assert all.len() == 2
+        assert all[0].excerpt == "あ = [\"$hidden\", \"$hidden\"] # end"
+        assert all[1].excerpt == all[0].excerpt
+    }
+}
+
+test "the excerpt hides the first line of a secret with several lines" {
+    provide { std.sys.SystemFs, std.os.Libc, std.tasks.PoolTasks, h56m.text.TableData, StdDigest } {
+        let all = found(r#"{"rules":[{"id":"block","description":"Block","regex":"BEGIN[a-z\\n]+END"}]}"#, "a.ts", "key: BEGINabc\ndef\nEND\n")?
+        assert all[0].excerpt == "key: ********"
+    }
+}
+
+test "the excerpt hides the encoded text" {
+    provide { std.sys.SystemFs, std.os.Libc, std.tasks.PoolTasks, h56m.text.TableData, StdDigest } {
+        let all = found(DEFAULTS, "a.ts", "x ${encoded_token()} y\n")?
+        assert all[0].excerpt.starts_with("x ")
+        assert all[0].excerpt.ends_with(" y")
+        assert !all[0].excerpt.contains("NEZxOHNMbTJadDlX")
+    }
+}
+
+test "a file found by its name shows none of its text" {
+    provide { std.sys.SystemFs, std.os.Libc, std.tasks.PoolTasks, h56m.text.TableData, StdDigest } {
+        let all = found(r#"{"rules":[{"id":"key-file","description":"Key file","path":"\\.p12$"}]}"#, "a.p12", "content\n")?
+        assert all[0].excerpt == ""
     }
 }

@@ -48,7 +48,7 @@ fn utf16_column(text: [u8], offset: u64) -> u64 {
     utf16_length(replaced)
 }
 
-priv fn utf16_length(text: [u8]) -> u64 {
+fn utf16_length(text: [u8]) -> u64 {
     let count: u64 = 0
     for byte in text {
         if (byte & 0xC0) != 0x80 { count += 1 }

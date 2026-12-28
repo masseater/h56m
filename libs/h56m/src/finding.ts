@@ -10,6 +10,7 @@ export const FindingSchema = Schema.Struct({
   column: Schema.Int,
   endLine: Schema.Int,
   endColumn: Schema.Int,
+  excerpt: Schema.String,
   secret: Schema.RedactedFromValue(Schema.String),
   digest: Schema.String,
   commit: Schema.optionalKey(Schema.String),

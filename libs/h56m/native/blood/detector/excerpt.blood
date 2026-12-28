@@ -1,0 +1,72 @@
+namespace h56m.detector
+
+@derive(Copy)
+priv struct Stretch { from: u64, to: u64 }
+
+priv fn has_secret_at(text: [u8], secret: [u8], from: u64, to: u64) -> Option<u64> {
+    if secret.len() == 0 || from + secret.len() > to { return .None }
+    let found = std.bytes.find(text, from, to, secret)
+    if found + secret.len() <= to { .Some(found) } else { .None }
+}
+
+priv fn hidden_part(text: [u8], finding: Finding) -> Stretch {
+    let from = std.num.min(finding.start, text.len())
+    let to = std.num.min(finding.end, text.len())
+    if finding.encoded { return Stretch { from, to } }
+    match has_secret_at(text, finding.secret, from, to) {
+        .Some(found) => Stretch { from: found, to: found + finding.secret.len() },
+        .None => Stretch { from, to },
+    }
+}
+
+priv fn push_within(mut hidden: Vec<Stretch>, line: Stretch, part: Stretch) {
+    let from = std.num.max(part.from, line.from)
+    let to = std.num.min(part.to, line.to)
+    if from < to { hidden.push(Stretch { from, to }) }
+}
+
+priv fn hidden_in(text: [u8], line: Stretch, findings: [Finding]) -> Vec<Stretch> {
+    let hidden: Vec<Stretch> = []
+    for finding in findings {
+        push_within(mut hidden, line, hidden_part(text, finding))
+        let at = line.from
+        while has_secret_at(text, finding.secret, at, line.to) is .Some(found) {
+            at = found + finding.secret.len()
+            hidden.push(Stretch { from: found, to: at })
+        }
+    }
+    hidden.sort_by({ one, other => one.from.cmp(other.from) })
+    hidden
+}
+
+priv fn masked(text: [u8], line: Stretch, hidden: [Stretch]) -> str {
+    let shown = std.bytes.Bytes.new()
+    let at = line.from
+    for part in hidden {
+        let from = std.num.max(part.from, at)
+        if from >= part.to { continue }
+        shown.push_str(std.text.from_utf8_lossy(text[at..from]))
+        for _ in 0..utf16_length(text[from..part.to]) { shown.push_byte('*') }
+        at = part.to
+    }
+    let to = line.to
+    while to > at && text[to - 1] == '\r' { to -= 1 }
+    shown.push_str(std.text.from_utf8_lossy(text[at..to]))
+    shown.into_str_lossy()
+}
+
+fn write_excerpts(text: [u8], mut findings: [Finding]) {
+    let last = Stretch { from: 0, to: 0 }
+    let excerpt = ""
+    for at in 0..findings.len() {
+        if findings[at].secret.is_empty() { continue }
+        let start = std.num.min(findings[at].start, text.len())
+        let line = Stretch { from: line_start(text, start), to: line_end(text, start) }
+        if excerpt.is_empty() || line.from != last.from {
+            let hidden = hidden_in(text, line, findings)
+            excerpt = masked(text, line, hidden)
+            last = line
+        }
+        findings[at].excerpt = excerpt.clone()
+    }
+}
