@@ -336,7 +336,7 @@ priv fn commit_messages(handle: u64, target: u64) needs { Node, std.sys.Fs } fai
 }
 
 @export("h56m_changes_messages")
-pub fn changes_messages(handle: u64, input: [u8], target: u64) -> u8 {
+pub fn changes_messages(handle: u64, target: u64) -> u8 {
     provide { Node, std.sys.SystemFs, std.os.Libc } { answered(try commit_messages(handle, target), target) }
 }
 
