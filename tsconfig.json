@@ -29,7 +29,6 @@
         "name": "@effect/language-service",
         "diagnostics": false,
         "allowedDuplicatedPackages": [
-          "@r_masseater/kestrion",
           "@r_masseater/h56m",
           "@r_masseater/vpa-lintframe",
           "@r_masseater/node-repo",
@@ -38,7 +37,6 @@
         "allowedExperimentalApis": [
           "@r_masseater/h56m",
           "@r_masseater/h56m-rules",
-          "@r_masseater/kestrion",
           "@r_masseater/node-repo",
           "@r_masseater/vpa",
           "@r_masseater/vpa-lintframe"
