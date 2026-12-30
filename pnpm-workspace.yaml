@@ -10,10 +10,10 @@ fetchRetryMaxtimeout: 120000
 catalogMode: prefer
 
 catalog:
-  "@effect/sql-sqlite-node": 4.2.2
-  "@effect/platform-node": 4.2.2
-  "@effect/platform-node-shared": 4.2.2
-  "@effect/vitest": 4.2.2
+  "@effect/sql-sqlite-node": 4.2.3
+  "@effect/platform-node": 4.2.3
+  "@effect/platform-node-shared": 4.2.3
+  "@effect/vitest": 4.2.3
   "@r_masseater/msch": 0.216.8
   "@r_masseater/glossary": 0.2.3
   "@r_masseater/node-repo": 0.21.3
@@ -28,7 +28,7 @@ catalog:
 catalogs:
   stack:
     "@effect/tsgo": 0.81.1
-    effect: 4.2.2
+    effect: 4.2.3
     fallow: 4.1.0
     fallow-type-aware: 4.1.0
     tsrs: 7.1.0
