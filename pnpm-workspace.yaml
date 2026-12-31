@@ -36,7 +36,7 @@ catalogs:
     vite-plus: 1.12.0
 overrides:
   vite@*: "catalog:" # exit: unused
-  glob@>=13.0.5 <=14.0.5: ^14.0.6 # exit: unused
+  glob@>=9.2.0 <15.0.14: ^15.0.14 # exit: unused
 permissions:
   "@r_masseater/glossary":
     skills: true
