@@ -1,53 +1,36 @@
 use std::collections::HashSet;
 
 use anyhow::Result;
-use h56m_git::{Addition, Changes};
+use h56m_git::Changes;
 
 use super::{Detector, Source};
 use crate::finding::Finding;
 
-type Found = (Finding, Option<String>);
-
-fn place((finding, version): &Found) -> impl Ord {
-    let Finding {
-        path,
-        line,
-        column,
-        rule,
-        secret,
-        ..
-    } = finding;
-    (path, line, column, rule, secret, version)
-}
-
 impl Detector {
-    fn scan_addition(&self, addition: &Addition<'_>) -> Result<Vec<Found>> {
-        let source = Source {
-            path: addition.path(),
-            commit: addition.commit(),
-        };
-        let findings = self.scan_blocks(&source, addition.blocks())?;
-        let found = findings.into_iter().map(|finding| {
-            let version = finding.secret.is_empty().then(|| addition.blob());
-            (finding, version)
-        });
-        Ok(found.collect())
-    }
-
     pub fn scan_changes(&self, changes: &Changes, paths: &HashSet<&str>) -> Result<Vec<Finding>> {
-        let found = changes.each(paths, |addition| self.scan_addition(addition))?;
+        let found = changes.each(paths, |addition| {
+            let source = Source {
+                path: addition.path(),
+                commit: addition.commit(),
+            };
+            let findings = self.scan_blocks(&source, addition.blocks())?;
+            Ok((addition.blob(), findings))
+        })?;
+        let by_name = self.scanner.rules_by_name();
         let mut seen = HashSet::new();
-        let mut found: Vec<Found> = found.into_iter().flatten().collect();
-        found.retain(|(finding, version)| {
-            seen.insert((
-                finding.path.clone(),
-                finding.rule.clone(),
-                finding.secret.clone(),
-                version.clone(),
-            ))
-        });
-        found.sort_by(|left, right| place(left).cmp(&place(right)));
-        Ok(found.into_iter().map(|(finding, _)| finding).collect())
+        let mut all = Vec::new();
+        for (blob, mut findings) in found {
+            findings.retain(
+                |Finding {
+                     path, rule, secret, ..
+                 }| {
+                    let version = by_name.contains(rule.as_str()).then(|| blob.clone());
+                    seen.insert((path.clone(), rule.clone(), secret.clone(), version))
+                },
+            );
+            all.append(&mut findings);
+        }
+        Ok(all)
     }
 }
 
@@ -142,6 +125,18 @@ mod tests {
     }
 
     #[test]
+    fn a_match_whose_value_is_empty_is_reported_once_per_file() {
+        let rule = json!({ "id": "blank", "regex": "token=(\\w+)?;", "valueGroup": 1 });
+        let detector = Detector::new(&json!({ "rules": [rule] })).unwrap();
+        let (directory, base) = repository();
+        let root = directory.path();
+        commit(root, "a.env", "token=;\n");
+        commit(root, "a.env", "# moved\ntoken=; \n");
+        let found = scanned(&detector, root, &history(Some(base)));
+        assert_eq!(paths(&found), ["a.env"]);
+    }
+
+    #[test]
     fn a_file_found_by_its_name_is_reported_once_for_each_version() {
         let keys = json!({ "rules": [{ "id": "key-file", "path": "\\.key$" }] });
         let (directory, base) = repository();
@@ -151,8 +146,7 @@ mod tests {
         let commits = [first, second].map(|text| commit(root, "a.key", text));
         let detector = Detector::new(&keys).unwrap();
         let found = scanned(&detector, root, &history(Some(base)));
-        let mut reported: Vec<String> = found.into_iter().filter_map(|one| one.commit).collect();
-        reported.sort_by_key(|commit| commits.iter().position(|made| made == commit));
+        let reported: Vec<String> = found.into_iter().filter_map(|one| one.commit).collect();
         assert_eq!(reported, commits);
     }
 
