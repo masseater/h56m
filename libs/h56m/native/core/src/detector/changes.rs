@@ -4,7 +4,7 @@ use anyhow::Result;
 use h56m_git::{Addition, Changes};
 use tracing::info_span;
 
-use crate::detector::{Detector, Part};
+use super::{Detector, Part};
 use crate::finding::Finding;
 
 impl Detector {
@@ -62,7 +62,6 @@ mod tests {
     use crate::finding::{Finding, digest_of};
 
     const TOKEN: &str = concat!("ghp", "_4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T");
-    const PRESET: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/preset.toml");
     const NONE: [&str; 0] = [];
 
     fn git(root: &Path, args: &[&str]) -> String {
@@ -99,7 +98,9 @@ mod tests {
     }
 
     fn detector() -> Detector {
-        Detector::new(&json!({ "extend": { "path": PRESET } }), []).unwrap()
+        let rule =
+            json!({ "id": "github-pat", "regex": "ghp_[0-9a-zA-Z]{36}", "keywords": ["ghp_"] });
+        Detector::new(&json!({ "rules": [rule] }), []).unwrap()
     }
 
     fn history(base: Option<String>) -> GitSource {

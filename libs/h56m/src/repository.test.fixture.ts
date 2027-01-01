@@ -1,9 +1,6 @@
-import type { defineTool } from "@r_masseater/vpa";
-import type { Effect, Scope } from "effect";
+import type { Scope } from "effect";
 
-type ToolServices = Effect.Services<
-  ReturnType<NonNullable<Parameters<typeof defineTool>[0]["check"]>>
->;
+import type { ToolServices } from "./tool.ts";
 
 /**
  * @internal

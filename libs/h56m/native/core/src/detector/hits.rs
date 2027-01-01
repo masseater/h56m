@@ -2,6 +2,8 @@ use std::ptr;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use h56m_filter::Confidence;
+
 #[derive(Debug)]
 pub struct Near {
     pub hits: Rc<[Hit]>,
@@ -16,7 +18,7 @@ pub struct Hit {
     pub end: usize,
     pub start_line: usize,
     pub end_line: usize,
-    pub level: Option<String>,
+    pub confidence: Option<Confidence>,
     pub encoded: bool,
     pub decoded: bool,
     pub components: Vec<Near>,
@@ -31,7 +33,7 @@ impl Hit {
             end,
             start_line: 1,
             end_line: 1,
-            level: None,
+            confidence: None,
             encoded: false,
             decoded: false,
             components: Vec::new(),

@@ -203,13 +203,6 @@ pub fn calculated(op: Op, left: &Value, right: &Value) -> Result<Value> {
     })
 }
 
-pub fn confidence(level: &[u8]) -> Result<&str> {
-    ["low", "medium", "high"]
-        .into_iter()
-        .find(|known| known.as_bytes() == level)
-        .ok_or_else(|| anyhow::anyhow!("setConfidence takes low, medium or high"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::Value;

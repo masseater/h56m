@@ -1,12 +1,10 @@
+import { GIT_HEAD } from "@r_masseater/glossary";
 import { checksFailed } from "@r_masseater/vpa";
 import { Array as Arr, Effect, Option, String as Str } from "effect";
 
 import type { ToolError } from "#/tool.ts";
 
 import type { GitSource } from "./changes.ts";
-
-/** @hime5 h56m.range.head */
-const HEAD = "HEAD";
 
 /** @hime5 h56m.range.between */
 const BETWEEN = "..";
@@ -30,7 +28,7 @@ const historyOf = (range: string): GitSource => {
         onNone: () => ({}),
         onSome: (first) => ({ base: first }),
       }),
-      head: Option.getOrElse(Option.liftPredicate(last, Str.isNonEmpty), () => HEAD),
+      head: Option.getOrElse(Option.liftPredicate(last, Str.isNonEmpty), () => GIT_HEAD),
     }),
   });
 };

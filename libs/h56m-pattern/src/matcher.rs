@@ -35,9 +35,8 @@ pub struct Matcher {
 }
 
 impl Matcher {
-    #[must_use]
-    pub fn of(hir: Hir) -> Self {
-        Self::within(hir, LIMITS)
+    pub fn read(pattern: &str) -> Result<Self> {
+        Ok(Self::within(syntax::read(pattern)?, LIMITS))
     }
 
     fn within(hir: Hir, limits: Limits) -> Self {
@@ -52,11 +51,6 @@ impl Matcher {
         }
     }
 
-    pub fn checked(self) -> Result<Self> {
-        self.check()?;
-        Ok(self)
-    }
-
     pub fn check(&self) -> Result<()> {
         if self.is_heavy {
             self.traced().map_err(|error| anyhow!("{error}"))?;
@@ -68,17 +62,14 @@ impl Matcher {
         &self.hir
     }
 
-    #[cfg(test)]
-    pub fn from_pattern(pattern: &str) -> Result<Self> {
-        Self::of(syntax::read(pattern)?).checked()
-    }
-
     pub fn any_of<S: AsRef<str>>(patterns: &[S]) -> Result<Self> {
         let read: Result<Vec<Hir>> = patterns
             .iter()
             .map(|pattern| syntax::read(pattern.as_ref()))
             .collect();
-        Self::of(syntax::compact(&Hir::alternation(read?), false)).checked()
+        let matcher = Self::within(syntax::compact(&Hir::alternation(read?), false), LIMITS);
+        matcher.check()?;
+        Ok(matcher)
     }
 
     fn automaton(&self, reverse: bool) -> Option<&Automaton> {
@@ -122,7 +113,7 @@ impl Matcher {
         self.tail().is_none_or(found) && self.automaton(false).is_some_and(found)
     }
 
-    pub fn end_of_match_at(&self, text: &[u8], start: usize) -> Option<usize> {
+    fn end_of_match_at(&self, text: &[u8], start: usize) -> Option<usize> {
         self.automaton(false)?.end(text, start, text.len())
     }
 
@@ -151,8 +142,12 @@ impl Matcher {
             .collect()
     }
 
+    pub fn group_count(&self) -> usize {
+        self.hir.properties().explicit_captures_len()
+    }
+
     pub fn groups(&self, text: &[u8], start: usize, end: usize) -> Groups {
-        let has_groups = self.hir.properties().explicit_captures_len() > 0;
+        let has_groups = self.group_count() > 0;
         let nfa = has_groups.then(|| self.traced().ok()).flatten();
         trace(nfa, text, start, end)
     }
@@ -201,7 +196,7 @@ mod tests {
         for pattern in PATTERNS {
             let translated = translated(pattern).unwrap();
             let official = Regex::new(&translated).unwrap();
-            let matcher = Matcher::from_pattern(pattern).unwrap();
+            let matcher = Matcher::read(pattern).unwrap();
             for text in (0..600).map(sample) {
                 let bytes = text.as_bytes();
                 let mut starts = Vec::new();
@@ -261,7 +256,7 @@ mod tests {
         let mut random = Rng::with_seed(3);
         let mut found = [0; 2];
         for pattern in RARE {
-            let matcher = Matcher::from_pattern(pattern).unwrap();
+            let matcher = Matcher::read(pattern).unwrap();
             for _ in 0..60 {
                 let text = long(&mut random);
                 let text = text.as_bytes();
@@ -282,7 +277,7 @@ mod tests {
         for pattern in RARE {
             let hir = syntax::read(pattern).unwrap();
             let small = Matcher::within(hir.clone(), Limits { cache: 0, ..LIMITS });
-            let matcher = Matcher::of(hir);
+            let matcher = Matcher::within(hir, LIMITS);
             for _ in 0..20 {
                 let text = long(&mut random);
                 let text = text.as_bytes();
@@ -307,7 +302,7 @@ mod tests {
         let matcher = Matcher::within(hir.clone(), limits);
         assert!(matcher.automaton(true).is_none());
         let text = "aé1 k éé2 xé 字é3k";
-        let whole = Matcher::of(hir);
+        let whole = Matcher::within(hir, LIMITS);
         let starts = matcher.starts(text.as_bytes(), 0, text.len());
         assert_eq!(starts, whole.starts(text.as_bytes(), 0, text.len()));
         assert_eq!(starts, [0, 5, 7, 17]);
@@ -338,7 +333,7 @@ mod tests {
             (r"(?i-u)(?:k|s)(?u:\pN)?", false, false),
             ("(?i)(?-u:k)|s", false, true),
         ] {
-            let matcher = Matcher::from_pattern(pattern).unwrap();
+            let matcher = Matcher::read(pattern).unwrap();
             assert!(matcher.is_match(b"K"), "{pattern}");
             assert_eq!(matcher.is_match("\u{212a}".as_bytes()), kelvin, "{pattern}");
             assert_eq!(matcher.is_match("\u{17f}".as_bytes()), long_s, "{pattern}");
@@ -347,7 +342,7 @@ mod tests {
 
     #[test]
     fn matches_never_overlap() {
-        let matcher = Matcher::from_pattern("aa?|b*").unwrap();
+        let matcher = Matcher::read("aa?|b*").unwrap();
         assert_eq!(matcher.matches(b"aaa", &[0, 1, 2]), [(0, 2), (2, 3)]);
         assert_eq!(matcher.matches(b"aaa", &[1]), [(1, 3)]);
         assert_eq!(matcher.matches(b"cbb", &[0, 1, 2]), [(0, 0), (1, 3)]);
@@ -356,7 +351,7 @@ mod tests {
 
     #[test]
     fn a_match_never_begins_inside_a_character() {
-        let matcher = Matcher::from_pattern(r"\B").unwrap();
+        let matcher = Matcher::read(r"\B").unwrap();
         assert!(!matcher.is_match("aéa".as_bytes()));
         assert_eq!(matcher.find("aéa"), None);
         assert_eq!(matcher.find("aéé"), Some((3, 3)));
@@ -374,7 +369,7 @@ mod tests {
     #[test]
     fn a_pattern_without_groups_is_not_searched_for_them() {
         for (pattern, is_traced) in [("a(?:b|c)+", false), ("a(b|c)+", true)] {
-            let matcher = Matcher::from_pattern(pattern).unwrap();
+            let matcher = Matcher::read(pattern).unwrap();
             assert_eq!(matcher.groups(b"abcb", 0, 4).get(0), Some((0, 4)));
             assert_eq!(matcher.traced.get().is_some(), is_traced, "{pattern}");
         }
@@ -382,7 +377,7 @@ mod tests {
 
     #[test]
     fn groups_are_found_without_trying_every_way_to_match() {
-        let matcher = Matcher::from_pattern("((?:a|aa)+)x|(a+)y").unwrap();
+        let matcher = Matcher::read("((?:a|aa)+)x|(a+)y").unwrap();
         let text = format!("{}y", "a".repeat(400));
         let groups = matcher.groups(text.as_bytes(), 0, text.len());
         assert_eq!(groups.get(1), None);
@@ -391,13 +386,13 @@ mod tests {
 
     #[test]
     fn names_the_groups_in_order() {
-        let matcher = Matcher::from_pattern(PATTERNS[2]).unwrap();
+        let matcher = Matcher::read(PATTERNS[2]).unwrap();
         let names: Vec<_> = matcher.names().collect();
         assert_eq!(names, [None, Some("key"), Some("value")]);
     }
 
     #[test]
     fn rejects_an_invalid_pattern() {
-        assert!(Matcher::from_pattern("(").is_err());
+        assert!(Matcher::read("(").is_err());
     }
 }

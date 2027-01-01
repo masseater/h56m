@@ -1,4 +1,5 @@
 use anyhow::Result;
+use h56m_pattern::FOLDED;
 use regex_syntax::hir::{Class, Hir, HirKind};
 
 use crate::keywords::weight;
@@ -11,20 +12,18 @@ const MAX_WORDS: usize = 96;
 const MAX_COST: u64 = 400_000;
 pub const LITERAL: usize = 4;
 
-const LONG_S: u32 = 0x17f;
-const KELVIN: u32 = 0x212a;
 const UPPER: u128 = ((1 << 26) - 1) << b'A';
 
 #[derive(Debug)]
 struct Set {
     letters: u128,
     widest: u32,
-    bytes: u8,
+    bytes: usize,
     breaks: bool,
 }
 
 impl Set {
-    fn new(ranges: impl IntoIterator<Item = (u32, u32)>) -> Self {
+    fn new(ranges: impl IntoIterator<Item = (char, char)>) -> Self {
         let mut set = Self {
             letters: 0,
             widest: 0,
@@ -32,12 +31,13 @@ impl Set {
             breaks: false,
         };
         for (start, end) in ranges {
-            set.bytes = encoded_len(end);
-            set.breaks |= start <= 10 && 10 <= end;
-            if end < 0x80 {
+            set.bytes = end.len_utf8();
+            set.breaks |= (start..=end).contains(&'\n');
+            if end.is_ascii() {
+                let (start, end) = (start as u32, end as u32);
                 set.widest = set.widest.max(end - start);
                 set.letters |= u128::MAX << start & u128::MAX >> (127 - end);
-            } else if start != end || !matches!(end, LONG_S | KELVIN) {
+            } else if start != end || !FOLDED.contains(&end) {
                 set.widest = u32::MAX;
             }
         }
@@ -74,19 +74,19 @@ fn convert(hir: &Hir) -> Node {
         HirKind::Literal(literal) => Node::Concat(
             String::from_utf8_lossy(&literal.0)
                 .chars()
-                .map(|c| Node::Set(Set::new([(c as u32, c as u32)])))
+                .map(|letter| Node::Set(Set::new([(letter, letter)])))
                 .collect(),
         ),
         HirKind::Class(Class::Unicode(set)) => Node::Set(Set::new(
             set.ranges()
                 .iter()
-                .map(|range| (range.start() as u32, range.end() as u32)),
+                .map(|range| (range.start(), range.end())),
         )),
-        HirKind::Class(Class::Bytes(set)) => Node::Set(Set::new(
-            set.ranges()
-                .iter()
-                .map(|range| (u32::from(range.start()), u32::from(range.end()))),
-        )),
+        HirKind::Class(Class::Bytes(set)) => {
+            Node::Set(Set::new(set.ranges().iter().map(|range| {
+                (char::from(range.start()), char::from(range.end()))
+            })))
+        }
         HirKind::Repetition(found) => {
             Node::Repeat(Box::new(convert(&found.sub)), found.min, found.max)
         }
@@ -143,19 +143,10 @@ impl Extent {
     }
 }
 
-const fn encoded_len(c: u32) -> u8 {
-    match c {
-        0..0x80 => 1,
-        0x80..0x800 => 2,
-        0x800..0x10000 => 3,
-        _ => 4,
-    }
-}
-
 fn extent(node: &Node) -> Extent {
     match node {
         Node::Set(set) => Extent {
-            bytes: Some(u64::from(set.bytes)),
+            bytes: Some(set.bytes as u64),
             lines: Some(u64::from(set.breaks)),
         },
         Node::Repeat(sub, _, max) => {
@@ -685,11 +676,11 @@ impl Plan {
 mod tests {
     use super::{Back, Extent, Origin, Plan, Set};
     use fastrand::Rng;
-    use h56m_pattern::read;
+    use h56m_pattern::Matcher;
 
     fn plan(pattern: &str, keywords: &[&str]) -> Plan {
         let keywords: Vec<String> = keywords.iter().map(|word| (*word).to_owned()).collect();
-        Plan::new(&read(pattern).unwrap(), &keywords).unwrap()
+        Plan::new(Matcher::read(pattern).unwrap().hir(), &keywords).unwrap()
     }
 
     fn origins(pattern: &str, keywords: &[&str]) -> Vec<Origin> {
@@ -709,7 +700,7 @@ mod tests {
         for _ in 0..2_000 {
             let start = random.usize(..0x80) as u8;
             let end = start + random.usize(..0x80 - usize::from(start)) as u8;
-            let set = Set::new([(u32::from(start), u32::from(end))]);
+            let set = Set::new([(char::from(start), char::from(end))]);
             let mut letters = (start..=end)
                 .map(|letter| letter.to_ascii_lowercase())
                 .collect::<Vec<_>>();

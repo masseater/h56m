@@ -5,7 +5,7 @@ This workspace is the secret scanner. The matching engine is written in Rust (`n
 - The matching engine in `native/core` follows the semantics of Betterleaks: the rule tests of Betterleaks pass against it (`@r_masseater/h56m-rules` runs them), and its findings on encoded text match Betterleaks. Keep it that way when changing the scanner, the expression functions, the search windows or the decoders.
 - This package has no rules and no default settings. Official rules go in `@r_masseater/h56m-rules`, written with `defineRule` and `definePlugin` like the rules of any repository.
 - A rule written as data (`regex`, `keywords`, `path`, `filter`, `prefilter`, `components`) is matched by the engine in one scan of all the rules that apply to a file. A rule written in Rust is loaded with `nativePlugin` and gets the files of a group, so keep `test-plugin` building against the same `vpa-lintframe` tag that `native/node` uses.
-- Update `THIRD-PARTY-NOTICES.txt` by hand when code or data from another project comes in. The engine ports code from Betterleaks (MIT) and embeds a word list derived from wordfreq (CC-BY-SA-4.0).
+- Update `THIRD-PARTY-NOTICES.txt` by hand when code or data from another project comes in. The engine ports code from Betterleaks (MIT) and embeds a word list derived from wordfreq (CC-BY-SA-4.0) and the token ranks of `cl100k_base` from tiktoken (MIT).
 - Do not add live validation that sends secrets to services.
 - Do not write real secrets, even in tests. Build test tokens by joining parts so that no source holds the whole value.
 - Add trace spans to the Rust code. `vpa_lintframe::telemetry!` in `native/node` hands them to the trace of the linter.

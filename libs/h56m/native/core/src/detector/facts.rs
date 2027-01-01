@@ -5,9 +5,13 @@ use std::sync::Arc;
 use memchr::{memchr2, memrchr2};
 
 use super::config::RuleConfig;
-use h56m_filter::{Facts, Value};
+use h56m_filter::{Confidence, Fact, Facts, Value};
 use h56m_pattern::{Groups, Matcher};
 use h56m_text::{Range, decimal, letter_entropy};
+
+fn written(confidence: Option<Confidence>) -> Value {
+    Value::text(confidence.map_or("", Confidence::name))
+}
 
 pub struct Found<'a> {
     pub current: &'a [u8],
@@ -22,23 +26,23 @@ pub struct Found<'a> {
 }
 
 impl Facts for Found<'_> {
-    fn get(&self, name: &str) -> Value {
+    fn get(&self, fact: Fact) -> Value {
         let Self {
             current, config, ..
         } = self;
         let Range { start, end } = self.whole;
-        match name {
-            "secret" => Value::Text(Arc::clone(self.secret)),
-            "match" => Value::text(self.full),
-            "line" => Value::text((self.line)()),
-            "rule_id" => Value::text(&config.id),
-            "description" => Value::text(&config.description),
-            "confidence" => Value::text(&config.confidence),
-            "context" => Value::text(""),
-            "fragment_raw" => self.fragment.get_or_init(|| Value::text(current)).clone(),
-            "match_start_idx" => Value::Int(start as i64),
-            "match_end_idx" => Value::Int(end as i64),
-            "captures" => {
+        match fact {
+            Fact::Secret => Value::Text(Arc::clone(self.secret)),
+            Fact::Match => Value::text(self.full),
+            Fact::Line => Value::text((self.line)()),
+            Fact::RuleId => Value::text(&config.id),
+            Fact::Description => Value::text(&config.description),
+            Fact::Confidence => written(config.confidence),
+            Fact::Context => Value::text(""),
+            Fact::Fragment => self.fragment.get_or_init(|| Value::text(current)).clone(),
+            Fact::MatchStart => Value::Int(start as i64),
+            Fact::MatchEnd => Value::Int(end as i64),
+            Fact::Captures => {
                 let found: BTreeMap<String, Arc<[u8]>> = self
                     .matcher
                     .names()
@@ -50,17 +54,16 @@ impl Facts for Found<'_> {
                     .collect();
                 Value::Captures((!found.is_empty()).then(|| Arc::new(found)))
             }
-            "entropy" => {
+            Fact::Entropy => {
                 let letters = String::from_utf8_lossy(self.secret);
                 Value::text(decimal(letter_entropy(&letters)))
             }
-            "match_line_start_idx" => {
+            Fact::MatchLineStart => {
                 Value::Int(memrchr2(b'\r', b'\n', &current[..start]).map_or(0, |n| n as i64 + 1))
             }
-            "match_line_end_idx" => Value::Int(
+            Fact::MatchLineEnd => Value::Int(
                 memchr2(b'\r', b'\n', &current[end..]).map_or(current.len(), |n| end + n) as i64,
             ),
-            _ => Value::Nil,
         }
     }
 }
@@ -71,42 +74,33 @@ pub struct FoundPath<'a> {
 }
 
 impl Facts for FoundPath<'_> {
-    fn get(&self, name: &str) -> Value {
+    fn get(&self, fact: Fact) -> Value {
         let config = self.config;
-        match name {
-            "secret" | "line" | "fragment_raw" | "context" => Value::text(""),
-            "match" => Value::text(format!("file detected: {}", self.path)),
-            "rule_id" => Value::text(&config.id),
-            "description" => Value::text(&config.description),
-            "confidence" => Value::text(&config.confidence),
-            "entropy" => Value::text("0"),
-            "captures" => Value::Captures(Some(Arc::default())),
-            "match_start_idx" | "match_end_idx" | "match_line_start_idx" | "match_line_end_idx" => {
+        match fact {
+            Fact::Secret | Fact::Line | Fact::Fragment | Fact::Context => Value::text(""),
+            Fact::Match => Value::text(format!("file detected: {}", self.path)),
+            Fact::RuleId => Value::text(&config.id),
+            Fact::Description => Value::text(&config.description),
+            Fact::Confidence => written(config.confidence),
+            Fact::Entropy => Value::text("0"),
+            Fact::Captures => Value::Captures(Some(Arc::default())),
+            Fact::MatchStart | Fact::MatchEnd | Fact::MatchLineStart | Fact::MatchLineEnd => {
                 Value::Int(0)
             }
-            _ => Value::Nil,
         }
     }
 }
 
 pub struct Graded<'a> {
     pub facts: &'a dyn Facts,
-    pub level: Option<&'a str>,
+    pub confidence: Option<Confidence>,
 }
 
 impl Facts for Graded<'_> {
-    fn get(&self, name: &str) -> Value {
-        match (name, self.level) {
-            ("confidence", Some(level)) => Value::text(level),
-            _ => self.facts.get(name),
+    fn get(&self, fact: Fact) -> Value {
+        match (fact, self.confidence) {
+            (Fact::Confidence, Some(confidence)) => Value::text(confidence.name()),
+            _ => self.facts.get(fact),
         }
-    }
-}
-
-pub struct NoFacts;
-
-impl Facts for NoFacts {
-    fn get(&self, _name: &str) -> Value {
-        Value::Nil
     }
 }

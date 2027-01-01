@@ -3,7 +3,6 @@ import { layer } from "@effect/vitest";
 import { deepStrictEqual } from "@effect/vitest/utils";
 import { run } from "@r_masseater/node-repo/process";
 import { selects } from "@r_masseater/quinvaro/glob";
-import type { mergeOutcomes, installAll } from "@r_masseater/vpa";
 import {
   Array as Arr,
   Boolean as Bool,
@@ -23,14 +22,11 @@ import { commitsCheck, stagedCheck } from "./commits.ts";
 import { linter } from "./linter.ts";
 import { IDENTITY, TOKEN } from "./repository.test.fixture.ts";
 import type { Files, FixtureServices } from "./repository.test.fixture.ts";
+import type { Outcome, ToolError } from "./tool.ts";
 
 const { definePlugin, defineRule, nativePlugin } = linter;
 
 type H56mSettings = (typeof linter)["settings"]["Type"];
-
-type Outcome = ReturnType<typeof mergeOutcomes>;
-
-type ToolError = Effect.Error<typeof installAll>;
 
 /** @hime5 h56m.test.settings.timeout */
 const TIMEOUT = 600_000;

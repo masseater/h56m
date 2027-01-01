@@ -1,23 +1,25 @@
-use std::cell::RefCell;
+use std::cell::Cell;
 use std::cmp::Ordering;
 
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 
 use h56m_pattern::Matcher;
 use h56m_text as text;
 
 use crate::Facts;
+use crate::confidence::Confidence;
 use crate::constants::{patterns, terms};
+use crate::function::{Each, Function};
 use crate::op::Op;
 use crate::tree::Expr;
-use crate::value::{Value, calculated, confidence};
+use crate::value::{Value, calculated};
 
 const LARGEST: usize = 1_000_000;
 
 pub struct Scope<'a> {
     pub finding: &'a dyn Facts,
     pub path: &'a Value,
-    pub confidence: RefCell<Option<String>>,
+    pub confidence: Cell<Option<Confidence>>,
 }
 
 impl<'a> Scope<'a> {
@@ -25,7 +27,7 @@ impl<'a> Scope<'a> {
         Self {
             finding,
             path,
-            confidence: RefCell::new(None),
+            confidence: Cell::new(None),
         }
     }
 }
@@ -96,10 +98,7 @@ fn single(value: &Value) -> Result<Value> {
     })
 }
 
-fn extreme(values: &[Value], wanted: Ordering) -> Result<Value> {
-    let [one, other] = values else {
-        bail!("expected two numbers");
-    };
+fn extreme(one: &Value, other: &Value, wanted: Ordering) -> Result<Value> {
     let other_wins = other.order(one)? == Some(wanted);
     Ok(if other_wins { other } else { one }.clone())
 }
@@ -114,8 +113,8 @@ impl<'e> Machine<'e, '_> {
     fn eval(&mut self, expr: &'e Expr) -> Result<Value> {
         Ok(match expr {
             Expr::Constant(value) => value.clone(),
-            Expr::Finding(name) => self.scope.finding.get(name),
-            Expr::Attribute(_) => self.scope.path.clone(),
+            Expr::Finding(fact) => self.scope.finding.get(*fact),
+            Expr::Path => self.scope.path.clone(),
             Expr::Name(name) => self
                 .names
                 .iter()
@@ -160,8 +159,8 @@ impl<'e> Machine<'e, '_> {
                 self.names.pop();
                 body
             }
-            Expr::Closure(_) => bail!("a closure is not a value"),
-            Expr::Call(name, args) => self.call(name, args)?,
+            Expr::Each(each, list, body) => self.each_of(*each, list, body)?,
+            Expr::Call(function, args) => self.call(*function, args)?,
             Expr::MatchesAny(target, shared) => {
                 matches_any(&self.eval(target)?, shared.get(patterns)?)?
             }
@@ -218,10 +217,7 @@ impl<'e> Machine<'e, '_> {
         }))
     }
 
-    fn closure(&mut self, name: &str, list: &'e Expr, body: &'e Expr) -> Result<Value> {
-        let Expr::Closure(body) = body else {
-            bail!("expected a closure");
-        };
+    fn each_of(&mut self, each: Each, list: &'e Expr, body: &'e Expr) -> Result<Value> {
         let list = self.eval(list)?;
         let outer = self.item.take();
         let mut kept = Vec::new();
@@ -229,70 +225,69 @@ impl<'e> Machine<'e, '_> {
         for item in list.items()? {
             self.item = Some(item.clone());
             let found = self.eval(body)?;
-            match name {
-                "map" => kept.push(found),
-                "filter" => {
+            match each {
+                Each::Map => kept.push(found),
+                Each::Filter => {
                     if found.flag()? {
                         kept.push(item.clone());
                     }
                 }
-                _ => {
-                    if found.flag()? == (name == "any") {
-                        decided = Some(name == "any");
+                Each::Any | Each::All => {
+                    let wanted = each == Each::Any;
+                    if found.flag()? == wanted {
+                        decided = Some(wanted);
                         break;
                     }
                 }
             }
         }
         self.item = outer;
-        if matches!(name, "any" | "all") {
-            return Ok(Value::Bool(decided.unwrap_or(name == "all")));
+        if matches!(each, Each::Any | Each::All) {
+            return Ok(Value::Bool(decided.unwrap_or(each == Each::All)));
         }
         self.grow(kept.len())?;
         Ok(Value::List(kept.into()))
     }
 
-    fn call(&mut self, name: &str, args: &'e [Expr]) -> Result<Value> {
-        if let ("map" | "filter" | "any" | "all", [list, body]) = (name, args) {
-            return self.closure(name, list, body);
-        }
+    fn call(&mut self, function: Function, args: &'e [Expr]) -> Result<Value> {
         let values = self.each(args)?;
-        let bytes = |at: usize| values.get(at).context("a value is missing")?.bytes();
-        let first = values.first().context("a value is missing")?;
-        Ok(match (name, values.get(1)) {
-            ("entropy", _) => Value::Float(text::entropy(bytes(0)?)),
-            ("tokenRatio", _) => Value::Float(text::token_ratio(bytes(0)?)),
-            ("failsTokenEfficiency", _) => Value::Bool(text::fails_token_efficiency(bytes(0)?)),
-            ("setConfidence", _) => {
-                let level = confidence(bytes(0)?)?;
-                self.scope.confidence.replace(Some(level.to_owned()));
-                Value::text(level)
+        let value = |at: usize| values.get(at).context("a value is missing");
+        let bytes = |at: usize| value(at)?.bytes();
+        let first = value(0)?;
+        Ok(match function {
+            Function::Entropy => Value::Float(text::entropy(bytes(0)?)),
+            Function::TokenRatio => Value::Float(text::token_ratio(bytes(0)?)),
+            Function::FailsTokenEfficiency => Value::Bool(text::fails_token_efficiency(bytes(0)?)),
+            Function::SetConfidence => {
+                let confidence = Confidence::named(bytes(0)?)?;
+                self.scope.confidence.set(Some(confidence));
+                Value::text(confidence.name())
             }
-            ("lower", _) => Value::text(text::lower(bytes(0)?)),
-            ("upper", _) => Value::text(text::upper(bytes(0)?)),
-            ("trim", _) => Value::text(text::trim(bytes(0)?)),
-            ("fromBase64", _) => Value::text(text::from_base64(bytes(0)?)?),
-            ("len", _) => Value::Int(first.len()? as i64),
-            ("int", _) => Value::Int(whole(first)?),
-            ("string", _) => single(first)?,
-            ("max", _) => extreme(&values, Ordering::Greater)?,
-            ("min", _) => extreme(&values, Ordering::Less)?,
-            ("replace", _) => {
+            Function::Lower => Value::text(text::lower(bytes(0)?)),
+            Function::Upper => Value::text(text::upper(bytes(0)?)),
+            Function::Trim => Value::text(text::trim(bytes(0)?)),
+            Function::FromBase64 => Value::text(text::from_base64(bytes(0)?)?),
+            Function::Len => Value::Int(first.len()? as i64),
+            Function::Int => Value::Int(whole(first)?),
+            Function::String => single(first)?,
+            Function::Max => extreme(first, value(1)?, Ordering::Greater)?,
+            Function::Min => extreme(first, value(1)?, Ordering::Less)?,
+            Function::Replace => {
                 let times = values.get(3).map_or(Ok(-1), Value::whole)?;
                 Value::text(text::replace(bytes(0)?, bytes(1)?, bytes(2)?, times))
             }
-            ("split", _) => Value::List(
+            Function::Split => Value::List(
                 text::split(bytes(0)?, bytes(1)?)
                     .into_iter()
                     .map(Value::text)
                     .collect(),
             ),
-            ("join", glue) => {
-                let glue = glue.map_or(Ok(&b""[..]), Value::bytes)?;
+            Function::Join => {
+                let glue = values.get(1).map_or(Ok(&b""[..]), Value::bytes)?;
                 Value::text(first.words()?.join(glue))
             }
-            ("repeat", Some(times)) => {
-                let times = times.whole()?;
+            Function::Repeat => {
+                let times = value(1)?.whole()?;
                 ensure!(
                     (0..=LARGEST as i64).contains(&times),
                     "repeat takes 0 to {LARGEST} times"
@@ -301,34 +296,33 @@ impl<'e> Machine<'e, '_> {
                 self.grow(once.len().saturating_mul(times as usize))?;
                 Value::text(once.repeat(times as usize))
             }
-            ("matchesAny", Some(list)) => {
-                let sources = written(list)?;
+            Function::MatchesAny => {
+                let sources = written(value(1)?)?;
                 if sources.is_empty() {
                     Value::Bool(false)
                 } else {
                     matches_any(first, &patterns(&sources)?)?
                 }
             }
-            ("containsAny", Some(list)) => {
-                let sources = written(list)?;
+            Function::ContainsAny => {
+                let sources = written(value(1)?)?;
                 if sources.is_empty() {
                     Value::Bool(false)
                 } else {
                     contains_any(first, &terms(&sources)?)?
                 }
             }
-            ("findMatch", Some(pattern)) => find_match(first, &patterns(&written(pattern)?)?)?,
-            ("startsWithAny", Some(list)) => {
-                let starts = list.words()?;
+            Function::FindMatch => find_match(first, &patterns(&written(value(1)?)?)?)?,
+            Function::StartsWithAny => {
+                let starts = value(1)?.words()?;
                 any_text(first, |text| {
                     starts.iter().any(|start| text.starts_with(start))
                 })?
             }
-            ("intersects", Some(list)) => {
-                let wanted = list.words()?;
+            Function::Intersects => {
+                let wanted = value(1)?.words()?;
                 any_text(first, |text| wanted.contains(&text))?
             }
-            _ => bail!("unknown function {name}"),
         })
     }
 }
@@ -352,16 +346,17 @@ mod tests {
     use fastrand::Rng;
     use serde::Deserialize;
 
-    use super::{Facts, Scope, Value, evaluate};
+    use super::{Confidence, Facts, Scope, Value, evaluate};
     use crate::check::check_filter;
     use crate::constants::Constants;
+    use crate::fact::Fact;
     use crate::parse::parse;
 
     const RECORDED: &str = include_str!("../tests/fixtures/betterleaks-filters.jsonl");
 
     impl Facts for BTreeMap<&str, Value> {
-        fn get(&self, name: &str) -> Value {
-            BTreeMap::get(self, name).cloned().unwrap_or(Value::Nil)
+        fn get(&self, fact: Fact) -> Value {
+            self[fact.name()].clone()
         }
     }
 
@@ -372,7 +367,7 @@ mod tests {
         captures: Option<BTreeMap<String, String>>,
         answer: String,
         #[serde(default)]
-        level: Option<String>,
+        level: Option<Confidence>,
     }
 
     fn facts(
@@ -412,7 +407,7 @@ mod tests {
         filter: &str,
         finding: &dyn Facts,
         folds: bool,
-    ) -> Result<(Result<bool>, Option<String>)> {
+    ) -> Result<(Result<bool>, Option<Confidence>)> {
         let mut program = parse(filter)?;
         check_filter(&program)?;
         if folds {

@@ -1,5 +1,8 @@
 mod check;
+mod confidence;
 mod constants;
+mod fact;
+mod function;
 mod kind;
 mod lex;
 mod machine;
@@ -14,44 +17,34 @@ use std::collections::HashMap;
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 
-pub use constants::Constants;
+pub use confidence::Confidence;
+pub use fact::Fact;
 pub use value::Value;
 
+use constants::Constants;
 use machine::{Scope, evaluate};
 use tree::Expr;
 
 pub trait Facts {
-    fn get(&self, name: &str) -> Value;
+    fn get(&self, fact: Fact) -> Value;
 }
 
-type Check = fn(&Expr) -> Result<()>;
+struct NoFacts;
 
-pub struct Sources<'a> {
-    check: Check,
+impl Facts for NoFacts {
+    fn get(&self, _fact: Fact) -> Value {
+        Value::Nil
+    }
+}
+
+#[derive(Default)]
+struct Unique<'a> {
     all: Vec<(&'a str, String)>,
     index: HashMap<&'a str, usize>,
 }
 
-impl<'a> Sources<'a> {
-    #[must_use]
-    pub fn filters() -> Self {
-        Self::new(check::check_filter)
-    }
-
-    #[must_use]
-    pub fn prefilters() -> Self {
-        Self::new(check::check_prefilter)
-    }
-
-    fn new(check: Check) -> Self {
-        Self {
-            check,
-            all: Vec::new(),
-            index: HashMap::new(),
-        }
-    }
-
-    pub fn add(&mut self, source: &'a str, name: &str) -> Option<usize> {
+impl<'a> Unique<'a> {
+    fn add(&mut self, source: &'a str, name: &str) -> Option<usize> {
         if source.trim().is_empty() {
             return None;
         }
@@ -61,65 +54,96 @@ impl<'a> Sources<'a> {
         }))
     }
 
-    pub fn compiled(self, constants: &mut Constants) -> Result<Filters> {
+    fn compiled(
+        self,
+        check: fn(&Expr) -> Result<()>,
+        constants: &mut Constants,
+    ) -> Result<Vec<Expr>> {
         let parsed: Vec<Result<Expr>> = self
             .all
             .par_iter()
-            .map(|(source, name)| {
-                parse::parse(source)
-                    .and_then(|program| (self.check)(&program).map(|()| program))
-                    .with_context(|| format!("invalid {name}"))
+            .map(|(source, _)| {
+                let program = parse::parse(source)?;
+                check(&program)?;
+                Ok(program)
             })
             .collect();
-        let programs = parsed
-            .into_iter()
-            .zip(&self.all)
+        let programs = parsed.into_iter().zip(&self.all);
+        programs
             .map(|(program, (_, name))| {
-                let program = constants.fold(program?);
-                program.with_context(|| format!("invalid {name}"))
-            });
-        Ok(Filters(programs.collect::<Result<_>>()?))
+                program
+                    .and_then(|program| constants.fold(program))
+                    .with_context(|| format!("invalid {name}"))
+            })
+            .collect()
+    }
+}
+
+#[derive(Default)]
+pub struct Sources<'a> {
+    filters: Unique<'a>,
+    prefilters: Unique<'a>,
+}
+
+impl<'a> Sources<'a> {
+    pub fn add_filter(&mut self, source: &'a str, name: &str) -> Option<usize> {
+        self.filters.add(source, name)
+    }
+
+    pub fn add_prefilter(&mut self, source: &'a str, name: &str) -> Option<usize> {
+        self.prefilters.add(source, name)
+    }
+
+    pub fn compiled(self) -> Result<Filters> {
+        let Self {
+            filters,
+            prefilters,
+        } = self;
+        let constants = &mut Constants::default();
+        Ok(Filters {
+            filters: filters.compiled(check::check_filter, constants)?,
+            prefilters: prefilters.compiled(check::check_prefilter, constants)?,
+        })
     }
 }
 
 pub struct Answer {
     pub skips: Result<bool>,
-    pub confidence: Option<String>,
+    pub confidence: Option<Confidence>,
 }
 
-pub struct Filters(Vec<Expr>);
-
-fn answered(program: &Expr, facts: &dyn Facts, path: &Value) -> Answer {
-    let scope = Scope::new(facts, path);
-    Answer {
-        skips: evaluate(program, &scope),
-        confidence: scope.confidence.take(),
-    }
+pub struct Filters {
+    filters: Vec<Expr>,
+    prefilters: Vec<Expr>,
 }
 
 impl Filters {
     #[must_use]
     pub fn answer(&self, filter: usize, facts: &dyn Facts, path: &Value) -> Answer {
-        answered(&self.0[filter], facts, path)
+        let scope = Scope::new(facts, path);
+        Answer {
+            skips: evaluate(&self.filters[filter], &scope),
+            confidence: scope.confidence.take(),
+        }
     }
 
-    pub fn answers(&self, facts: &dyn Facts, path: &Value) -> impl Iterator<Item = Answer> {
-        self.0
+    pub fn prefiltered(&self, path: &Value) -> impl Iterator<Item = Result<bool>> {
+        self.prefilters
             .iter()
-            .map(move |program| answered(program, facts, path))
+            .map(move |program| evaluate(program, &Scope::new(&NoFacts, path)))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Constants, Facts, Sources, Value};
+    use super::{Confidence, Fact, Facts, Sources, Value};
 
     struct Secret;
 
     impl Facts for Secret {
-        fn get(&self, name: &str) -> Value {
-            match name {
-                "secret" => Value::text("aB3-x"),
+        fn get(&self, fact: Fact) -> Value {
+            match fact {
+                Fact::Secret => Value::text("aB3-x"),
                 _ => Value::Nil,
             }
         }
@@ -127,48 +151,58 @@ mod tests {
 
     #[test]
     fn a_source_written_twice_is_one_filter_and_an_empty_one_is_none() {
-        let mut sources = Sources::filters();
-        let first = sources.add("len(finding.secret) == 5", "filter of a");
+        let mut sources = Sources::default();
+        let first = sources.add_filter("len(finding.secret) == 5", "filter of a");
         assert_eq!(first, Some(0));
-        assert_eq!(sources.add(" \n", "filter of b"), None);
-        assert_eq!(sources.add("false", "filter of c"), Some(1));
+        assert_eq!(sources.add_filter(" \n", "filter of b"), None);
+        assert_eq!(sources.add_filter("false", "filter of c"), Some(1));
         assert_eq!(
-            sources.add("len(finding.secret) == 5", "filter of d"),
+            sources.add_filter("len(finding.secret) == 5", "filter of d"),
             first
         );
-        let filters = sources.compiled(&mut Constants::default()).unwrap();
+        let filters = sources.compiled().unwrap();
         let path = Value::text("a.ts");
-        let skips = filters
-            .answers(&Secret, &path)
-            .map(|one| one.skips.unwrap());
-        assert_eq!(skips.collect::<Vec<_>>(), [true, false]);
+        let skips = [0, 1].map(|one| filters.answer(one, &Secret, &path).skips.unwrap());
+        assert_eq!(skips, [true, false]);
+    }
+
+    #[test]
+    fn prefilters_answer_from_the_path_alone_and_are_numbered_apart_from_the_filters() {
+        let mut sources = Sources::default();
+        sources.add_filter("true", "filter of a");
+        let ends = "attributes.path endsWith \".md\"";
+        assert_eq!(sources.add_prefilter(ends, "prefilter of a"), Some(0));
+        let fails = "int(attributes.path) > 0";
+        assert_eq!(sources.add_prefilter(fails, "prefilter of b"), Some(1));
+        let filters = sources.compiled().unwrap();
+        for (path, expected) in [("a.md", Some(true)), ("a.ts", Some(false))] {
+            let path = Value::text(path);
+            let answers: Vec<_> = filters.prefiltered(&path).map(Result::ok).collect();
+            assert_eq!(answers, [expected, None]);
+        }
     }
 
     #[test]
     fn an_answer_keeps_the_confidence_that_was_set_before_a_failure() {
-        let mut sources = Sources::filters();
+        let mut sources = Sources::default();
         let source = "setConfidence(\"high\") == \"high\" && int(finding.secret) > 0";
-        let filter = sources.add(source, "filter").unwrap();
-        let filters = sources.compiled(&mut Constants::default()).unwrap();
+        let filter = sources.add_filter(source, "filter").unwrap();
+        let filters = sources.compiled().unwrap();
         let answer = filters.answer(filter, &Secret, &Value::text(""));
         assert!(answer.skips.is_err());
-        assert_eq!(answer.confidence.as_deref(), Some("high"));
+        assert_eq!(answer.confidence, Some(Confidence::High));
     }
 
     #[test]
     fn a_refusal_names_the_source_and_a_prefilter_reads_no_finding() {
-        let refusal = |mut sources: Sources<'static>, source, name| {
-            sources.add(source, name);
-            let refusal = sources.compiled(&mut Constants::default()).err();
-            format!("{:#}", refusal.unwrap())
-        };
-        let broken = refusal(Sources::filters(), "1 +", "filter of a");
+        let refusal = |sources: Sources<'_>| format!("{:#}", sources.compiled().err().unwrap());
+        let mut sources = Sources::default();
+        sources.add_filter("1 +", "filter of a");
+        let broken = refusal(sources);
         assert!(broken.starts_with("invalid filter of a: "), "{broken}");
-        let late = refusal(
-            Sources::prefilters(),
-            "finding.secret == \"\"",
-            "prefilter of a",
-        );
+        let mut sources = Sources::default();
+        sources.add_prefilter("finding.secret == \"\"", "prefilter of a");
+        let late = refusal(sources);
         assert!(late.starts_with("invalid prefilter of a: "), "{late}");
     }
 }

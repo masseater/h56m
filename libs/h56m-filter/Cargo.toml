@@ -14,10 +14,10 @@ h56m-pattern = { path = "../h56m-pattern" }
 h56m-text = { path = "../h56m-text" }
 memchr = "=2.8.4"
 rayon = "=1.12.0"
+serde = { version = "=1.0.230", features = ["derive"] }
 
 [dev-dependencies]
 fastrand = "=2.5.0"
-serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.158"
 
 [lints]

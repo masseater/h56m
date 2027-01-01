@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use anyhow::Result;
-use h56m_filter::{Facts, Value};
+use h56m_filter::{Confidence, Facts, Value};
 use h56m_pattern::Groups;
 use h56m_search::{Matches, Place as _, Text};
 use h56m_text::{Lines, Range, line_end, line_start};
@@ -16,19 +16,39 @@ use super::owners::Owners;
 use super::rules::{Rule, Rules, Window};
 
 pub struct Place<'a> {
-    pub path: &'a str,
-    pub rules: &'a [Rule],
-    pub skipped: Vec<bool>,
+    rules: &'a Rules,
+    path: &'a str,
+    written: Value,
+    skipped: Vec<bool>,
+}
+
+impl<'a> Place<'a> {
+    pub fn new(rules: &'a Rules, path: &'a str) -> Self {
+        let written = Value::text(path);
+        let answers = rules.filters.prefiltered(&written);
+        let skipped = answers.map(|answer| {
+            answer.unwrap_or_else(|error| {
+                tracing::warn!(path, %error, "prefilter evaluation failed");
+                false
+            })
+        });
+        Self {
+            rules,
+            path,
+            skipped: skipped.collect(),
+            written,
+        }
+    }
 }
 
 impl h56m_search::Place for Place<'_> {
     fn skips(&self, rule: usize) -> bool {
-        let prefilter = self.rules[rule].prefilter;
+        let prefilter = self.rules.all[rule].prefilter;
         prefilter.is_some_and(|index| self.skipped[index])
     }
 
     fn covers(&self, rule: usize) -> Result<bool> {
-        self.rules[rule].covers_path(self.path)
+        self.rules.all[rule].covers_path(self.path)
     }
 }
 
@@ -45,16 +65,26 @@ impl Level<'_> {
 }
 
 pub struct Judge<'a> {
-    pub rules: &'a Rules,
-    pub place: &'a Place<'a>,
-    pub path: Value,
-    pub raw: &'a [u8],
-    pub lines: OnceCell<Lines<'a>>,
-    pub hits: Vec<Hit>,
-    pub owners: Owners,
+    rules: &'a Rules,
+    place: &'a Place<'a>,
+    raw: &'a [u8],
+    lines: OnceCell<Lines<'a>>,
+    hits: Vec<Hit>,
+    owners: Owners,
 }
 
 impl<'a> Judge<'a> {
+    pub fn new(place: &'a Place<'a>, raw: &'a [u8]) -> Self {
+        Self {
+            rules: place.rules,
+            place,
+            raw,
+            lines: OnceCell::new(),
+            hits: Vec::new(),
+            owners: Owners::default(),
+        }
+    }
+
     fn lines(&self) -> &Lines<'a> {
         self.lines.get_or_init(|| Lines::new(self.raw))
     }
@@ -126,24 +156,24 @@ impl<'a> Judge<'a> {
             .collect()
     }
 
-    fn filtered(&self, rule: &Rule, facts: &dyn Facts) -> (bool, Option<String>) {
-        let mut level = None;
+    fn filtered(&self, rule: &Rule, facts: &dyn Facts) -> (bool, Option<Confidence>) {
+        let mut confidence = None;
         for index in [self.rules.filter, rule.filter].into_iter().flatten() {
-            let finding = Graded {
-                facts,
-                level: level.as_deref(),
-            };
-            let answer = self.rules.filters.answer(index, &finding, &self.path);
+            let finding = Graded { facts, confidence };
+            let answer = self
+                .rules
+                .filters
+                .answer(index, &finding, &self.place.written);
             let skip = answer.skips.unwrap_or_else(|error| {
                 tracing::warn!(rule = %rule.config.id, %error, "filter evaluation failed");
                 false
             });
-            level = answer.confidence.or(level);
+            confidence = answer.confidence.or(confidence);
             if skip {
-                return (true, level);
+                return (true, confidence);
             }
         }
-        (false, level)
+        (false, confidence)
     }
 
     fn named(&self, id: usize, rule: &Rule) -> Result<Option<Hit>> {
@@ -154,9 +184,9 @@ impl<'a> Judge<'a> {
             path: self.place.path,
             config: &rule.config,
         };
-        let (skip, level) = self.filtered(rule, &facts);
+        let (skip, confidence) = self.filtered(rule, &facts);
         Ok((!skip).then(|| Hit {
-            level,
+            confidence,
             ..Hit::found(id, Arc::default(), 0, 0)
         }))
     }
@@ -230,11 +260,11 @@ impl<'a> Judge<'a> {
             secret: &hit.secret,
             line: &line,
         };
-        let (skip, level) = self.filtered(rule, &facts);
+        let (skip, confidence) = self.filtered(rule, &facts);
         if skip {
             return Ok(None);
         }
-        hit.level = level;
+        hit.confidence = confidence;
         hit.start_line = self.lines().number(start);
         hit.end_line = self.lines().number(end.max(start));
         Ok(Some(hit))

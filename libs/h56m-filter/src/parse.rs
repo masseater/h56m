@@ -1,15 +1,71 @@
-use anyhow::{Error, Result, anyhow, ensure};
+use anyhow::{Context as _, Error, Result, anyhow, bail, ensure};
 
+use crate::fact::Fact;
+use crate::function::{Each, Function};
 use crate::lex::{Token, tokens};
 use crate::op::Op;
 use crate::tree::Expr;
 use crate::value::Value;
 
-type Read = fn(String) -> Expr;
-
 pub const FINDING: &str = "finding";
 pub const ATTRIBUTES: &str = "attributes";
-const INPUTS: [(&str, Read); 2] = [(FINDING, Expr::Finding), (ATTRIBUTES, Expr::Attribute)];
+const PATH: &str = "path";
+pub const UNSUPPORTED: [&str; 54] = [
+    "abs",
+    "bitand",
+    "bitnand",
+    "bitnot",
+    "bitor",
+    "bitshl",
+    "bitshr",
+    "bitushr",
+    "bitxor",
+    "ceil",
+    "concat",
+    "count",
+    "crypto",
+    "date",
+    "duration",
+    "find",
+    "findIndex",
+    "findLast",
+    "findLastIndex",
+    "first",
+    "flatten",
+    "float",
+    "floor",
+    "fromJSON",
+    "fromPairs",
+    "get",
+    "groupBy",
+    "hasPrefix",
+    "hasSuffix",
+    "indexOf",
+    "keys",
+    "last",
+    "lastIndexOf",
+    "mean",
+    "median",
+    "none",
+    "now",
+    "one",
+    "reduce",
+    "reverse",
+    "round",
+    "sort",
+    "sortBy",
+    "splitAfter",
+    "sum",
+    "take",
+    "timezone",
+    "toBase64",
+    "toJSON",
+    "toPairs",
+    "trimPrefix",
+    "trimSuffix",
+    "type",
+    "uniq",
+];
 const DEEPEST: usize = 100;
 const RESERVED: [&str; 14] = [
     "and",
@@ -99,13 +155,24 @@ fn over_each(parts: Vec<Tree>, build: impl FnOnce(Vec<Expr>) -> Expr) -> Result<
     Ok(Tree { expr, height })
 }
 
+fn input(owner: &str, name: &str) -> Option<Result<Expr>> {
+    let (found, known) = match owner {
+        FINDING => (
+            Fact::named(name).map(Expr::Finding),
+            Fact::ALL.map(Fact::name).join(", "),
+        ),
+        ATTRIBUTES => ((name == PATH).then_some(Expr::Path), PATH.to_owned()),
+        _ => return None,
+    };
+    Some(found.with_context(|| format!("{owner} has no {name:?}, only {known}")))
+}
+
 fn member(target: Tree, name: String, maybe: bool) -> Result<Tree> {
-    let input = INPUTS
-        .iter()
-        .find(|(input, _)| matches!(&target.expr, Expr::Name(found) if found == input));
-    if let Some((input, read)) = input {
-        ensure!(!maybe, "{input} is never nil, write {input}.{name}");
-        return Ok(leaf(read(name)));
+    if let Expr::Name(owner) = &target.expr
+        && let Some(found) = input(owner, &name)
+    {
+        ensure!(!maybe, "{owner} is never nil, write {owner}.{name}");
+        return found.map(leaf);
     }
     over([target], |[target]| {
         if maybe {
@@ -381,8 +448,18 @@ impl Parser {
                 if !self.eat("(") {
                     return Ok(leaf(Expr::Name(name)));
                 }
-                let args = self.series(")", Self::argument)?;
-                over_each(args, |args| Expr::Call(name, args))
+                if let Some(each) = Each::named(&name) {
+                    return self.each(each);
+                }
+                let Some(function) = Function::named(&name) else {
+                    ensure!(
+                        !UNSUPPORTED.contains(&name.as_str()),
+                        "{name} is not supported"
+                    );
+                    bail!("unknown function {name}");
+                };
+                let args = self.series(")", Self::expression)?;
+                over_each(args, |args| Expr::Call(function, args))
             }
             Token::Symbol("#") => {
                 self.at += 1;
@@ -403,13 +480,18 @@ impl Parser {
         }
     }
 
-    fn argument(&mut self) -> Result<Tree> {
-        if !self.eat("{") {
-            return self.expression();
-        }
+    fn each(&mut self, each: Each) -> Result<Tree> {
+        let name = each.name();
+        let shape =
+            || anyhow!("{name} takes a list and a closure, like {name}(list, {{# != \"\"}})");
+        ensure!(!self.sees(")"), shape());
+        let list = self.expression()?;
+        ensure!(self.eat(",") && self.eat("{"), shape());
         let body = self.expression()?;
         self.expect("}")?;
-        over([body], |[body]| Expr::Closure(body))
+        self.eat(",");
+        ensure!(self.eat(")"), shape());
+        over([list, body], |[list, body]| Expr::Each(each, list, body))
     }
 
     fn series(

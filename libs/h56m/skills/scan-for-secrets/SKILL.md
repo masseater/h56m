@@ -9,7 +9,7 @@ h56m is a secret scanner whose engine runs in a native addon. From code, `makeDe
 
 ## Setup
 
-Install the package with its peer `effect` (4.1 or later). Node.js 26.13.1 or later is required, and the addon is built for `darwin-arm64`, `linux-x64-gnu` and `win32-x64-msvc` only; on any other platform the first scan fails with an `H56mError` saying there is no h56m addon for it.
+Install the package with its peer `effect` (4.2 or later). Node.js 26.13.1 or later is required, and the addon is built for `darwin-arm64`, `linux-x64-gnu` and `win32-x64-msvc` only; on any other platform the first scan fails with an `H56mError` saying there is no h56m addon for it.
 
 h56m has no rules of its own. Give `makeDetector` the rules to run; `chosenIn` names the rules of a plugin the way a config does, so the Betterleaks rules are `chosenIn("betterleaks", betterleaks())`.
 
@@ -86,7 +86,7 @@ A secret in the message of a commit is reported at a place such as `コミット
 
 ### Handle failures
 
-`makeDetector` fails with `H56mError` when it gets no rule or an invalid one (a bad regex, a duplicate rule id). It is an Effect failure, not a thrown exception: inside Effect, handle it with `Effect.catchTag("H56mError", …)`; `Effect.runPromise` rejects with the error, whose `message` names the cause, such as `h56m could not lint: Error: local/bad: invalid regex "("`.
+`makeDetector` fails with `H56mError` when it gets no rule or an invalid one (a bad regex, a duplicate rule id). It is an Effect failure, not a thrown exception: inside Effect, handle it with `Effect.catchTag("H56mError", …)`; `Effect.runPromise` rejects with the error, whose `message` names the cause, such as `local/bad: invalid regex "("`.
 
 Treat a failure as a failed check. Code that turns an `H56mError` into "no findings" lets every secret through.
 
