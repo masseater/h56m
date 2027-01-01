@@ -17,11 +17,11 @@ import { parse } from "smol-toml";
 import { expect } from "vite-plus/test";
 
 import type { EngineConfig, EngineRule } from "#/native.ts";
-import { CONFIDENCES } from "#/rule.ts";
+import { SecretSchema } from "#/secret.ts";
+import type { Secret } from "#/secret.ts";
 
 import { detectorOf } from "./detector.ts";
 import type { Detector } from "./detector.ts";
-import type { Finding } from "./finding.ts";
 
 /** @hime5 h56m.test.betterleaks-scans.fixture */
 const FIXTURE = "fixtures/betterleaks-scans.json.gz";
@@ -96,9 +96,9 @@ const keyOf = (found: Expected): string => {
   return `${found.rule}|${found.secret}|${String(found.line)}:${String(found.column)}-${String(found.endLine)}:${String(found.endColumn)}`;
 };
 
-const secretOf = ({ secret }: Finding): string => Redacted.value(secret);
+const secretOf = ({ secret }: Secret): string => Redacted.value(secret);
 
-const isPathOnly = (found: Finding): boolean =>
+const isPathOnly = (found: Secret): boolean =>
   Str.isEmpty(secretOf(found)) && found.line === FIRST_LINE && found.endColumn === NOWHERE;
 
 const shiftOf = (scan: Scan): number => Math.max(scan.startLine, FIRST_LINE) - FIRST_LINE;
@@ -108,7 +108,7 @@ const offsetOn = (scan: Scan, line: number): number =>
 
 const expectedOf =
   (scan: Scan) =>
-  (found: Finding): Expected => {
+  (found: Secret): Expected => {
     if (isPathOnly(found)) {
       return {
         rule: found.rule,
@@ -251,7 +251,7 @@ const ConfigSchema = Schema.Struct({
 
 type Config = typeof ConfigSchema.Type;
 
-const isConfidence = Schema.is(Schema.Literals(CONFIDENCES));
+const isConfidence = Schema.is(SecretSchema.fields.confidence);
 
 const joinedFilter = (shared: string, own: string): string =>
   pipe(
@@ -303,7 +303,7 @@ const failureKeys = ({ message }: { readonly message: string }): readonly string
 
 const keysOf =
   (scan: Scan) =>
-  (findings: readonly Finding[]): readonly string[] => {
+  (findings: readonly Secret[]): readonly string[] => {
     const expected = pipe(findings, Arr.map(expectedOf(scan)));
     return sortedKeys(expected);
   };

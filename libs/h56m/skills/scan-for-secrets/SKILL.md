@@ -131,7 +131,7 @@ To tune which rules run, exclude paths or settle a finding that is no leak, read
 ## 出典
 
 - [makeDetector, chosenIn and scanText](../../src/detector/detector.ts)
-- [what a finding holds](../../src/detector/finding.ts)
+- [what a finding holds](../../src/secret.ts)
 - [the tests of the detector](../../src/detector/detector.boundary.test.ts)
 - [the commits and staged commands](../../src/commits.ts)
 - [how a range is read](../../src/changes/range.ts)

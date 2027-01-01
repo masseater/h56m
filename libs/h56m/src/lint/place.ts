@@ -2,9 +2,10 @@ import type { defineLinter } from "@r_masseater/vpa-lintframe";
 import type { checkNative } from "@r_masseater/vpa-lintframe/addon";
 import type { Effect } from "effect";
 
-import type { Detector, Finding as Secret } from "#/detector/index.ts";
+import type { Detector } from "#/detector/index.ts";
 import type { H56mError } from "#/errors.ts";
 import type { H56mRule } from "#/rule.ts";
+import type { Secret } from "#/secret.ts";
 import type { OwnSchema } from "#/settings.ts";
 import type { ToolError, ToolServices } from "#/tool.ts";
 
