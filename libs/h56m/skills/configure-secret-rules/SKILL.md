@@ -89,7 +89,7 @@ const acmeSecret = defineRule({
 export const local = definePlugin({ rules: { "acme-secret": acmeSecret } });
 ```
 
-- `components` lists the rules that must also match. A rule that is only a component needs no id in a plugin and is not reported on its own.
+- `components` lists the rules that must also match. Each of them needs a `regex` and no `components` of its own. A rule that is only a component needs no id in a plugin and is not reported on its own.
 - `within` is how far the component may be. `5L` is lines, counted from the line of the match, so `1L` is that line alone and `5L` goes 4 lines up and down. `200C` is bytes from the start and the end of the match. Put `-` first for before the match or `+` for after it, and a comma between the two: `-2L,+10L`. With both units only the lines count. Without `within` the component may be anywhere in the file.
 - `optional: true` reports the match without that component as well.
 
