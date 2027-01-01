@@ -2,32 +2,21 @@ use std::collections::HashSet;
 
 use anyhow::Result;
 use h56m_git::{Addition, Changes};
-use tracing::info_span;
 
-use super::{Detector, Part};
+use super::{Detector, Source};
 use crate::finding::Finding;
 
 impl Detector {
     fn scan_addition(&self, addition: &Addition<'_>) -> Result<Vec<Finding>> {
-        let mut findings = Vec::new();
-        for (text, above) in addition.blocks() {
-            let found = self.scan_part(Part {
-                path: addition.path(),
-                text,
-                file: addition.file(),
-            })?;
-            findings.extend(found.into_iter().map(|finding| Finding {
-                line: finding.line + above,
-                end_line: finding.end_line + above,
-                commit: addition.commit(),
-                ..finding
-            }));
-        }
-        Ok(findings)
+        let source = Source {
+            path: addition.path(),
+            file: addition.file(),
+            commit: addition.commit(),
+        };
+        self.scan_blocks(&source, addition.blocks())
     }
 
     pub fn scan_changes(&self, changes: &Changes, paths: &HashSet<&str>) -> Result<Vec<Finding>> {
-        let _span = info_span!("h56m.scan_changes", "h56m.files" = paths.len()).entered();
         let found = changes.each(paths, |addition| self.scan_addition(addition))?;
         let mut seen = HashSet::new();
         let mut findings: Vec<Finding> = found.into_iter().flatten().collect();
@@ -175,6 +164,22 @@ mod tests {
         assert_eq!(paths(&found), ["a.ts"]);
         assert_eq!((found[0].line, found[0].column), (3, 12));
         assert_eq!((found[0].end_line, found[0].end_column), (3, 51));
+    }
+
+    #[test]
+    fn the_excerpt_hides_a_secret_that_another_added_block_reveals() {
+        let config = json!({ "rules": [{ "id": "word", "regex": "word=([a-z]+)" }] });
+        let detector = Detector::new(&config, []).unwrap();
+        let (directory, _) = repository();
+        let root = directory.path();
+        let base = commit(root, "a.txt", "keep\n");
+        commit(root, "a.txt", "word=ab\nkeep\nword=ba abab\n");
+        let found = scanned(&detector, root, &history(Some(base)));
+        let shown: Vec<(usize, &str)> = found
+            .iter()
+            .map(|finding| (finding.line, &*finding.excerpt))
+            .collect();
+        assert_eq!(shown, [(1, "word=**"), (3, "word=** ****")]);
     }
 
     #[test]

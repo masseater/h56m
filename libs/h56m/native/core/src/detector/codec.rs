@@ -1,9 +1,11 @@
-use h56m_text::Range;
+use std::range::Range;
+
+use h56m_text::line_end;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Segment {
-    encoded: Range,
-    decoded: Range,
+    encoded: Range<usize>,
+    decoded: Range<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -14,11 +16,15 @@ enum Kind {
     Percent,
 }
 
-type Found = (Kind, Range);
+type Found = (Kind, Range<usize>);
 
 const BLOCK: usize = 32;
 const SHORTEST_RUN: usize = 16;
 const SHORTEST_HEX: usize = 32;
+
+const fn touches(one: Range<usize>, other: Range<usize>) -> bool {
+    other.start <= one.end && other.end >= one.start
+}
 
 const fn is_hex(c: u8) -> bool {
     c.is_ascii_hexdigit()
@@ -65,7 +71,7 @@ fn escape_at(d: &[u8], at: usize) -> Option<usize> {
 }
 
 fn percents(d: &[u8], start: usize) -> usize {
-    let line = memchr::memchr(b'\n', &d[start..]).map_or(d.len(), |at| start + at);
+    let line = line_end(d, start);
     memchr::memrchr_iter(b'%', &d[start..line])
         .find(|at| percent_at(d, start + at))
         .map_or(start, |at| start + at + 3)
@@ -199,7 +205,7 @@ fn outranked(all: &[Found], index: usize) -> bool {
     let (kind, range) = all[index];
     let near = &all[index.saturating_sub(1)..(index + 2).min(all.len())];
     near.iter()
-        .any(|(other, at)| *other > kind && range.overlaps(*at))
+        .any(|(other, at)| *other > kind && touches(range, *at))
 }
 
 const fn b64_value(c: u8) -> u8 {
@@ -317,7 +323,7 @@ pub fn decode(data: &[u8]) -> (Vec<u8>, Vec<Segment>) {
     let mut at = 0;
     for (index, (kind, range)) in all.iter().enumerate() {
         value.clear();
-        if outranked(&all, index) || !decode_one(*kind, &data[range.start..range.end], &mut value) {
+        if outranked(&all, index) || !decode_one(*kind, &data[*range], &mut value) {
             continue;
         }
         if segments.is_empty() {
@@ -355,14 +361,17 @@ fn encoded_offset(segments: &[Segment], offset: usize, round_up: bool) -> usize 
     }
 }
 
-pub fn overlapping(segments: &[Segment], range: Range) -> Option<Range> {
+pub fn overlapping(segments: &[Segment], range: Range<usize>) -> Option<Range<usize>> {
     let first = segments.partition_point(|s| s.decoded.end < range.start);
     let count = segments[first..].partition_point(|s| s.decoded.start <= range.end);
     let last = (first + count).checked_sub(1).filter(|_| count > 0)?;
-    Some(segments[first].decoded.merge(segments[last].decoded))
+    Some(Range {
+        start: segments[first].decoded.start,
+        end: segments[last].decoded.end,
+    })
 }
 
-pub fn to_original(levels: &[Vec<Segment>], decoded: Range) -> (Range, bool) {
+pub fn to_original(levels: &[Vec<Segment>], decoded: Range<usize>) -> (Range<usize>, bool) {
     let mut range = decoded;
     let mut encoded = false;
     for segments in levels.iter().rev() {
@@ -375,16 +384,15 @@ pub fn to_original(levels: &[Vec<Segment>], decoded: Range) -> (Range, bool) {
     (range, encoded)
 }
 
-pub fn current_line(near: Range, bytes: &[u8]) -> &[u8] {
+pub fn current_line(near: Range<usize>, bytes: &[u8]) -> &[u8] {
     let from = near.start.min(bytes.len().saturating_sub(1));
     let start = memchr::memrchr(b'\n', &bytes[..(from + 1).min(bytes.len())]).unwrap_or(0);
-    let end = memchr::memchr(b'\n', &bytes[near.end..]).map_or(bytes.len(), |i| near.end + i);
-    &bytes[start..end]
+    &bytes[start..line_end(bytes, near.end)]
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Range, decode, each_start, is_b64, to_original};
+    use super::{Range, decode, each_start, is_b64, to_original, touches};
     use fastrand::Rng;
 
     const SECRET: &str = concat!("sk", "_live_", "abcdefghijklmnop");
@@ -498,6 +506,22 @@ mod tests {
                 .filter(|at| starts_at(bytes, *at))
                 .collect::<Vec<_>>();
             assert_eq!(found, plain, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn ranges_that_touch_overlap() {
+        let middle = Range::from(3..5);
+        for (start, end, is_touching) in [
+            (0, 2, false),
+            (0, 3, true),
+            (4, 4, true),
+            (5, 9, true),
+            (6, 9, false),
+        ] {
+            let other = Range { start, end };
+            assert_eq!(touches(middle, other), is_touching, "{other:?}");
+            assert_eq!(touches(other, middle), is_touching, "{other:?}");
         }
     }
 

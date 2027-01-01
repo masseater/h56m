@@ -7,9 +7,6 @@ import { expect } from "vite-plus/test";
 
 import { recommended } from "./index.ts";
 
-/** @hime5 h56m-rules.test.practices.timeout */
-const TIMEOUT = 120_000;
-
 /** @hime5 h56m-rules.test.practices.file */
 const FILE = "notes.md";
 
@@ -152,13 +149,9 @@ const leavesKnownTokens = Effect.gen(function* leavesKnownTokens() {
 });
 
 layer(nodeServicesLayer)("practices rules", (it) => {
-  it.effect.each(Rec.toEntries(PLACES))("report a key once in %s", reportsOnce, TIMEOUT);
+  it.effect.each(Rec.toEntries(PLACES))("report a key once in %s", reportsOnce);
 
-  it.effect.each(SILENT)("stay silent on %j", staysSilent, TIMEOUT);
+  it.effect.each(SILENT)("stay silent on %j", staysSilent);
 
-  it.effect(
-    "leave a token that a Betterleaks rule knows to that rule",
-    () => leavesKnownTokens,
-    TIMEOUT,
-  );
+  it.effect("leave a token that a Betterleaks rule knows to that rule", () => leavesKnownTokens);
 });

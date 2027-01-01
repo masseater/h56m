@@ -8,7 +8,6 @@ use mimalloc::MiMalloc;
 use napi::{Env, JsString, Result};
 use napi_derive::napi;
 use serde_json::Value;
-use tracing::info_span;
 
 vpa_lintframe::telemetry!();
 
@@ -207,7 +206,6 @@ impl SecretDetector {
     #[napi]
     pub fn scan<'env>(&self, env: &'env Env, input: TextInput) -> Result<Vec<Finding<'env>>> {
         let TextInput { path, text } = input;
-        let _entered = info_span!("h56m.scan", "code.file.path" = path.as_str()).entered();
         shown(env, self.detector.scan(&path, text.as_bytes()))
     }
 

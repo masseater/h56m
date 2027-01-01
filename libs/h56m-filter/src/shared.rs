@@ -9,6 +9,12 @@ pub struct Shared<T> {
     built: OnceLock<Result<T, String>>,
 }
 
+impl<T> PartialEq for Shared<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.sources == other.sources
+    }
+}
+
 impl<T> Shared<T> {
     pub fn get(&self, build: impl FnOnce(&[String]) -> Result<T>) -> Result<&T> {
         self.built
@@ -20,14 +26,19 @@ impl<T> Shared<T> {
 
 pub type Interned<T> = HashMap<Vec<String>, Arc<Shared<T>>>;
 
-pub fn intern<T>(known: &mut Interned<T>, sources: Vec<String>) -> Arc<Shared<T>> {
+pub fn intern<T>(
+    known: &mut Interned<T>,
+    sources: Vec<String>,
+    check: impl FnOnce(&[String]) -> Result<()>,
+) -> Result<Arc<Shared<T>>> {
     if let Some(shared) = known.get(&sources) {
-        return Arc::clone(shared);
+        return Ok(Arc::clone(shared));
     }
+    check(&sources)?;
     let shared = Arc::new(Shared {
         sources: sources.clone(),
         built: OnceLock::new(),
     });
     known.insert(sources, Arc::clone(&shared));
-    shared
+    Ok(shared)
 }

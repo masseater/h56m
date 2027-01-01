@@ -56,7 +56,7 @@ pub fn source_offset(text: &[u8], decoded: usize) -> usize {
 
 #[must_use]
 pub fn length(text: &[u8]) -> usize {
-    Runes(text).count()
+    std::str::from_utf8(text).map_or_else(|_| Runes(text).count(), |text| text.chars().count())
 }
 
 fn lower_rune(rune: char) -> char {
@@ -188,8 +188,11 @@ pub fn decimal(number: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use fastrand::Rng;
+
     use super::{
-        decimal, decoded, from_base64, length, lower, replace, source_offset, split, trim, upper,
+        Runes, decimal, decoded, from_base64, length, lower, replace, source_offset, split, trim,
+        upper,
     };
 
     const BROKEN: &[u8] = b"a\xe3\x81-\xff\xc3\xa9";
@@ -203,6 +206,21 @@ mod tests {
         assert_eq!(source_offset(BROKEN, 1 + 3 + 3), 3);
         assert_eq!(source_offset(BROKEN, 13), BROKEN.len());
         assert_eq!(lower(b"A\xff"), "a\u{fffd}");
+    }
+
+    #[test]
+    fn the_length_of_any_bytes_is_the_number_of_their_runes() {
+        let mut random = Rng::with_seed(7);
+        for _ in 0..2_000 {
+            let text: String = (0..random.usize(..40))
+                .map(|_| random.choice(["a", "b\n", "é", "日", "\u{1f600}"]).unwrap())
+                .collect();
+            let bytes = text.as_bytes();
+            let (start, end) = bytes.split_at(random.usize(..=bytes.len()));
+            for part in [bytes, start, end] {
+                assert_eq!(length(part), Runes(part).count(), "{part:?}");
+            }
+        }
     }
 
     #[test]

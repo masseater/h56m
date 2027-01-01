@@ -50,9 +50,9 @@ const findingOf = (secret: Secret): Finding => ({
 });
 
 const secretsIn =
-  (place: Place, { filter = "", ignoredSecrets = [] }: Own, files: readonly string[]) =>
+  (place: Place, settings: Own, files: readonly string[]) =>
   (rules: readonly Chosen[]): Effect.Effect<readonly Finding[], ToolError, ToolServices> =>
-    detectorFor({ rules, filter, ignoredSecrets }).pipe(
+    detectorFor({ ...settings, rules }).pipe(
       Effect.flatMap((detector) => place.secrets(detector, files)),
       Effect.mapBoth({ onFailure: toolFailed("h56m"), onSuccess: Arr.map(findingOf) }),
     );

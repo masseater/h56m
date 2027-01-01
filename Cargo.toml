@@ -16,6 +16,29 @@ edition = "2024"
 repository = "https://github.com/masseater/h56m"
 rust-version = "1.100"
 
+[workspace.dependencies]
+aho-corasick = "=1.1.5"
+anyhow = "=1.0.106"
+base64 = "=0.23.1"
+fastrand = "=2.5.0"
+h56m-filter = { path = "libs/h56m-filter" }
+h56m-git = { path = "libs/h56m-git" }
+h56m-pattern = { path = "libs/h56m-pattern" }
+h56m-search = { path = "libs/h56m-search" }
+h56m-text = { path = "libs/h56m-text" }
+memchr = "=2.8.4"
+mimalloc = "=3.7.3"
+rayon = "=1.12.0"
+regex = "=1.13.2"
+regex-automata = { version = "=0.4.19", default-features = false }
+regex-syntax = "=0.8.12"
+serde = "=1.0.230"
+serde_json = "=1.0.158"
+tempfile = "=3.27.0"
+tiktoken-rs = "=0.12.2"
+tracing = "=0.1.45"
+vpa-lintframe = { git = "https://github.com/masseater/vpa", tag = "vpa-lintframe-v0.16.0" }
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 ambiguous_negative_literals = "warn"

@@ -20,11 +20,11 @@ use h56m_filter::Confidence;
 use h56m_text::{Columns, Lines};
 use rayon::prelude::*;
 use serde_json::Value;
-use tracing::{Span, info_span};
+use tracing::info_span;
 
 use crate::finding::{Finding, digest_of};
 use config::Config;
-use excerpt::Excerpts;
+use excerpt::{Excerpts, Secrets};
 use hits::Hit;
 use scanner::Scanner;
 
@@ -58,11 +58,10 @@ pub struct Detector {
     ignored: HashSet<String>,
 }
 
-#[derive(Clone, Copy)]
-struct Part<'a> {
+struct Source<'a> {
     path: &'a str,
-    text: &'a [u8],
     file: &'a [u8],
+    commit: Option<String>,
 }
 
 fn is_digest(value: &str) -> bool {
@@ -102,12 +101,18 @@ impl Detector {
         })
     }
 
-    fn finding(&self, part: Part<'_>, columns: &mut Columns<'_>, hit: &Hit) -> Option<Finding> {
+    fn finding(
+        &self,
+        source: &Source<'_>,
+        above: usize,
+        columns: &mut Columns<'_>,
+        hit: &Hit,
+    ) -> Option<Finding> {
         let rule = self.scanner.rule(hit);
         let digest = digest_of(if rule.reads_text() {
             &hit.secret
         } else {
-            part.file
+            source.file
         });
         if self.ignored.contains(&digest) {
             return None;
@@ -118,48 +123,58 @@ impl Detector {
             rule: rule.config.id.clone(),
             description: rule.config.description.clone(),
             confidence: confidence.unwrap_or(Confidence::Medium),
-            path: part.path.to_owned(),
-            line: hit.start_line,
+            path: source.path.to_owned(),
+            line: hit.start_line + above,
             column: before_start + 1,
-            end_line: hit.end_line,
+            end_line: hit.end_line + above,
             end_column: before_end,
             excerpt: Arc::default(),
             digest,
             secret: String::from_utf8_lossy(&hit.secret).into_owned(),
-            commit: None,
+            commit: source.commit.clone(),
             encoded: hit.encoded,
         })
     }
 
     pub fn scan(&self, path: &str, text: &[u8]) -> Result<Vec<Finding>> {
-        self.scan_part(Part {
+        let source = Source {
             path,
-            text,
             file: text,
-        })
+            commit: None,
+        };
+        self.scan_blocks(&source, [(text, 0)])
     }
 
-    fn scan_part(&self, part: Part<'_>) -> Result<Vec<Finding>> {
-        let text = lossy::decoded(part.text);
-        let mut hits = self.scanner.scan(part.path, &text)?;
-        if hits.is_empty() {
-            return Ok(Vec::new());
-        }
-        hits.sort_by_key(|hit| (hit.start, hit.end));
-        let lines = Lines::new(&text);
-        let mut columns = Columns::new(&lines);
-        let mut excerpts = None;
+    fn scan_blocks<'a>(
+        &self,
+        source: &Source<'_>,
+        blocks: impl IntoIterator<Item = (&'a [u8], usize)>,
+    ) -> Result<Vec<Finding>> {
+        let span = info_span!(parent: None, "h56m.scan", "code.file.path" = source.path);
+        let _entered = span.entered();
+        let scanned = blocks.into_iter().filter_map(|(text, above)| {
+            let text = lossy::decoded(text);
+            let mut hits = self.scanner.scan(source.path, &text);
+            hits.sort_by_key(|hit| (hit.start, hit.end));
+            (!hits.is_empty()).then_some((text, above, hits))
+        });
+        let scanned: Vec<_> = scanned.collect();
         let mut findings = Vec::new();
-        for hit in &hits {
-            let Some(mut finding) = self.finding(part, &mut columns, hit) else {
-                continue;
-            };
-            let excerpts = match &mut excerpts {
-                Some(excerpts) => excerpts,
-                none => none.insert(Excerpts::new(&text, &hits)?),
-            };
-            finding.excerpt = excerpts.of(hit);
-            findings.push(finding);
+        if scanned.is_empty() {
+            return Ok(findings);
+        }
+        let secrets = Secrets::of(scanned.iter().map(|(.., hits)| hits))?;
+        for (text, above, hits) in &scanned {
+            let lines = Lines::new(text);
+            let mut columns = Columns::new(&lines);
+            let mut excerpts = Excerpts::new(text, hits, &secrets);
+            for hit in hits {
+                let finding = self.finding(source, *above, &mut columns, hit);
+                findings.extend(finding.map(|finding| Finding {
+                    excerpt: excerpts.of(hit),
+                    ..finding
+                }));
+            }
         }
         Ok(findings)
     }
@@ -169,13 +184,9 @@ impl Detector {
         paths: &[String],
         read: impl Fn(&str) -> Result<Option<Vec<u8>>> + Sync,
     ) -> Result<Vec<Finding>> {
-        let span = Span::current();
         let found: Vec<Result<Vec<Finding>>> = paths
             .par_iter()
             .map(|path| {
-                let _entered =
-                    info_span!(parent: &span, "h56m.scan", "code.file.path" = path.as_str())
-                        .entered();
                 let Some(bytes) = read(path)? else {
                     return Ok(Vec::new());
                 };

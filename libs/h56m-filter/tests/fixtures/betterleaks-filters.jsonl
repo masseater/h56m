@@ -533,3 +533,63 @@
 {"filter":"all([finding.match_line_end_idx], {false},)","secret":"  x  ","captures":{},"answer":"false"}
 {"filter":"finding.captures. hosthost  in [\"a.example\"]","secret":"a","captures":null,"answer":"false"}
 {"filter":"finding. captures .hostin in   [\"a.example\"]","secret":" x ","captures":{},"answer":"false"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {int(#) > 0})) > 0","secret":"1-x","captures":null,"answer":"true"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {int(#) > 0})) > 0","secret":"x-1","captures":null,"answer":"error"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {int(#) > 0})) >= 1","secret":"1-x","captures":null,"answer":"true"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {int(#) > 0})) >= 0","secret":"1-x","captures":null,"answer":"error"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {int(#) > 0})) > 1","secret":"1-2-x","captures":null,"answer":"true"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {int(#) > 0})) > 1","secret":"1-x-2","captures":null,"answer":"error"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {int(#) > 0})) >= 2","secret":"1-2-x","captures":null,"answer":"true"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {int(#) > 0})) >= 2","secret":"1-x-2","captures":null,"answer":"error"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {int(#) > 0})) < 2","secret":"1-2-x","captures":null,"answer":"false"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {int(#) > 0})) < 1","secret":"1-x","captures":null,"answer":"error"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {int(#) > 0})) <= 1","secret":"1-2-x","captures":null,"answer":"false"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {int(#) > 0})) <= 0","secret":"1-x","captures":null,"answer":"error"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {int(#) > 0})) == 1","secret":"1-x","captures":null,"answer":"error"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {int(#) > 0})) > -1","secret":"1-x","captures":null,"answer":"error"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {int(#) > 0})) > (2 - 1)","secret":"1-2-x","captures":null,"answer":"true"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {# != \"a\"})) <= 2","secret":"a-b-c-d","captures":null,"answer":"false"}
+{"filter":"filter(split(finding.secret, \"-\"), {int(#) > 0})[0] == \"1\"","secret":"1-x","captures":null,"answer":"true"}
+{"filter":"filter(split(finding.secret, \"-\"), {int(#) > 0})[0] == \"1\"","secret":"x-1","captures":null,"answer":"error"}
+{"filter":"filter(split(finding.secret, \"-\"), {int(#) > 1})[0] == \"1\"","secret":"1-1","captures":null,"answer":"error"}
+{"filter":"filter(split(finding.secret, \"-\"), {int(#) > 0})[1] == \"2\"","secret":"1-2-x","captures":null,"answer":"error"}
+{"filter":"filter(split(finding.secret, \"-\"), {int(#) > 0})?.[0] == \"1\"","secret":"1-x","captures":null,"answer":"error"}
+{"filter":"filter(split(finding.secret, \"-\"), {int(#) > 0})[1 - 1] == \"1\"","secret":"1-x","captures":null,"answer":"true"}
+{"filter":"filter(filter(split(finding.secret, \"-\"), {# != \"a\"}), {int(#) > 0})[0] == \"1\"","secret":"a-1-x","captures":null,"answer":"true"}
+{"filter":"let kept = filter(split(finding.secret, \"-\"), {# != \"a\"}); kept[-1] == \"c\"","secret":"b-c-a","captures":null,"answer":"true"}
+{"filter":"map(filter(split(finding.secret, \"-\"), {# != \"a\"}), {int(#)})[0] == 1","secret":"a-1-x","captures":null,"answer":"true"}
+{"filter":"len(map(filter(split(finding.secret, \"-\"), {# != \"a\"}), {int(#)})) == 2","secret":"a-1-x","captures":null,"answer":"true"}
+{"filter":"len(map(filter(split(finding.secret, \"-\"), {# != \"a\"}), {int(#)})) > 0","secret":"x-1","captures":null,"answer":"true"}
+{"filter":"len(map(split(finding.secret, \"-\"), {int(#)})) == 2","secret":"x-1","captures":null,"answer":"error"}
+{"filter":"map(filter(split(finding.secret, \"-\"), {int(#) > 0}), {setConfidence(\"high\")}) == [\"high\"]","secret":"1-x","captures":null,"answer":"error","level":"high"}
+{"filter":"map(filter(split(finding.secret, \"-\"), {# != \"a\"}), {len(filter(split(finding.secret, \"-\"), {int(#) > 0})) > 0}) == [true]","secret":"1-x","captures":null,"answer":"error"}
+{"filter":"any(split(finding.secret, \"-\"), {# == \"x\"}) || any(split(finding.secret, \"-\"), {int(#) > 0})","secret":"a-x","captures":null,"answer":"error"}
+{"filter":"any(split(finding.secret, \"-\"), {# == \"x\"}) || any(split(finding.secret, \"-\"), {int(#) > 0})","secret":"x-a","captures":null,"answer":"true"}
+{"filter":"(any(split(finding.secret, \"-\"), {# == \"x\"}) || any(split(finding.secret, \"-\"), {# == \"y\"})) || any(split(finding.secret, \"-\"), {int(#) > 0})","secret":"a-x","captures":null,"answer":"error"}
+{"filter":"any(split(finding.secret, \"-\"), {# == \"x\"}) || (any(split(finding.secret, \"-\"), {# == \"y\"}) || any(split(finding.secret, \"-\"), {int(#) > 0}))","secret":"a-x","captures":null,"answer":"error"}
+{"filter":"any(split(finding.secret, \"-\"), {# == \"x\"}) || any(split(finding.secret, \"-\"), {# == \"y\"}) || any(split(finding.secret, \"-\"), {int(#) > 0})","secret":"x-a","captures":null,"answer":"true"}
+{"filter":"false || any(split(finding.secret, \"-\"), {# == \"x\"}) || false || any(split(finding.secret, \"-\"), {int(#) > 0})","secret":"a-x","captures":null,"answer":"error"}
+{"filter":"len(\"ab\") == 1 || any(split(finding.secret, \"-\"), {# == \"x\"}) || any(split(finding.secret, \"-\"), {int(#) > 0})","secret":"a-x","captures":null,"answer":"true"}
+{"filter":"any(split(finding.secret, \"-\"), {# == \"x\"}) || len(\"ab\") == 1 || any(split(finding.secret, \"-\"), {int(#) > 0})","secret":"a-x","captures":null,"answer":"true"}
+{"filter":"any(split(finding.secret, \"-\"), {# == \"x\"}) || any(split(finding.secret, \"_\"), {int(#) > 0})","secret":"a-x","captures":null,"answer":"true"}
+{"filter":"any(split(finding.secret, \"-\"), {# == \"x\"}) || any(split(finding.secret, \"-\"), {# == \"y\"}) || any(split(finding.secret, \"_\"), {int(#) > 0})","secret":"a-x","captures":null,"answer":"true"}
+{"filter":"len(filter(split(finding.secret, \"-\"), {# == \"x\"})) > 0 || any(split(finding.secret, \"-\"), {int(#) > 0})","secret":"a-x","captures":null,"answer":"true"}
+{"filter":"all(split(finding.secret, \"-\"), {# != \"x\"}) && all(split(finding.secret, \"-\"), {int(#) > 0})","secret":"a-x","captures":null,"answer":"error"}
+{"filter":"all(split(finding.secret, \"-\"), {# != \"x\"}) && all(split(finding.secret, \"-\"), {int(#) > 0})","secret":"x-a","captures":null,"answer":"false"}
+{"filter":"any(split(finding.secret, \"-\"), {# == \"x\"}) && any(split(finding.secret, \"-\"), {int(#) > 0})","secret":"a-b","captures":null,"answer":"false"}
+{"filter":"any(split(finding.secret, \"-\"), {# == \"a\"}) && any(split(finding.secret, \"-\"), {int(#) > 0})","secret":"a-b","captures":null,"answer":"error"}
+{"filter":"all(split(finding.secret, \"-\"), {# != \"a\"}) || all(split(finding.secret, \"-\"), {int(#) > 0})","secret":"x-y","captures":null,"answer":"true"}
+{"filter":"any(split(finding.secret, \"-\"), {# == \"x\"}) || all(split(finding.secret, \"-\"), {int(#) > 0})","secret":"a-x","captures":null,"answer":"true"}
+{"filter":"any(split(finding.secret, \"-\"), {any(split(finding.secret, \"-\"), {# == \"x\"})}) || any(split(finding.secret, \"-\"), {any(split(finding.secret, \"-\"), {int(#) > 0})})","secret":"a-x","captures":null,"answer":"error"}
+{"filter":"any(map(filter(split(finding.secret, \"-\"), {# != \"a\"}), {# + \"1\"}), {# == \"b1\"}) || any(map(filter(split(finding.secret, \"-\"), {# != \"a\"}), {# + \"2\"}), {# == \"b2\"})","secret":"a-b","captures":null,"answer":"true"}
+{"filter":"any(map(filter(split(finding.secret, \"-\"), {# != \"a\"}), {# + \"1\"}), {# == \"c\"}) || any(map(filter(split(finding.secret, \"-\"), {# != \"a\"}), {# + \"2\"}), {# == \"b2\"})","secret":"a-b","captures":null,"answer":"false"}
+{"filter":"9007199254740993 == 9007199254740992","secret":"x","captures":null,"answer":"false"}
+{"filter":"len(finding.secret) + 9007199254740992 == 9007199254740992","secret":"x","captures":null,"answer":"false"}
+{"filter":"len(finding.secret) + 9007199254740992 > 9007199254740992","secret":"x","captures":null,"answer":"true"}
+{"filter":"len(finding.secret) * 2.5 == 5.0","secret":"ab","captures":null,"answer":"true"}
+{"filter":"len(finding.secret) + 2.5 == 4.5","secret":"ab","captures":null,"answer":"true"}
+{"filter":"len(finding.secret) - 2.5 == -0.5","secret":"ab","captures":null,"answer":"true"}
+{"filter":"(len(finding.secret) > 5 ? [] : nil) == nil","secret":"ab","captures":null,"answer":"true"}
+{"filter":"nil == (len(finding.secret) > 5 ? nil : [\"a\"])","secret":"ab","captures":null,"answer":"false"}
+{"filter":"finding.captures == nil","secret":"ab","captures":null,"answer":"true"}
+{"filter":"finding.captures != nil","secret":"ab","captures":null,"answer":"false"}

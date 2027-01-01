@@ -2,29 +2,18 @@ import { callAddon, exposes, loadAddon } from "@r_masseater/vpa-lintframe/addon"
 import { Effect, Schema } from "effect";
 
 import { H56mError, failedWith } from "#/errors.ts";
-import type { Confidence } from "#/rule.ts";
+import type { Component, H56mRule } from "#/rule.ts";
 
 /** @hime5 h56m.native.engine-component */
-export interface EngineComponent {
+export interface EngineComponent extends Omit<Component, "rule"> {
   readonly id: string;
-  readonly within?: string;
-  readonly optional?: boolean;
 }
 
 /** @hime5 h56m.native.engine-rule */
-export interface EngineRule {
+export interface EngineRule extends Omit<H56mRule, "meta" | "options" | "components"> {
   readonly id: string;
   readonly description: string;
-  readonly regex?: string;
-  readonly path?: string;
-  readonly keywords?: readonly string[];
-  readonly prefilter?: string;
-  readonly filter?: string;
-  readonly skipReport?: boolean;
-  readonly specificity?: number;
-  readonly valueGroup?: number;
-  readonly confidence?: Confidence;
-  readonly components?: readonly EngineComponent[];
+  readonly components: readonly EngineComponent[];
 }
 
 /** @hime5 h56m.native.engine-config */

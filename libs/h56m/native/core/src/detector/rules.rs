@@ -91,12 +91,9 @@ impl Rule {
         !self.config.regex.is_empty()
     }
 
-    pub fn covers_path(&self, path: &str) -> Result<bool> {
-        let Some(matcher) = &self.path else {
-            return Ok(true);
-        };
-        matcher.check().with_context(|| self.config.id.clone())?;
-        Ok(matcher.is_match(path.as_bytes()))
+    pub fn covers_path(&self, path: &str) -> bool {
+        let is_covered = |matcher: &Matcher| !path.is_empty() && matcher.is_match(path.as_bytes());
+        self.path.as_ref().is_none_or(is_covered)
     }
 }
 
@@ -109,9 +106,9 @@ pub struct Rules {
 }
 
 impl Rules {
-    pub fn new(config: &Config, patterns: Vec<Patterns>) -> Result<Self> {
+    pub fn new(config: &Config) -> Result<Self> {
         let mut read: Vec<(&Arc<RuleConfig>, Patterns)> =
-            config.rules.iter().zip(patterns).collect();
+            config.rules.iter().zip(config.patterns()?).collect();
         read.sort_by_key(|(rule, _)| std::cmp::Reverse(rule.specificity));
         let mut sources = Sources::default();
         let own: Vec<(Option<usize>, Option<usize>)> = read
@@ -135,7 +132,6 @@ impl Rules {
             .zip(own)
             .map(|((config, patterns), (filter, prefilter))| {
                 wanted.push(Wanted {
-                    id: config.id.clone(),
                     keywords: config.keywords.clone(),
                     regex: patterns.regex,
                     is_reported: !config.skip_report,

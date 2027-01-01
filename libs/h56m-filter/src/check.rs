@@ -7,7 +7,6 @@ use crate::op::Op;
 use crate::parse::{ATTRIBUTES, FINDING, UNSUPPORTED};
 use crate::tree::Expr;
 use crate::value::Value;
-use h56m_pattern::Matcher;
 
 fn is_function(name: &str) -> bool {
     Function::named(name).is_some() || Each::named(name).is_some()
@@ -20,35 +19,9 @@ fn literal(expr: &Expr) -> Option<&str> {
     }
 }
 
-fn literals(expr: &Expr) -> Vec<&str> {
-    match expr {
-        Expr::List(items) => items.iter().filter_map(literal).collect(),
-        other => literal(other).into_iter().collect(),
-    }
-}
-
-fn check_patterns(expr: &Expr) -> Result<()> {
-    for written in literals(expr) {
-        Matcher::read(written).with_context(|| format!("invalid regex {written:?}"))?;
-    }
-    Ok(())
-}
-
-fn check_literals(function: Function, last: &Expr) -> Result<()> {
-    match function {
-        Function::MatchesAny | Function::FindMatch => check_patterns(last)?,
-        Function::ContainsAny => ensure!(
-            !literals(last).contains(&""),
-            "containsAny cannot look for \"\""
-        ),
-        Function::SetConfidence => {
-            for written in literals(last) {
-                Confidence::named(written.as_bytes())
-                    .with_context(|| format!("invalid confidence {written:?}"))?;
-            }
-        }
-        _ => {}
-    }
+fn check_confidence(written: &str) -> Result<()> {
+    Confidence::named(written.as_bytes())
+        .with_context(|| format!("invalid confidence {written:?}"))?;
     Ok(())
 }
 
@@ -96,10 +69,14 @@ impl Checker {
                 .cloned()
                 .context("# only stands in a closure")?,
             Expr::List(items) => self.list(items)?,
-            Expr::Field(target, name) => self.field(target, name)?,
-            Expr::Key(target, key) => self.key(target, key)?,
-            Expr::MaybeField(target, name) => self.field(target, name)?.maybe(),
-            Expr::MaybeKey(target, key) => self.key(target, key)?.maybe(),
+            Expr::Member {
+                target,
+                key,
+                is_maybe,
+            } => {
+                let kind = self.member(target, key)?;
+                if *is_maybe { kind.maybe() } else { kind }
+            }
             Expr::Slice(target, from, to) => {
                 self.takes(from, Want::Int, "[:]")?;
                 self.takes(to, Want::Int, "[:]")?;
@@ -121,6 +98,9 @@ impl Checker {
             }
             Expr::Let(name, value, body) => self.binding(name, value, body)?,
             Expr::Each(each, list, body) => self.each(*each, list, body)?,
+            Expr::Filtered(..) | Expr::First(..) | Expr::Counted(..) => {
+                bail!("a filter is checked before it is folded")
+            }
             Expr::Call(function, args) => self.call(*function, args)?,
             Expr::MatchesAny(..) | Expr::ContainsAny(..) => Kind::Bool,
             Expr::Path | Expr::FindMatch(..) => Kind::Text,
@@ -151,23 +131,17 @@ impl Checker {
         Ok(Kind::list(found))
     }
 
-    fn field(&mut self, target: &Expr, name: &str) -> Result<Kind> {
-        match self.kind(target)? {
-            Kind::Captures => Ok(Kind::Text),
-            Kind::Nothing => Ok(Kind::Nothing),
-            kind => bail!("{kind} has no {name:?}"),
-        }
-    }
-
-    fn key(&mut self, target: &Expr, key: &Expr) -> Result<Kind> {
-        match self.kind(target)? {
-            Kind::Captures => self.takes(key, Want::Text, "[] of the captures"),
-            Kind::List(item) => {
+    fn member(&mut self, target: &Expr, key: &Expr) -> Result<Kind> {
+        match (self.kind(target)?, literal(key)) {
+            (Kind::Captures, _) => self.takes(key, Want::Text, "[] of the captures"),
+            (Kind::Nothing, Some(_)) => Ok(Kind::Nothing),
+            (kind, Some(name)) => bail!("{kind} has no {name:?}"),
+            (Kind::List(item), None) => {
                 self.takes(key, Want::Int, "[] of a list")?;
                 Ok(*item)
             }
-            Kind::Text => bail!("[] cannot take one byte of a text, write x[0:1]"),
-            kind => bail!("[] takes a list or the captures, not {kind}"),
+            (Kind::Text, None) => bail!("[] cannot take one byte of a text, write x[0:1]"),
+            (kind, None) => bail!("[] takes a list or the captures, not {kind}"),
         }
     }
 
@@ -201,9 +175,6 @@ impl Checker {
                 both(Want::NumberOrText).map(|_| Kind::Bool)?
             }
             Op::Contains | Op::StartsWith | Op::EndsWith | Op::Matches => {
-                if op == Op::Matches {
-                    check_patterns(right)?;
-                }
                 both(Want::Text).map(|_| Kind::Bool)?
             }
             Op::Equal | Op::Unequal => self.equality(sign, left, right)?,
@@ -312,8 +283,10 @@ impl Checker {
                 same = paired(name, same, kind)?;
             }
         }
-        if let Some(last) = args.last() {
-            check_literals(function, last)?;
+        if function == Function::SetConfidence {
+            args.iter()
+                .filter_map(literal)
+                .try_for_each(check_confidence)?;
         }
         Ok(gives.unwrap_or(same))
     }
@@ -341,7 +314,7 @@ mod tests {
     use super::{check_filter, check_prefilter};
     use crate::parse::parse;
 
-    const MISTAKES: [(&str, &str); 37] = [
+    const MISTAKES: [(&str, &str); 33] = [
         ("entropi(finding.secret) < 3", "unknown function entropi"),
         (
             "matchesAny(findings.secret, [\"a\"])",
@@ -370,19 +343,6 @@ mod tests {
         (
             "matchesAny(finding.secret, \"a\")",
             "matchesAny takes a list of texts, not a text",
-        ),
-        (
-            "matchesAny(finding.secret, [\"ok\", \"(\"])",
-            "invalid regex \"(\"",
-        ),
-        (
-            "matchesAny(finding.secret, [`[[:foo:]]`])",
-            "unknown character class [:foo:]",
-        ),
-        ("finding.secret matches \"[\"", "invalid regex \"[\""),
-        (
-            "containsAny(finding.secret, [\"a\", \"\"])",
-            "containsAny cannot look for \"\"",
         ),
         (
             "entropy(finding.secret)",

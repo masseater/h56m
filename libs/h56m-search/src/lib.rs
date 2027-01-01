@@ -3,11 +3,12 @@ mod literals;
 mod plan;
 
 use std::collections::HashMap;
+use std::range::Range;
 use std::sync::OnceLock;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::Result;
 use h56m_pattern::{FOLDED, Matcher};
-use h56m_text::{Range, line_end, line_start, lines_after, lines_before};
+use h56m_text::{joined, line_end, line_start, lines_after, lines_before};
 use memchr::memmem;
 use rayon::prelude::*;
 use regex_automata::util::pool::Pool;
@@ -21,9 +22,10 @@ const FOLDED_BYTES: usize = 3;
 #[derive(Default)]
 struct Live {
     pass: u64,
+    applies: bool,
     starts: Vec<usize>,
-    windows: Vec<Range>,
-    line: std::ops::Range<usize>,
+    windows: Vec<Range<usize>>,
+    line: Range<usize>,
 }
 
 #[derive(Default)]
@@ -42,7 +44,7 @@ struct Marker {
 
 enum Seeds<'a> {
     Starts(Vec<usize>),
-    Windows(Vec<Range>),
+    Windows(Vec<Range<usize>>),
     Anchors(&'a Anchors),
     Whole,
 }
@@ -51,19 +53,13 @@ type Clue<'a> = (usize, Option<(&'a Regex, Seeds<'a>)>);
 
 pub struct Matches {
     pub rule: usize,
-    pub ranges: Vec<Range>,
+    pub ranges: Vec<Range<usize>>,
 }
 
 pub struct Wanted {
-    pub id: String,
     pub keywords: Vec<String>,
     pub regex: Option<Matcher>,
     pub is_reported: bool,
-}
-
-pub trait Place {
-    fn skips(&self, rule: usize) -> bool;
-    fn covers(&self, rule: usize) -> Result<bool>;
 }
 
 pub struct Text<'a> {
@@ -98,37 +94,18 @@ impl<'a> Text<'a> {
 
 struct Regex {
     matcher: Matcher,
-    plan: OnceLock<Result<Plan, String>>,
-}
-
-impl Regex {
-    const fn of(matcher: Matcher) -> Self {
-        Self {
-            matcher,
-            plan: OnceLock::new(),
-        }
-    }
-
-    fn matcher(&self) -> Result<&Matcher> {
-        self.matcher.check()?;
-        Ok(&self.matcher)
-    }
+    plan: OnceLock<Plan>,
 }
 
 struct Rule {
-    id: String,
     keywords: Vec<String>,
     regex: Option<Regex>,
 }
 
 impl Rule {
-    fn plan<'a>(&self, regex: &'a Regex) -> Result<&'a Plan> {
-        let build = || {
-            Plan::new(regex.matcher.hir(), &self.keywords)
-                .map_err(|error| format!("{}: {error:#}", self.id))
-        };
-        let plan = regex.plan.get_or_init(build);
-        plan.as_ref().map_err(|error| anyhow!("{error}"))
+    fn plan<'a>(&self, regex: &'a Regex) -> &'a Plan {
+        let build = || Plan::new(regex.matcher.hir(), &self.keywords);
+        regex.plan.get_or_init(build)
     }
 }
 
@@ -191,15 +168,17 @@ fn folded_in(at: usize, chunk: &[u8]) -> Vec<usize> {
     found
 }
 
+fn behind(ends: &[usize], reach: usize) -> Vec<Range<usize>> {
+    let ranges = ends.iter().map(|end| end.saturating_sub(reach)..end + 1);
+    joined(ranges.map(Range::from))
+}
+
 fn anchored(text: &[u8], folded: &[usize], all: &[&Anchors]) -> Vec<Vec<usize>> {
     let mut found: Vec<Vec<usize>> = all
         .iter()
         .map(|anchors| {
             let reach = anchors.reach + FOLDED_BYTES * LITERAL;
-            let places = folded.iter();
-            places
-                .flat_map(|at| at.saturating_sub(reach)..=*at)
-                .collect()
+            behind(folded, reach).into_iter().flatten().collect()
         })
         .collect();
     if all.is_empty() {
@@ -223,23 +202,19 @@ fn anchored(text: &[u8], folded: &[usize], all: &[&Anchors]) -> Vec<Vec<usize>> 
     found
 }
 
-fn is_border(text: &[u8], at: usize) -> bool {
-    text.get(at).is_none_or(|byte| byte & 0xc0 != 0x80)
-}
-
 fn window(
     text: &[u8],
     (before, after): (Extent, Extent),
-    keyword: std::ops::RangeInclusive<usize>,
-) -> Range {
+    (first, last): (usize, usize),
+) -> Range<usize> {
     Range {
         start: before.bytes.map_or_else(
-            || lines_before(text, *keyword.start(), before.lines.unwrap_or(0)),
-            |bytes| keyword.start().saturating_sub(bytes as usize),
+            || lines_before(text, first, before.lines.unwrap_or(0)),
+            |bytes| first.saturating_sub(bytes as usize),
         ),
         end: after.bytes.map_or_else(
-            || lines_after(text, *keyword.end(), after.lines.unwrap_or(0)),
-            |bytes| text.len().min(keyword.end() + bytes as usize),
+            || lines_after(text, last, after.lines.unwrap_or(0)),
+            |bytes| text.len().min(last + bytes as usize),
         ),
     }
 }
@@ -272,23 +247,24 @@ impl Live {
                 }
                 return;
             }
-            self.line = line_start(text, at)..line_end(text, at);
+            self.line = (line_start(text, at)..line_end(text, at)).into();
         }
-        self.windows.push(window(text, (before, after), at..=at));
+        self.windows.push(window(text, (before, after), (at, at)));
     }
 
-    fn offer_folded(&mut self, text: &[u8], plan: &Plan, longest: usize, at: usize) {
-        let first = |reach: usize| at.saturating_sub(reach * FOLDED_BYTES);
+    fn offer_folded(&mut self, text: &[u8], plan: &Plan, longest: usize, folded: &[usize]) {
+        let places = |reach: usize| behind(folded, reach * FOLDED_BYTES).into_iter();
         match plan {
             Plan::Whole | Plan::Anchors(_) => {}
             Plan::Starts(backs) => {
                 let deepest = backs.iter().map(|found| found.back).max();
-                self.starts
-                    .extend(first(longest + deepest.unwrap_or(0))..=at);
+                let starts = places(longest + deepest.unwrap_or(0));
+                self.starts.extend(starts.flatten());
             }
             Plan::Window(before, after) => {
-                self.windows
-                    .push(window(text, (*before, *after), first(longest)..=at));
+                let windows = places(longest)
+                    .map(|place| window(text, (*before, *after), (place.start, place.end - 1)));
+                self.windows.extend(windows);
             }
         }
     }
@@ -298,63 +274,36 @@ impl Live {
             Plan::Whole => Seeds::Whole,
             Plan::Anchors(anchors) => Seeds::Anchors(anchors),
             Plan::Starts(_) => Seeds::Starts(std::mem::take(&mut self.starts)),
-            Plan::Window(..) => Seeds::Windows(merged(std::mem::take(&mut self.windows))),
+            Plan::Window(..) => Seeds::Windows(joined(std::mem::take(&mut self.windows))),
         }
     }
-}
-
-fn merged(mut windows: Vec<Range>) -> Vec<Range> {
-    windows.sort_unstable();
-    windows.dedup_by(|next, last| {
-        let touches = next.start <= last.end;
-        if touches {
-            last.end = last.end.max(next.end);
-        }
-        touches
-    });
-    windows
 }
 
 impl Work {
-    fn enter(&mut self, rule: usize) -> &mut Live {
+    fn enter(&mut self, rule: usize, applies: impl Fn(usize) -> bool) -> Option<&mut Live> {
         let live = &mut self.live[rule];
         if live.pass != self.pass {
             live.pass = self.pass;
+            live.applies = applies(rule);
             live.starts.clear();
             live.windows.clear();
-            live.line = 0..0;
-            self.marked.push(rule);
+            live.line = Range::default();
+            if live.applies {
+                self.marked.push(rule);
+            }
         }
-        live
+        live.applies.then_some(live)
     }
 }
 
-fn ranges_of(matcher: &Matcher, text: &[u8], mut starts: Vec<usize>) -> Vec<Range> {
-    starts.retain(|start| is_border(text, *start));
-    let matches = matcher.matches(text, &starts).into_iter();
-    matches.map(|(start, end)| Range { start, end }).collect()
-}
-
-fn hunted(regex: &Regex, text: &[u8], seeds: Seeds<'_>) -> Result<Vec<Range>> {
-    let within = |windows: Vec<Range>| {
-        let matcher = regex.matcher()?;
-        let windows = windows
-            .into_iter()
-            .filter(|window| matcher.is_match_in(text, window.start, window.end));
-        let starts = windows.flat_map(|window| matcher.starts(text, window.start, window.end));
-        Ok(ranges_of(matcher, text, starts.collect()))
-    };
+fn hunted(matcher: &Matcher, text: &[u8], seeds: Seeds<'_>) -> Vec<Range<usize>> {
     match seeds {
-        Seeds::Whole | Seeds::Anchors(_) => within(vec![Range {
-            start: 0,
-            end: text.len(),
-        }]),
-        Seeds::Windows(windows) => within(windows),
-        Seeds::Starts(starts) if starts.is_empty() => Ok(Vec::new()),
+        Seeds::Whole | Seeds::Anchors(_) => matcher.matches_in(text, [(0..text.len()).into()]),
+        Seeds::Windows(windows) => matcher.matches_in(text, windows),
         Seeds::Starts(mut starts) => {
             starts.sort_unstable();
             starts.dedup();
-            Ok(ranges_of(regex.matcher()?, text, starts))
+            matcher.matches_at(text, &starts)
         }
     }
 }
@@ -368,7 +317,6 @@ impl Search {
         let mut always = Vec::new();
         for (rule, wanted) in wanted.into_iter().enumerate() {
             let Wanted {
-                id,
                 keywords,
                 regex,
                 is_reported,
@@ -393,11 +341,11 @@ impl Search {
                     markers[id].push(Marker { rule, order });
                 }
             }
-            rules.push(Rule {
-                id,
-                keywords,
-                regex: regex.map(Regex::of),
+            let regex = regex.map(|matcher| Regex {
+                matcher,
+                plan: OnceLock::new(),
             });
+            rules.push(Rule { keywords, regex });
         }
         let count = rules.len();
         Ok(Self {
@@ -414,24 +362,24 @@ impl Search {
         })
     }
 
-    fn regex(&self, rule: usize) -> Result<&Regex> {
-        let Rule { id, regex, .. } = &self.rules[rule];
-        regex.as_ref().with_context(|| format!("{id} has no regex"))
+    #[must_use]
+    pub fn matcher(&self, rule: usize) -> Option<&Matcher> {
+        self.rules[rule].regex.as_ref().map(|regex| &regex.matcher)
     }
 
-    pub fn matcher(&self, rule: usize) -> Result<&Matcher> {
-        self.regex(rule)?.matcher()
-    }
-
-    pub fn matches_of(&self, rule: usize, text: &Text<'_>) -> Result<Vec<Range>> {
-        let regex = self.regex(rule)?;
-        let seeds = match self.rules[rule].plan(regex)? {
+    #[must_use]
+    pub fn matches_of(&self, rule: usize, text: &Text<'_>) -> Vec<Range<usize>> {
+        let rule = &self.rules[rule];
+        let Some(regex) = &rule.regex else {
+            return Vec::new();
+        };
+        let seeds = match rule.plan(regex) {
             Plan::Anchors(anchors) => {
                 Seeds::Starts(anchored(text.bytes, text.folded(), &[anchors]).concat())
             }
             _ => Seeds::Whole,
         };
-        hunted(regex, text.bytes, seeds)
+        hunted(&regex.matcher, text.bytes, seeds)
     }
 
     fn words(&self, text: &[u8]) -> Vec<(usize, usize)> {
@@ -452,7 +400,7 @@ impl Search {
         by_chunk(text, self.longest, read).concat()
     }
 
-    fn clues(&self, text: &Text<'_>, place: &impl Place) -> Result<Vec<Clue<'_>>> {
+    fn clues(&self, text: &Text<'_>, applies: &impl Fn(usize) -> bool) -> Vec<Clue<'_>> {
         let Self { rules, .. } = self;
         let (folded, text) = (text.folded(), text.bytes);
         let words = self.words(text);
@@ -461,42 +409,32 @@ impl Search {
         work.marked.clear();
         for (word, at) in words {
             for Marker { rule, order } in &self.markers[word] {
-                if place.skips(*rule) {
-                    continue;
-                }
-                let live = work.enter(*rule);
-                if let Some(regex) = &rules[*rule].regex {
-                    live.offer(text, rules[*rule].plan(regex)?, *order, at);
+                if let Some(live) = work.enter(*rule, applies)
+                    && let Some(regex) = &rules[*rule].regex
+                {
+                    live.offer(text, rules[*rule].plan(regex), *order, at);
                 }
             }
         }
         for rule in &self.always {
-            if !place.skips(*rule) {
-                work.enter(*rule);
-            }
+            work.enter(*rule, applies);
         }
         let Work { live, marked, .. } = &mut *work;
         marked.sort_unstable();
-        let mut clues = Vec::with_capacity(marked.len());
-        for id in marked {
+        let clues = marked.iter().map(|id| {
             let (rule, live) = (&rules[*id], &mut live[*id]);
-            let Some(regex) = &rule.regex else {
-                clues.push((*id, None));
-                continue;
-            };
-            if place.covers(*id)? {
-                let plan = rule.plan(regex)?;
-                for at in folded {
-                    live.offer_folded(text, plan, self.longest, *at);
-                }
-                clues.push((*id, Some((regex, live.seeds(plan)))));
-            }
-        }
-        Ok(clues)
+            let clue = rule.regex.as_ref().map(|regex| {
+                let plan = rule.plan(regex);
+                live.offer_folded(text, plan, self.longest, folded);
+                (regex, live.seeds(plan))
+            });
+            (*id, clue)
+        });
+        clues.collect()
     }
 
-    pub fn matches(&self, text: &Text<'_>, place: &impl Place) -> Result<Vec<Matches>> {
-        let mut clues = self.clues(text, place)?;
+    pub fn matches(&self, text: &Text<'_>, applies: impl Fn(usize) -> bool) -> Vec<Matches> {
+        let mut clues = self.clues(text, &applies);
         let anchors = clues.iter().filter_map(|(_, clue)| match clue {
             Some((_, Seeds::Anchors(anchors))) => Some(*anchors),
             _ => None,
@@ -511,28 +449,28 @@ impl Search {
         let hunt = |(rule, clue): Clue<'_>| {
             let Some((regex, seeds)) = clue else {
                 let ranges = Vec::new();
-                return Ok(Some(Matches { rule, ranges }));
+                return Some(Matches { rule, ranges });
             };
-            let ranges = hunted(regex, text.bytes, seeds)?;
-            Ok((!ranges.is_empty()).then_some(Matches { rule, ranges }))
+            let ranges = hunted(&regex.matcher, text.bytes, seeds);
+            (!ranges.is_empty()).then_some(Matches { rule, ranges })
         };
-        let found: Vec<Result<Option<Matches>>> = if text.is_long() {
-            clues.into_par_iter().map(hunt).collect()
+        if text.is_long() {
+            clues.into_par_iter().filter_map(hunt).collect()
         } else {
-            clues.into_iter().map(hunt).collect()
-        };
-        found.into_iter().filter_map(Result::transpose).collect()
+            clues.into_iter().filter_map(hunt).collect()
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use anyhow::Result;
+    use std::cell::RefCell;
+    use std::range::Range;
+
     use fastrand::Rng;
-    use h56m_text::Range;
     use regex::bytes::Regex;
 
-    use super::{CHUNK, Matcher, Place, Plan, Search, Text, Wanted};
+    use super::{CHUNK, Matcher, Plan, Search, Text, Wanted, behind};
 
     const WORDS: [&[&str]; 5] = [
         &["key"],
@@ -590,29 +528,13 @@ mod tests {
         format!("{flag}(?:{})", branches.join("|"))
     }
 
-    fn plain(regex: &Regex, text: &[u8]) -> Vec<Range> {
-        let found = regex.find_iter(text).map(|one| Range {
-            start: one.start(),
-            end: one.end(),
-        });
-        found.collect()
+    fn plain(regex: &Regex, text: &[u8]) -> Vec<Range<usize>> {
+        let found = regex.find_iter(text);
+        found.map(|one| one.range().into()).collect()
     }
 
-    struct Everywhere;
-
-    impl Place for Everywhere {
-        fn skips(&self, _rule: usize) -> bool {
-            false
-        }
-
-        fn covers(&self, _rule: usize) -> Result<bool> {
-            Ok(true)
-        }
-    }
-
-    fn wanted(id: &str, pattern: &str, words: &[&str]) -> Wanted {
+    fn wanted(pattern: &str, words: &[&str]) -> Wanted {
         Wanted {
-            id: id.to_owned(),
             keywords: words.iter().map(|word| (*word).to_owned()).collect(),
             regex: Some(Matcher::read(pattern).unwrap()),
             is_reported: true,
@@ -623,18 +545,17 @@ mod tests {
 
     impl Alone {
         fn new(pattern: &str, words: &[&str]) -> Self {
-            Self(Search::new([wanted("a", pattern, words)]).unwrap())
+            Self(Search::new([wanted(pattern, words)]).unwrap())
         }
 
-        fn found(&self, text: &str) -> Vec<Range> {
-            let found = self.0.matches(&Text::new(text.as_bytes()), &Everywhere);
-            let found = found.unwrap().into_iter();
-            found.flat_map(|found| found.ranges).collect()
+        fn found(&self, text: &str) -> Vec<Range<usize>> {
+            let found = self.0.matches(&Text::new(text.as_bytes()), |_| true);
+            found.into_iter().flat_map(|found| found.ranges).collect()
         }
 
         fn kind(&self) -> usize {
             let rule = &self.0.rules[0];
-            match rule.plan(rule.regex.as_ref().unwrap()).unwrap() {
+            match rule.plan(rule.regex.as_ref().unwrap()) {
                 Plan::Starts(_) => 0,
                 Plan::Anchors(_) => 1,
                 Plan::Window(..) => 2,
@@ -744,51 +665,49 @@ mod tests {
         }
     }
 
-    struct Chosen<'a> {
-        skipped: &'a [usize],
-        uncovered: &'a [usize],
-    }
-
-    impl Place for Chosen<'_> {
-        fn skips(&self, rule: usize) -> bool {
-            self.skipped.contains(&rule)
-        }
-
-        fn covers(&self, rule: usize) -> Result<bool> {
-            Ok(!self.uncovered.contains(&rule))
-        }
+    #[test]
+    fn many_letters_outside_ascii_that_fold_offer_each_start_once() {
+        let folded: Vec<usize> = (0..1_000).map(|letter| 100 + letter * 2).collect();
+        let starts: Vec<usize> = behind(&folded, 400).into_iter().flatten().collect();
+        assert_eq!(starts, (0..=2_098).collect::<Vec<_>>());
+        assert_eq!(behind(&[9, 20], 3), [(6..10).into(), (17..21).into()]);
     }
 
     #[test]
-    fn the_place_and_the_report_flag_choose_the_rules_and_a_rule_without_regex_needs_its_keyword() {
+    fn the_caller_and_the_report_flag_choose_the_rules_and_a_rule_without_regex_needs_its_keyword()
+    {
         let named = |word: &str| Wanted {
             regex: None,
-            ..wanted("named", "a", &[word])
+            ..wanted("a", &[word])
         };
         let search = Search::new([
-            wanted("plain", "key=[0-9]", &["key"]),
+            wanted("key=[0-9]", &["key"]),
             named("key"),
             named("token"),
             Wanted {
                 is_reported: false,
-                ..wanted("part", "=[0-9]", &["key"])
+                ..wanted("=[0-9]", &["key"])
             },
-            wanted("any", "[0-9]", &[]),
+            wanted("[0-9]", &[]),
         ])
         .unwrap();
-        let text = Text::new(b"key=1");
-        let found = |skipped: &[usize], uncovered: &[usize]| -> Vec<(usize, usize)> {
-            let place = Chosen { skipped, uncovered };
-            let found = search.matches(&text, &place).unwrap().into_iter();
-            found.map(|one| (one.rule, one.ranges.len())).collect()
+        let text = Text::new(b"key=1 key");
+        let found = |left_out: &[usize]| -> Vec<(usize, usize)> {
+            let asked = RefCell::new(Vec::new());
+            let found = search.matches(&text, |rule| {
+                asked.borrow_mut().push(rule);
+                !left_out.contains(&rule)
+            });
+            assert_eq!(asked.into_inner(), [0, 1, 4]);
+            found
+                .iter()
+                .map(|one| (one.rule, one.ranges.len()))
+                .collect()
         };
-        assert_eq!(found(&[], &[]), [(0, 1), (1, 0), (4, 1)]);
-        assert_eq!(found(&[0], &[4]), [(1, 0)]);
-        assert_eq!(
-            search.matches_of(3, &text).unwrap(),
-            [Range { start: 3, end: 5 }]
-        );
-        let refusal = search.matcher(1).unwrap_err();
-        assert_eq!(refusal.to_string(), "named has no regex");
+        assert_eq!(found(&[]), [(0, 1), (1, 0), (4, 1)]);
+        assert_eq!(found(&[0, 4]), [(1, 0)]);
+        assert_eq!(search.matches_of(3, &text), [(3..5).into()]);
+        assert_eq!(search.matches_of(1, &text), []);
+        assert!(search.matcher(1).is_none());
     }
 }

@@ -58,8 +58,8 @@ const commitsOf = (texts: readonly ChangedText[]): readonly Commit[] =>
     Rec.values,
   );
 
-const keyOf = ({ finding: { rule, file, line, message } }: Added): string =>
-  Arr.join([rule, file, String(line), message], "\n");
+const keyOf = ({ finding: { rule, file, line, column, message } }: Added): string =>
+  Arr.join([rule, file, String(line), String(column), message], "\n");
 
 const reported = ([{ finding, commit }]: Arr.NonEmptyReadonlyArray<Added>): Finding => ({
   ...Struct.omit(finding, ["fix"]),

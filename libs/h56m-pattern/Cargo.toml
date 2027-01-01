@@ -8,19 +8,19 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-anyhow = "=1.0.106"
-regex-automata = { version = "=0.4.19", default-features = false, features = [
+anyhow.workspace = true
+regex-automata = { workspace = true, features = [
   "hybrid",
   "nfa-thompson",
   "perf-inline",
   "std",
   "syntax",
 ] }
-regex-syntax = "=0.8.12"
+regex-syntax.workspace = true
 
 [dev-dependencies]
-fastrand = "=2.5.0"
-regex = "=1.13.2"
+fastrand.workspace = true
+regex.workspace = true
 
 [lints]
 workspace = true

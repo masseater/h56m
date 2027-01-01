@@ -44,9 +44,6 @@ const ASSIGNED = `const t = "${TOKEN}";\n`;
 /** @hime5 h56m.test.detector.both */
 const BOTH = `${TOKEN}\n${WATASHI}\n`;
 
-/** @hime5 h56m.test.detector.timeout */
-const TIMEOUT = 120_000;
-
 const rulesOf = Arr.map(({ rule }: Finding) => rule);
 
 const pathsOf = Arr.map(({ path }: Finding) => path);
@@ -154,6 +151,14 @@ const rejectsInvalidRules = Effect.gen(function* rejectsInvalidRules() {
   expect(error).toBeInstanceOf(H56mError);
 });
 
+/** @hime5 h56m.test.detector.rejects-unknown-fields */
+const rejectsUnknownFields = Effect.gen(function* rejectsUnknownFields() {
+  const misspelled = { ...GITHUB_RULE.rule, filters: "true" };
+  const error = yield* Effect.flip(makeDetector({ rules: [{ id: "bad", rule: misspelled }] }));
+
+  expect(error.message).toContain("unknown field `filters`");
+});
+
 /** @hime5 h56m.test.detector.rejects-an-endless-depth */
 const rejectsAnEndlessDepth = Effect.gen(function* rejectsAnEndlessDepth() {
   const error = yield* Effect.flip(
@@ -199,35 +204,33 @@ const scansTextAlone = Effect.gen(function* scansTextAlone() {
 });
 
 layer(nodeServicesLayer)("scanning text", (it) => {
-  it.effect("uses the rules it is given", () => usesUpstreamRules, TIMEOUT);
+  it.effect("uses the rules it is given", () => usesUpstreamRules);
 
-  it.effect("hides the value when a finding is printed", () => hidesTheValue, TIMEOUT);
+  it.effect("hides the value when a finding is printed", () => hidesTheValue);
 
-  it.effect("finds nothing in plain text", () => findsNothingInPlainText, TIMEOUT);
+  it.effect("finds nothing in plain text", () => findsNothingInPlainText);
 
-  it.effect("returns every finding of a text with very many", () => returnsEveryFinding, TIMEOUT);
+  it.effect("returns every finding of a text with very many", () => returnsEveryFinding);
 
-  it.effect("scans with every rule it is given", () => addsConfiguredRules, TIMEOUT);
+  it.effect("scans with every rule it is given", () => addsConfiguredRules);
 
-  it.effect("has only the rules it is given", () => dropsUpstreamRules, TIMEOUT);
+  it.effect("has only the rules it is given", () => dropsUpstreamRules);
 
-  it.effect("skips ignored digests", () => skipsIgnoredDigests, TIMEOUT);
+  it.effect("skips ignored digests", () => skipsIgnoredDigests);
 
-  it.effect("filters by path", () => filtersByPath, TIMEOUT);
+  it.effect("filters by path", () => filtersByPath);
 });
 
 layer(nodeServicesLayer)("building a detector", (it) => {
-  it.effect("offers the scan of a text and no other", () => scansTextAlone, TIMEOUT);
+  it.effect("offers the scan of a text and no other", () => scansTextAlone);
 
-  it.effect("rejects an invalid rule", () => rejectsInvalidRules, TIMEOUT);
+  it.effect("rejects an invalid rule", () => rejectsInvalidRules);
 
-  it.effect("rejects a depth without an end", () => rejectsAnEndlessDepth, TIMEOUT);
+  it.effect("rejects a field that rules do not have", () => rejectsUnknownFields);
 
-  it.effect(
-    "fails without a rule, also when an id lacks its plugin",
-    () => failsWithoutRules,
-    TIMEOUT,
-  );
+  it.effect("rejects a depth without an end", () => rejectsAnEndlessDepth);
 
-  it.effect("takes a rule picked by its id", () => scansWithAPickedRule, TIMEOUT);
+  it.effect("fails without a rule, also when an id lacks its plugin", () => failsWithoutRules);
+
+  it.effect("takes a rule picked by its id", () => scansWithAPickedRule);
 });

@@ -1,4 +1,5 @@
 use std::ptr;
+use std::range::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -7,7 +8,7 @@ use h56m_filter::Confidence;
 #[derive(Debug)]
 pub struct Near {
     pub hits: Rc<[Hit]>,
-    pub range: std::ops::Range<usize>,
+    pub range: Range<usize>,
 }
 
 #[derive(Debug)]

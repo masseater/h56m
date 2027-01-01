@@ -8,18 +8,18 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-anyhow = "=1.0.106"
-base64 = "=0.23.1"
-memchr = "=2.8.4"
-regex-syntax = "=0.8.12"
+anyhow.workspace = true
+base64.workspace = true
+memchr.workspace = true
+regex-syntax.workspace = true
 
 [dev-dependencies]
-fastrand = "=2.5.0"
-tiktoken-rs = "=0.12.2"
+fastrand.workspace = true
+tiktoken-rs.workspace = true
 
 [build-dependencies]
 flate2 = "=1.2.0"
-tiktoken-rs = "=0.12.2"
+tiktoken-rs.workspace = true
 
 [lints]
 workspace = true

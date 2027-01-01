@@ -28,9 +28,6 @@ const { definePlugin, defineRule, nativePlugin } = linter;
 
 type H56mSettings = (typeof linter)["settings"]["Type"];
 
-/** @hime5 h56m.test.settings.timeout */
-const TIMEOUT = 600_000;
-
 /** @hime5 h56m.test.settings.runs */
 const RUNS = 25;
 
@@ -367,6 +364,6 @@ layer(fixtureLayer)("h56m, h56m commits and h56m staged", (it) => {
     "report the same secrets under any settings",
     { layers: LayersSchema },
     ({ layers }) => agrees(layers),
-    { timeout: TIMEOUT, arbitrary: { runs: RUNS, seed: SEED } },
+    { arbitrary: { runs: RUNS, seed: SEED } },
   );
 });

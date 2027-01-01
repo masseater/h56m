@@ -1,4 +1,3 @@
-use anyhow::Result;
 use h56m_pattern::FOLDED;
 use regex_syntax::hir::{Class, Hir, HirKind};
 
@@ -598,23 +597,21 @@ impl Anchors {
     }
 }
 
-fn anchors(node: &Node) -> Result<Option<Anchors>> {
+fn anchors(node: &Node) -> Option<Anchors> {
     let mut nodes = Vec::new();
     flatten(node, &mut nodes);
     let mut all = Vec::new();
     paths(nodes, &mut all);
     if all.len() > MAX_PATHS {
-        return Ok(None);
+        return None;
     }
     let mut found: Vec<(Word, Origin)> = Vec::new();
     for path in &all {
-        let Some((words, origin)) = anchor(path) else {
-            return Ok(None);
-        };
+        let (words, origin) = anchor(path)?;
         found.extend(words.into_iter().map(|word| (word, origin)));
     }
     if found.is_empty() || found.len() > MAX_WORDS {
-        return Ok(None);
+        return None;
     }
     found.sort_by_key(|(word, _)| *word);
     let mut words: Vec<(&[u8], usize)> = Vec::new();
@@ -641,11 +638,11 @@ fn anchors(node: &Node) -> Result<Option<Anchors>> {
         })
         .max()
         .unwrap_or(0);
-    Ok(Some(Anchors {
-        literals: Literals::new(&words)?,
+    Some(Anchors {
+        literals: Literals::new(&words).ok()?,
         origins,
         reach,
-    }))
+    })
 }
 
 pub enum Plan {
@@ -656,19 +653,19 @@ pub enum Plan {
 }
 
 impl Plan {
-    pub fn new(hir: &Hir, keywords: &[String]) -> Result<Self> {
+    pub fn new(hir: &Hir, keywords: &[String]) -> Self {
         let node = convert(hir);
         let usable = !keywords.is_empty() && keywords.iter().all(|word| !word.is_empty());
         if usable && let Some((starts, _)) = lead(std::slice::from_ref(&node), keywords) {
-            return Ok(Self::Starts(starts));
+            return Self::Starts(starts);
         }
-        if let Some(anchors) = anchors(&node)? {
-            return Ok(Self::Anchors(anchors));
+        if let Some(anchors) = anchors(&node) {
+            return Self::Anchors(anchors);
         }
         if usable && let Some((before, after)) = window(&node, keywords) {
-            return Ok(Self::Window(before, after));
+            return Self::Window(before, after);
         }
-        Ok(Self::Whole)
+        Self::Whole
     }
 }
 
@@ -680,7 +677,7 @@ mod tests {
 
     fn plan(pattern: &str, keywords: &[&str]) -> Plan {
         let keywords: Vec<String> = keywords.iter().map(|word| (*word).to_owned()).collect();
-        Plan::new(Matcher::read(pattern).unwrap().hir(), &keywords).unwrap()
+        Plan::new(Matcher::read(pattern).unwrap().hir(), &keywords)
     }
 
     fn origins(pattern: &str, keywords: &[&str]) -> Vec<Origin> {

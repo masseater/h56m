@@ -172,7 +172,7 @@ fn staged(repository: &Repository) -> Result<Vec<Change>> {
         .iter()
         .filter(|entry| {
             entry.stage() == Stage::Unconflicted
-                && matches!(entry.mode, Mode::FILE | Mode::FILE_EXECUTABLE)
+                && matches!(entry.mode, Mode::FILE | Mode::FILE_EXECUTABLE | Mode::DIR)
         })
         .map(|entry| (entry.path(&index), entry.id));
     let versions = files::staged(repository, &trees, entries)?;

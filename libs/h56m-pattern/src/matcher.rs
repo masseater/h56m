@@ -1,3 +1,4 @@
+use std::range::Range;
 use std::sync::OnceLock;
 
 use anyhow::{Result, anyhow};
@@ -26,7 +27,6 @@ impl std::fmt::Debug for Matcher {
 
 pub struct Matcher {
     hir: Hir,
-    is_heavy: bool,
     limits: Limits,
     tail: Lazy<Automaton>,
     forward: Lazy<Automaton>,
@@ -36,26 +36,23 @@ pub struct Matcher {
 
 impl Matcher {
     pub fn read(pattern: &str) -> Result<Self> {
-        Ok(Self::within(syntax::read(pattern)?, LIMITS))
+        Self::within(syntax::read(pattern)?, LIMITS)
     }
 
-    fn within(hir: Hir, limits: Limits) -> Self {
-        Self {
-            is_heavy: syntax::weight(&hir) > limits.nfa,
+    fn within(hir: Hir, limits: Limits) -> Result<Self> {
+        let is_heavy = syntax::weight(&hir) > limits.nfa;
+        let matcher = Self {
             hir,
             limits,
             tail: OnceLock::new(),
             forward: OnceLock::new(),
             backward: OnceLock::new(),
             traced: OnceLock::new(),
+        };
+        if is_heavy {
+            matcher.traced().map_err(|error| anyhow!("{error}"))?;
         }
-    }
-
-    pub fn check(&self) -> Result<()> {
-        if self.is_heavy {
-            self.traced().map_err(|error| anyhow!("{error}"))?;
-        }
-        Ok(())
+        Ok(matcher)
     }
 
     pub const fn hir(&self) -> &Hir {
@@ -67,9 +64,7 @@ impl Matcher {
             .iter()
             .map(|pattern| syntax::read(pattern.as_ref()))
             .collect();
-        let matcher = Self::within(syntax::compact(&Hir::alternation(read?), false), LIMITS);
-        matcher.check()?;
-        Ok(matcher)
+        Self::within(syntax::compact(&Hir::alternation(read?), false), LIMITS)
     }
 
     fn automaton(&self, reverse: bool) -> Option<&Automaton> {
@@ -105,37 +100,56 @@ impl Matcher {
     }
 
     pub fn is_match(&self, text: &[u8]) -> bool {
-        self.is_match_in(text, 0, text.len())
+        self.is_match_in(text, (0..text.len()).into())
     }
 
-    pub fn is_match_in(&self, text: &[u8], start: usize, end: usize) -> bool {
-        let found = |part: &Automaton| part.exists(text, start, end);
+    fn is_match_in(&self, text: &[u8], window: Range<usize>) -> bool {
+        let found = |part: &Automaton| part.exists(text, window);
         self.tail().is_none_or(found) && self.automaton(false).is_some_and(found)
     }
 
     fn end_of_match_at(&self, text: &[u8], start: usize) -> Option<usize> {
-        self.automaton(false)?.end(text, start, text.len())
+        self.automaton(false)?.end(text, (start..text.len()).into())
     }
 
-    pub fn matches(&self, text: &[u8], starts: &[usize]) -> Vec<(usize, usize)> {
+    pub fn matches_at(&self, text: &[u8], starts: &[usize]) -> Vec<Range<usize>> {
+        if starts.is_empty() {
+            return Vec::new();
+        }
         self.automaton(false)
             .map_or_default(|forward| forward.matches(text, starts))
     }
 
-    pub fn find(&self, text: &str) -> Option<(usize, usize)> {
-        let start = *self.starts(text.as_bytes(), 0, text.len()).first()?;
-        Some((start, self.end_of_match_at(text.as_bytes(), start)?))
+    pub fn matches_in(
+        &self,
+        text: &[u8],
+        windows: impl IntoIterator<Item = Range<usize>>,
+    ) -> Vec<Range<usize>> {
+        let windows = windows.into_iter();
+        let starts: Vec<usize> = windows
+            .filter(|window| self.is_match_in(text, *window))
+            .flat_map(|window| self.starts(text, window))
+            .collect();
+        self.matches_at(text, &starts)
     }
 
-    pub fn starts(&self, text: &[u8], start: usize, end: usize) -> Vec<usize> {
+    pub fn find(&self, text: &str) -> Option<Range<usize>> {
+        let text = text.as_bytes();
+        let start = *self.starts(text, (0..text.len()).into()).first()?;
+        Some((start..self.end_of_match_at(text, start)?).into())
+    }
+
+    fn starts(&self, text: &[u8], window: Range<usize>) -> Vec<usize> {
         self.automaton(true).map_or_else(
-            || self.starts_forward(text, start, end),
-            |backward| backward.starts(text, start, end),
+            || self.starts_forward(text, window),
+            |backward| backward.starts(text, window),
         )
     }
 
-    fn starts_forward(&self, text: &[u8], start: usize, end: usize) -> Vec<usize> {
-        let matches = |forward: &Automaton, at| forward.end(text, at, end).is_some();
+    fn starts_forward(&self, text: &[u8], window: Range<usize>) -> Vec<usize> {
+        let Range { start, end } = window;
+        let matches =
+            |forward: &Automaton, at: usize| forward.end(text, (at..end).into()).is_some();
         let forward = self.automaton(false);
         (start..=end)
             .filter(|at| forward.is_some_and(|forward| matches(forward, *at)))
@@ -146,10 +160,10 @@ impl Matcher {
         self.hir.properties().explicit_captures_len()
     }
 
-    pub fn groups(&self, text: &[u8], start: usize, end: usize) -> Groups {
+    pub fn groups(&self, text: &[u8], whole: Range<usize>) -> Groups {
         let has_groups = self.group_count() > 0;
         let nfa = has_groups.then(|| self.traced().ok()).flatten();
-        trace(nfa, text, start, end)
+        trace(nfa, text, whole)
     }
 }
 
@@ -162,11 +176,11 @@ fn traced(hir: &Hir, limits: Limits) -> Result<NFA> {
 mod tests {
     use regex::bytes::Regex;
 
-    use super::{LIMITS, Limits, Matcher, syntax};
+    use super::{LIMITS, Limits, Matcher, Range, syntax};
     use crate::go::translated;
     use fastrand::Rng;
 
-    const PATTERNS: [&str; 9] = [
+    const PATTERNS: [&str; 11] = [
         r"(?i)\b(ab|a)(b*c?)\b",
         "(?:a|b)+?(c[^a]{0,3})",
         r"(?P<key>[a-c]{2})\s*[=:]\s*(?P<value>[^\s]{2,5})",
@@ -176,6 +190,8 @@ mod tests {
         "(a|ab)(c|bcd)?(d*)",
         r"[^a]\B(b|c)",
         "\u{fffd}?(a+)",
+        "^$|[^a-z]",
+        r"\b|[^a]",
     ];
     const PARTS: [&str; 16] = [
         "a", "b", "c", "d", "A", "B", "s", "ſ", "k", "K", "x", " ", "\n", "=", "é", "\u{fffd}",
@@ -199,6 +215,7 @@ mod tests {
             let matcher = Matcher::read(pattern).unwrap();
             for text in (0..600).map(sample) {
                 let bytes = text.as_bytes();
+                let whole = Range::from(0..bytes.len());
                 let mut starts = Vec::new();
                 for start in (0..=text.len()).filter(|at| text.is_char_boundary(*at)) {
                     let found = official
@@ -211,21 +228,23 @@ mod tests {
                         continue;
                     };
                     starts.push(start);
-                    let groups = matcher.groups(bytes, start, end);
+                    let groups = matcher.groups(bytes, (start..end).into());
                     assert_eq!(groups.count(), found.len());
                     for group in 0..groups.count() {
-                        let expected = found.get(group).map(|part| (part.start(), part.end()));
+                        let expected = found.get(group).map(|part| part.range().into());
                         assert_eq!(groups.get(group), expected, "{pattern} {text:?} {group}");
                     }
                 }
-                let mut found = matcher.starts(bytes, 0, bytes.len());
-                assert_eq!(found, matcher.starts_forward(bytes, 0, bytes.len()));
+                let mut found = matcher.starts(bytes, whole);
+                assert_eq!(found, matcher.starts_forward(bytes, whole));
                 found.retain(|at| text.is_char_boundary(*at));
                 assert_eq!(found, starts, "{pattern} {text:?}");
                 let apart = official
                     .find_iter(bytes)
-                    .map(|found| (found.start(), found.end()));
-                assert_eq!(matcher.matches(bytes, &starts), apart.collect::<Vec<_>>());
+                    .map(|found| Range::from(found.range()))
+                    .collect::<Vec<_>>();
+                assert_eq!(matcher.matches_at(bytes, &starts), apart);
+                assert_eq!(matcher.matches_in(bytes, [whole]), apart);
                 assert_eq!(matcher.is_match(bytes), official.is_match(bytes));
             }
         }
@@ -262,8 +281,9 @@ mod tests {
                 let text = text.as_bytes();
                 let start = random.usize(..text.len() / 2);
                 let end = text.len() - random.usize(..text.len() / 4);
-                let starts = matcher.starts(text, start, end);
-                let is_match = matcher.is_match_in(text, start, end);
+                let window = Range { start, end };
+                let starts = matcher.starts(text, window);
+                let is_match = matcher.is_match_in(text, window);
                 assert_eq!(is_match, !starts.is_empty(), "{pattern} {text:?}");
                 found[usize::from(is_match)] += 1;
             }
@@ -276,14 +296,15 @@ mod tests {
         let mut random = Rng::with_seed(5);
         for pattern in RARE {
             let hir = syntax::read(pattern).unwrap();
-            let small = Matcher::within(hir.clone(), Limits { cache: 0, ..LIMITS });
-            let matcher = Matcher::within(hir, LIMITS);
+            let small = Matcher::within(hir.clone(), Limits { cache: 0, ..LIMITS }).unwrap();
+            let matcher = Matcher::within(hir, LIMITS).unwrap();
             for _ in 0..20 {
                 let text = long(&mut random);
                 let text = text.as_bytes();
+                let whole = Range::from(0..text.len());
                 assert_eq!(small.is_match(text), matcher.is_match(text), "{pattern}");
-                let starts = small.starts(text, 0, text.len());
-                assert_eq!(starts, matcher.starts(text, 0, text.len()), "{pattern}");
+                let starts = small.starts(text, whole);
+                assert_eq!(starts, matcher.starts(text, whole), "{pattern}");
                 for start in starts {
                     let end = small.end_of_match_at(text, start);
                     assert_eq!(end, matcher.end_of_match_at(text, start), "{pattern}");
@@ -299,15 +320,16 @@ mod tests {
             nfa: 40_000,
             ..LIMITS
         };
-        let matcher = Matcher::within(hir.clone(), limits);
+        let matcher = Matcher::within(hir.clone(), limits).unwrap();
         assert!(matcher.automaton(true).is_none());
         let text = "aé1 k éé2 xé 字é3k";
-        let whole = Matcher::within(hir, LIMITS);
-        let starts = matcher.starts(text.as_bytes(), 0, text.len());
-        assert_eq!(starts, whole.starts(text.as_bytes(), 0, text.len()));
+        let all = Range::from(0..text.len());
+        let whole = Matcher::within(hir, LIMITS).unwrap();
+        let starts = matcher.starts(text.as_bytes(), all);
+        assert_eq!(starts, whole.starts(text.as_bytes(), all));
         assert_eq!(starts, [0, 5, 7, 17]);
-        assert_eq!(matcher.starts(text.as_bytes(), 1, 12), [5, 7]);
-        assert_eq!(matcher.find(text), Some((0, 4)));
+        assert_eq!(matcher.starts(text.as_bytes(), (1..12).into()), [5, 7]);
+        assert_eq!(matcher.find(text), Some((0..4).into()));
     }
 
     #[test]
@@ -317,10 +339,7 @@ mod tests {
             nfa: 1000,
             ..LIMITS
         };
-        let refusal = Matcher::within(hir, limits)
-            .check()
-            .unwrap_err()
-            .to_string();
+        let refusal = Matcher::within(hir, limits).unwrap_err().to_string();
         assert!(refusal.contains("exceeded limit of 1000"), "{refusal}");
     }
 
@@ -343,10 +362,16 @@ mod tests {
     #[test]
     fn matches_never_overlap() {
         let matcher = Matcher::read("aa?|b*").unwrap();
-        assert_eq!(matcher.matches(b"aaa", &[0, 1, 2]), [(0, 2), (2, 3)]);
-        assert_eq!(matcher.matches(b"aaa", &[1]), [(1, 3)]);
-        assert_eq!(matcher.matches(b"cbb", &[0, 1, 2]), [(0, 0), (1, 3)]);
-        assert_eq!(matcher.matches(b"bc", &[0, 1, 2]), [(0, 1), (2, 2)]);
+        for (text, starts, found) in [
+            ("aaa", &[0, 1, 2][..], &[(0, 2), (2, 3)][..]),
+            ("aaa", &[1], &[(1, 3)]),
+            ("cbb", &[0, 1, 2], &[(0, 0), (1, 3)]),
+            ("bc", &[0, 1, 2], &[(0, 1), (2, 2)]),
+        ] {
+            let matches = matcher.matches_at(text.as_bytes(), starts);
+            let matches = matches.iter().map(|found| (found.start, found.end));
+            assert_eq!(matches.collect::<Vec<_>>(), found, "{text} {starts:?}");
+        }
     }
 
     #[test]
@@ -354,15 +379,18 @@ mod tests {
         let matcher = Matcher::read(r"\B").unwrap();
         assert!(!matcher.is_match("aéa".as_bytes()));
         assert_eq!(matcher.find("aéa"), None);
-        assert_eq!(matcher.find("aéé"), Some((3, 3)));
+        assert_eq!(matcher.find("aéé"), Some((3..3).into()));
+        assert_eq!(matcher.matches_at("aéé".as_bytes(), &[2, 4]), []);
+        let matcher = Matcher::read("[^a]").unwrap();
+        assert_eq!(matcher.matches_at("aé".as_bytes(), &[2]), []);
     }
 
     #[test]
     fn any_of_several_patterns_finds_the_first_match() {
         let matcher = Matcher::any_of(&["(?P<n>b)+", "(?i)(?P<n>AB)", "c"]).unwrap();
-        assert_eq!(matcher.find("xabb"), Some((1, 3)));
-        assert_eq!(matcher.find("xAbb"), Some((1, 3)));
-        assert_eq!(matcher.find("xBbb"), Some((2, 4)));
+        assert_eq!(matcher.find("xabb"), Some((1..3).into()));
+        assert_eq!(matcher.find("xAbb"), Some((1..3).into()));
+        assert_eq!(matcher.find("xBbb"), Some((2..4).into()));
         assert_eq!(matcher.find("C"), None);
     }
 
@@ -370,7 +398,10 @@ mod tests {
     fn a_pattern_without_groups_is_not_searched_for_them() {
         for (pattern, is_traced) in [("a(?:b|c)+", false), ("a(b|c)+", true)] {
             let matcher = Matcher::read(pattern).unwrap();
-            assert_eq!(matcher.groups(b"abcb", 0, 4).get(0), Some((0, 4)));
+            assert_eq!(
+                matcher.groups(b"abcb", (0..4).into()).get(0),
+                Some((0..4).into())
+            );
             assert_eq!(matcher.traced.get().is_some(), is_traced, "{pattern}");
         }
     }
@@ -379,9 +410,9 @@ mod tests {
     fn groups_are_found_without_trying_every_way_to_match() {
         let matcher = Matcher::read("((?:a|aa)+)x|(a+)y").unwrap();
         let text = format!("{}y", "a".repeat(400));
-        let groups = matcher.groups(text.as_bytes(), 0, text.len());
+        let groups = matcher.groups(text.as_bytes(), (0..text.len()).into());
         assert_eq!(groups.get(1), None);
-        assert_eq!(groups.get(2), Some((0, 400)));
+        assert_eq!(groups.get(2), Some((0..400).into()));
     }
 
     #[test]

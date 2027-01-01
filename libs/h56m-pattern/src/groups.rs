@@ -1,3 +1,5 @@
+use std::range::Range;
+
 use regex_automata::nfa::thompson::{NFA, State};
 use regex_automata::util::look::LookMatcher;
 use regex_automata::util::primitives::StateID;
@@ -15,9 +17,9 @@ impl Groups {
     }
 
     #[must_use]
-    pub fn get(&self, group: usize) -> Option<(usize, usize)> {
+    pub fn get(&self, group: usize) -> Option<Range<usize>> {
         let (start, end) = (*self.0.get(group * 2)?, *self.0.get(group * 2 + 1)?);
-        (start != NONE && end != NONE).then_some((start, end))
+        (start != NONE && end != NONE).then_some(Range { start, end })
     }
 }
 
@@ -63,16 +65,17 @@ impl Visited {
     }
 }
 
-pub fn trace(nfa: Option<&NFA>, text: &[u8], start: usize, end: usize) -> Groups {
-    let mut slots = vec![start, end];
+pub fn trace(nfa: Option<&NFA>, text: &[u8], whole: Range<usize>) -> Groups {
+    let mut slots = vec![whole.start, whole.end];
     if let Some(nfa) = nfa.filter(|nfa| nfa.group_info().slot_len() > slots.len()) {
         slots.resize(nfa.group_info().slot_len(), NONE);
-        walk(nfa, text, (start, end), &mut slots);
+        walk(nfa, text, whole, &mut slots);
     }
     Groups(slots)
 }
 
-fn walk(nfa: &NFA, text: &[u8], (start, end): (usize, usize), slots: &mut [usize]) {
+fn walk(nfa: &NFA, text: &[u8], whole: Range<usize>, slots: &mut [usize]) {
+    let Range { start, end } = whole;
     let looks = LookMatcher::new();
     let many = nfa.states().len() as u64;
     let mut visited = Visited::sized(((end - start) * 8).next_power_of_two().clamp(256, 1 << 14));
