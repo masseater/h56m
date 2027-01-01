@@ -544,6 +544,7 @@ mod tests {
             ("(1", "expected ): unexpected the end"),
             ("[1 2]", "expected ,: unexpected a number"),
             ("1 2", "unexpected a number"),
+            ("1 b", "unexpected b"),
             ("a.\"b\"", "expected a name: unexpected a text"),
             ("", "unexpected the end"),
         ] {

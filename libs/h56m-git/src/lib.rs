@@ -460,10 +460,12 @@ mod tests {
     fn a_file_in_place_of_a_link_or_a_submodule_is_new() {
         let (directory, base) = repository();
         let root = directory.path();
-        let link = git(root, &["hash-object", "-w", "old.ts"]);
+        std::fs::write(root.join("target"), MARK).unwrap();
+        let link = git(root, &["hash-object", "-w", "target"]);
         for (mode, object) in [("160000", &base), ("120000", &link)] {
             let entry = format!("{mode},{object},thing");
             git(root, &["update-index", "--add", "--cacheinfo", &entry]);
+            assert_eq!(staged_paths(root), NONE, "{mode}");
             git(root, &["commit", "-q", "-m", "not a file"]);
             let before = git(root, &["rev-parse", "HEAD"]);
             git(root, &["rm", "-q", "--cached", "thing"]);
@@ -566,6 +568,18 @@ mod tests {
         let root = directory.path();
         std::fs::write(root.join("unstaged.ts"), format!("const u = \"{MARK}\";\n")).unwrap();
         std::fs::write(root.join("old.ts"), "const t = 1;\n").unwrap();
+        assert_eq!(staged_paths(root), NONE);
+    }
+
+    #[test]
+    fn staged_leaves_out_a_file_with_an_unresolved_conflict() {
+        let (directory, base) = repository();
+        let root = directory.path();
+        let ours = commit(root, "old.ts", &format!("const ours = \"{MARK}\";\n"));
+        git(root, &["checkout", "-q", &base]);
+        let theirs = commit(root, "old.ts", &format!("const theirs = \"{MARK}\";\n"));
+        git(root, &["read-tree", "-m", "-i", &base, &theirs, &ours]);
+        assert!(git(root, &["ls-files", "--unmerged"]).contains("old.ts"));
         assert_eq!(staged_paths(root), NONE);
     }
 
