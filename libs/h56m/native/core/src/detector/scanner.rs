@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use anyhow::Result;
 use h56m_search::Text;
@@ -24,6 +25,11 @@ impl Scanner {
 
     pub fn rule(&self, hit: &Hit) -> &Rule {
         &self.rules.all[hit.rule]
+    }
+
+    pub fn rules_by_name(&self) -> HashSet<&str> {
+        let rules = self.rules.all.iter().filter(|rule| !rule.reads_text());
+        rules.map(|rule| rule.config.id.as_str()).collect()
     }
 
     pub fn scan(&self, path: &str, raw: &[u8]) -> Vec<Hit> {
