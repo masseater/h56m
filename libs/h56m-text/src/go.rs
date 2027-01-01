@@ -198,6 +198,7 @@ mod tests {
     fn a_byte_that_is_not_utf_8_counts_as_one_character() {
         assert_eq!(decoded(BROKEN), "a\u{fffd}\u{fffd}-\u{fffd}é");
         assert_eq!(length(BROKEN), 6);
+        assert_eq!(length(b"\xf0\x9f\x98\x80\xff"), 2);
         assert_eq!(source_offset(BROKEN, 0), 0);
         assert_eq!(source_offset(BROKEN, 1 + 3 + 3), 3);
         assert_eq!(source_offset(BROKEN, 13), BROKEN.len());

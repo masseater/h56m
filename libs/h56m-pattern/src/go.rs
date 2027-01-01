@@ -261,6 +261,7 @@ mod tests {
             ("a{2}", "aa"),
             ("a{0,1}", "a"),
             ("a{2,}", "aaa"),
+            ("a{10}", "aaaaaaaaaa"),
             ("a{,2}", "a{,2}"),
             ("a{02}", "a{02}"),
             ("a{2,01}", "a{2,01}"),
@@ -277,6 +278,10 @@ mod tests {
         assert!(!matches(r"\d", "٣"));
         assert!(!matches(r"\w", "é"));
         assert!(!matches(r"\s", "\u{b}"));
+        for (pattern, text) in [(r"\D", "٣"), (r"\W", "é"), (r"\S", "\u{b}")] {
+            assert!(matches(pattern, text), "{pattern}");
+            assert!(matches(&format!("[{pattern}]"), text), "[{pattern}]");
+        }
         assert!(matches(r"é\bfoo", "éfoo"));
         assert!(matches(r"\<a\>", "<a>"));
     }

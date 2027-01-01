@@ -78,7 +78,7 @@ pub fn fails_token_efficiency(secret: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{LONGEST_WORD, WORDS, contains_word, fails_token_efficiency};
+    use super::{LONGEST_WORD, WORDS, contains_word, fails_token_efficiency, token_ratio};
     use fastrand::Rng;
 
     #[test]
@@ -108,5 +108,33 @@ mod tests {
         assert!(fails_token_efficiency(b"7Qx-House-9zK"));
         assert!(!fails_token_efficiency(b"7Qx9zKq2Vb8Jw"));
         assert!(!fails_token_efficiency(b""));
+    }
+
+    #[test]
+    fn text_that_needs_few_tokens_fails_and_a_short_word_counts_only_in_short_text() {
+        for (secret, fails) in [
+            ("ia077", true),
+            ("m84entoYW", false),
+            ("anjecx7sdBat", false),
+            ("BluePid3q", true),
+            ("YEETbaBlueAy", false),
+            ("Blue4sYtXP", false),
+        ] {
+            assert_eq!(fails_token_efficiency(secret.as_bytes()), fails, "{secret}");
+        }
+    }
+
+    #[test]
+    fn the_ratio_is_bytes_for_each_token_and_a_short_secret_loses_its_line_breaks() {
+        let ratio = |secret: &str| token_ratio(secret.as_bytes()).to_bits();
+        assert_eq!(ratio("ia077"), 2.5_f64.to_bits());
+        assert_eq!(ratio("m84entoYW"), 2.25_f64.to_bits());
+        assert_eq!(ratio(""), 0.0_f64.to_bits());
+        assert_eq!(ratio("\n"), 0.0_f64.to_bits());
+        let (short, long) = ("m84entoYWm84entoYW", "m84entoYWm84entoYWm");
+        for breaks in ["\n", "\r"] {
+            assert_eq!(ratio(&format!("{breaks}{short}")), ratio(short));
+            assert_ne!(ratio(&format!("{breaks}{long}")), ratio(long));
+        }
     }
 }
