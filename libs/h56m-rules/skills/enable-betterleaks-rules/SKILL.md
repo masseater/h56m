@@ -89,4 +89,4 @@ To tune what is reported, read <skill:@r_masseater/h56m#configure-secret-rules>.
 ## 出典
 
 - [the Betterleaks plugin](../../src/betterleaks.ts) and [the practices plugin](../../src/practices.ts)
-- [recommended()](../../src/index.ts)
+- [recommended()](../../src/recommended.ts)
