@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use anyhow::Result;
 use h56m_pattern::{FOLDED, Matcher};
-use h56m_text::{joined, line_end, line_start, lines_after, lines_before};
+use h56m_text::{joined, line_end, line_start, lines_after, lines_before, lower};
 use memchr::memmem;
 use rayon::prelude::*;
 use regex_automata::util::pool::Pool;
@@ -42,14 +42,13 @@ struct Marker {
     order: usize,
 }
 
-enum Seeds<'a> {
+enum Seeds {
     Starts(Vec<usize>),
     Windows(Vec<Range<usize>>),
-    Anchors(&'a Anchors),
     Whole,
 }
 
-type Clue<'a> = (usize, Option<(&'a Regex, Seeds<'a>)>);
+type Clue<'a> = (usize, Option<(&'a Regex, Seeds)>);
 
 pub struct Matches {
     pub rule: usize,
@@ -112,7 +111,7 @@ impl Rule {
 pub struct Search {
     rules: Vec<Rule>,
     keywords: Keywords,
-    is_ascii: bool,
+    wide: Vec<(String, usize)>,
     longest: usize,
     markers: Vec<Vec<Marker>>,
     always: Vec<usize>,
@@ -134,25 +133,6 @@ fn by_chunk<T: Send>(
     } else {
         (0..count).map(read).collect()
     }
-}
-
-fn lowered(text: &[u8]) -> Vec<u8> {
-    let mut lowered = text.to_ascii_lowercase();
-    let mut at = 0;
-    for part in text.utf8_chunks() {
-        for letter in part.valid().chars() {
-            let place = at..at + letter.len_utf8();
-            at = place.end;
-            let mut lower = letter.to_lowercase();
-            if let (Some(lower), None) = (lower.next(), lower.next())
-                && lower.len_utf8() == place.len()
-            {
-                lower.encode_utf8(&mut lowered[place]);
-            }
-        }
-        at += part.invalid().len();
-    }
-    lowered
 }
 
 fn folded_in(at: usize, chunk: &[u8]) -> Vec<usize> {
@@ -269,10 +249,10 @@ impl Live {
         }
     }
 
-    fn seeds<'a>(&mut self, plan: &'a Plan) -> Seeds<'a> {
+    fn seeds(&mut self, plan: &Plan, mut anchored: impl Iterator<Item = Vec<usize>>) -> Seeds {
         match plan {
             Plan::Whole => Seeds::Whole,
-            Plan::Anchors(anchors) => Seeds::Anchors(anchors),
+            Plan::Anchors(_) => Seeds::Starts(anchored.next().unwrap_or_default()),
             Plan::Starts(_) => Seeds::Starts(std::mem::take(&mut self.starts)),
             Plan::Window(..) => Seeds::Windows(joined(std::mem::take(&mut self.windows))),
         }
@@ -296,9 +276,9 @@ impl Work {
     }
 }
 
-fn hunted(matcher: &Matcher, text: &[u8], seeds: Seeds<'_>) -> Vec<Range<usize>> {
+fn hunted(matcher: &Matcher, text: &[u8], seeds: Seeds) -> Vec<Range<usize>> {
     match seeds {
-        Seeds::Whole | Seeds::Anchors(_) => matcher.matches_in(text, [(0..text.len()).into()]),
+        Seeds::Whole => matcher.matches_in(text, [(0..text.len()).into()]),
         Seeds::Windows(windows) => matcher.matches_in(text, windows),
         Seeds::Starts(mut starts) => {
             starts.sort_unstable();
@@ -315,16 +295,14 @@ impl Search {
         let mut ids: HashMap<String, usize> = HashMap::new();
         let mut markers: Vec<Vec<Marker>> = Vec::new();
         let mut always = Vec::new();
+        let mut wide = Vec::new();
         for (rule, wanted) in wanted.into_iter().enumerate() {
             let Wanted {
-                keywords,
+                keywords: written,
                 regex,
                 is_reported,
             } = wanted;
-            let keywords: Vec<String> = keywords
-                .iter()
-                .map(|word| String::from_utf8_lossy(&lowered(word.as_bytes())).into_owned())
-                .collect();
+            let keywords: Vec<String> = written.iter().map(|word| lower(word.as_bytes())).collect();
             if is_reported {
                 if keywords.iter().any(String::is_empty) || keywords.is_empty() {
                     always.push(rule);
@@ -339,6 +317,9 @@ impl Search {
                         words.len() - 1
                     });
                     markers[id].push(Marker { rule, order });
+                    if !written[order].is_ascii() {
+                        wide.push((word.clone(), id));
+                    }
                 }
             }
             let regex = regex.map(|matcher| Regex {
@@ -350,7 +331,7 @@ impl Search {
         let count = rules.len();
         Ok(Self {
             rules,
-            is_ascii: words.iter().all(|word| word.is_ascii()),
+            wide,
             longest: words.iter().map(String::len).max().unwrap_or(0),
             keywords: Keywords::new(words)?,
             markers,
@@ -385,19 +366,20 @@ impl Search {
     fn words(&self, text: &[u8]) -> Vec<(usize, usize)> {
         let read = |offset: usize, chunk: &[u8]| {
             let mut found = Vec::new();
-            let chunk = if self.is_ascii {
-                chunk.to_ascii_lowercase()
-            } else {
-                lowered(chunk)
-            };
-            self.keywords.each(&chunk, |word, at| {
+            self.keywords.each(&chunk.to_ascii_lowercase(), |word, at| {
                 if at < CHUNK {
                     found.push((word, offset + at));
                 }
             });
             found
         };
-        by_chunk(text, self.longest, read).concat()
+        let mut found = by_chunk(text, self.longest, read).concat();
+        if !self.wide.is_empty() {
+            let text = lower(text);
+            let wide = self.wide.iter().filter(|(word, _)| text.contains(word));
+            found.extend(wide.map(|(_, id)| (*id, 0)));
+        }
+        found
     }
 
     fn clues(&self, text: &Text<'_>, applies: &impl Fn(usize) -> bool) -> Vec<Clue<'_>> {
@@ -421,12 +403,20 @@ impl Search {
         }
         let Work { live, marked, .. } = &mut *work;
         marked.sort_unstable();
+        let anchors = marked.iter().filter_map(|id| {
+            let rule = &rules[*id];
+            match rule.plan(rule.regex.as_ref()?) {
+                Plan::Anchors(anchors) => Some(anchors),
+                _ => None,
+            }
+        });
+        let mut anchored = anchored(text, folded, &anchors.collect::<Vec<_>>()).into_iter();
         let clues = marked.iter().map(|id| {
             let (rule, live) = (&rules[*id], &mut live[*id]);
             let clue = rule.regex.as_ref().map(|regex| {
                 let plan = rule.plan(regex);
                 live.offer_folded(text, plan, self.longest, folded);
-                (regex, live.seeds(plan))
+                (regex, live.seeds(plan, &mut anchored))
             });
             (*id, clue)
         });
@@ -434,18 +424,7 @@ impl Search {
     }
 
     pub fn matches(&self, text: &Text<'_>, applies: impl Fn(usize) -> bool) -> Vec<Matches> {
-        let mut clues = self.clues(text, &applies);
-        let anchors = clues.iter().filter_map(|(_, clue)| match clue {
-            Some((_, Seeds::Anchors(anchors))) => Some(*anchors),
-            _ => None,
-        });
-        let anchors: Vec<&Anchors> = anchors.collect();
-        let mut starts = anchored(text.bytes, text.folded(), &anchors).into_iter();
-        for (_, clue) in &mut clues {
-            if let Some((_, seeds @ Seeds::Anchors(_))) = clue {
-                *seeds = Seeds::Starts(starts.next().unwrap_or_default());
-            }
-        }
+        let clues = self.clues(text, &applies);
         let hunt = |(rule, clue): Clue<'_>| {
             let Some((regex, seeds)) = clue else {
                 let ranges = Vec::new();
@@ -628,6 +607,10 @@ mod tests {
             ("(?i)пароль=[0-9]", "пароль", "é ПАРОЛЬ=1"),
             ("(?i)é(?:key|ß)=[0-9]", "ÉKey", "x ékEY=1"),
             ("İd=[0-9]", "İD", "İd=1"),
+            ("id=[0-9]", "İD", "id=1"),
+            ("(?i)straße=[0-9]", "straße", "STRAẞE=1"),
+            ("(?i)Ⱥb=[0-9]", "Ⱥb", "ⱥb=1"),
+            ("(?i)ångkey=[0-9]", "ångkey", "\u{212b}NGKEY=1"),
             ("AKIA[0-9]", "AKIA", "AKIA1"),
         ] {
             let alone = Alone::new(pattern, &[word]);

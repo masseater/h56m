@@ -106,14 +106,7 @@ const SILENT: readonly string[] = [
 
 /** @hime5 h56m-rules.test.practices.detector */
 const detector = resolve({ root: "", settings: recommended(), file: FILE }).pipe(
-  Effect.flatMap((active) =>
-    makeDetector({
-      rules: pipe(
-        active,
-        Arr.map(({ id, rule }) => ({ id, rule })),
-      ),
-    }),
-  ),
+  Effect.flatMap((active) => makeDetector({ rules: active })),
 );
 
 const reportedIn = Effect.fn(function* reportedIn(text: string) {

@@ -72,9 +72,13 @@ impl<'a> Unique<'a> {
         let programs = parsed.into_iter().zip(&self.all);
         programs
             .map(|(program, (_, name))| {
+                let compile = |mut program| {
+                    constants.fold(&mut program)?;
+                    early::end(&mut program)?;
+                    Ok(program)
+                };
                 program
-                    .and_then(|program| constants.fold(program))
-                    .and_then(early::ended)
+                    .and_then(compile)
                     .with_context(|| format!("invalid {name}"))
             })
             .collect()

@@ -78,8 +78,9 @@ impl Checker {
                 if *is_maybe { kind.maybe() } else { kind }
             }
             Expr::Slice(target, from, to) => {
-                self.takes(from, Want::Int, "[:]")?;
-                self.takes(to, Want::Int, "[:]")?;
+                for bound in [from, to].into_iter().flatten() {
+                    self.takes(bound, Want::Int, "[:]")?;
+                }
                 let kind = self.kind(target)?;
                 ensure!(
                     matches!(kind, Kind::Text | Kind::List(_) | Kind::Nothing),
@@ -98,12 +99,16 @@ impl Checker {
             }
             Expr::Let(name, value, body) => self.binding(name, value, body)?,
             Expr::Each(each, list, body) => self.each(*each, list, body)?,
-            Expr::Filtered(..) | Expr::First(..) | Expr::Counted(..) => {
+            Expr::Filtered(..)
+            | Expr::First(..)
+            | Expr::Counted(..)
+            | Expr::MatchesAny(..)
+            | Expr::ContainsAny(..)
+            | Expr::FindMatch(..) => {
                 bail!("a filter is checked before it is folded")
             }
             Expr::Call(function, args) => self.call(*function, args)?,
-            Expr::MatchesAny(..) | Expr::ContainsAny(..) => Kind::Bool,
-            Expr::Path | Expr::FindMatch(..) => Kind::Text,
+            Expr::Path => Kind::Text,
         })
     }
 

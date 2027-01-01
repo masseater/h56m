@@ -382,26 +382,24 @@ impl Parser {
 
     fn bracket(&mut self, target: Tree) -> Result<Tree> {
         if self.eat(":") {
-            return self.slice(target, leaf(Expr::Constant(Value::Int(0))));
+            return self.slice(target, None);
         }
         let first = self.expression()?;
         if self.eat(":") {
-            return self.slice(target, first);
+            return self.slice(target, Some(first));
         }
         self.expect("]")?;
         member(target, first, false)
     }
 
-    fn slice(&mut self, target: Tree, from: Tree) -> Result<Tree> {
-        let to = if self.sees("]") {
-            leaf(Expr::Constant(Value::Int(i64::MAX)))
-        } else {
-            self.expression()?
-        };
+    fn slice(&mut self, target: Tree, from: Option<Tree>) -> Result<Tree> {
+        let to = (!self.sees("]")).then(|| self.expression()).transpose()?;
         self.expect("]")?;
-        over([target, from, to], |[target, from, to]| {
-            Expr::Slice(target, from, to)
-        })
+        let bounds = [&from, &to].map(|bound| bound.as_ref().map_or(1, |bound| bound.height));
+        let height = deeper(bounds.into_iter().fold(target.height, usize::max))?;
+        let boxed = |bound: Option<Tree>| bound.map(|bound| Box::new(bound.expr));
+        let expr = Expr::Slice(Box::new(target.expr), boxed(from), boxed(to));
+        Ok(Tree { expr, height })
     }
 
     fn primary(&mut self) -> Result<Tree> {

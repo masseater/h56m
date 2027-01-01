@@ -81,6 +81,7 @@ struct Owner {
 }
 
 struct Run {
+    rule: usize,
     specificity: i64,
     owners: Vec<Owner>,
 }
@@ -95,7 +96,12 @@ fn end_of(hit: &Hit) -> usize {
 }
 
 impl Owners {
-    pub fn add<'a>(&mut self, specificity: i64, hits: impl IntoIterator<Item = &'a Hit>) {
+    pub fn add<'a>(
+        &mut self,
+        rule: usize,
+        specificity: i64,
+        hits: impl IntoIterator<Item = &'a Hit>,
+    ) {
         let mut hits: Vec<&Hit> = hits.into_iter().collect();
         hits.sort_by_key(|hit| (hit.start, end_of(hit)));
         let mut reach = 0;
@@ -113,6 +119,7 @@ impl Owners {
         });
         let owners = owners.collect();
         self.runs.push(Run {
+            rule,
             specificity,
             owners,
         });
@@ -120,7 +127,7 @@ impl Owners {
 
     pub fn beat(&self, specificity: i64, hit: &Hit) -> bool {
         let runs = self.runs.iter();
-        let mut stronger = runs.filter(|run| run.specificity > specificity);
+        let mut stronger = runs.filter(|run| run.rule != hit.rule && run.specificity > specificity);
         stronger.any(|run| {
             let before = run
                 .owners
@@ -163,8 +170,8 @@ mod tests {
                 .map(|run| (run % 2, hits(&mut random, ranges)))
                 .collect();
             let mut owners = Owners::default();
-            for (specificity, hits) in &runs {
-                owners.add(*specificity, hits);
+            for (rule, (specificity, hits)) in runs.iter().enumerate() {
+                owners.add(rule, *specificity, hits);
             }
             if round % 2 == 0 {
                 for owner in owners.runs.iter().flat_map(|run| &run.owners) {
@@ -174,9 +181,11 @@ mod tests {
             }
             for mut hit in hits(&mut random, ranges) {
                 hit.secret = Arc::from(&hit.secret[..hit.secret.len() / 2]);
+                hit.rule = random.usize(..4);
                 for specificity in -1..2 {
-                    let expected = runs.iter().any(|(stronger, owners)| {
-                        *stronger > specificity
+                    let expected = runs.iter().enumerate().any(|(rule, (stronger, owners))| {
+                        rule != hit.rule
+                            && *stronger > specificity
                             && owners.iter().any(|owner| {
                                 let secret = String::from_utf8_lossy(&owner.secret);
                                 owner.start < end_of(&hit)

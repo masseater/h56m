@@ -3,12 +3,12 @@ use std::sync::OnceLock;
 
 use anyhow::{Result, anyhow};
 use regex_automata::PatternID;
-use regex_automata::nfa::thompson::{NFA, WhichCaptures};
+use regex_automata::nfa::thompson::WhichCaptures;
 use regex_syntax::hir::Hir;
 
 use crate::automaton::Automaton;
 use crate::compiler::{Limits, compile};
-use crate::groups::{Groups, trace};
+use crate::groups::{Groups, Tracer};
 use crate::syntax;
 
 const LIMITS: Limits = Limits {
@@ -17,7 +17,7 @@ const LIMITS: Limits = Limits {
 };
 
 type Lazy<T> = OnceLock<Option<T>>;
-type Traced = OnceLock<Result<NFA, String>>;
+type Traced = OnceLock<Result<Tracer, String>>;
 
 impl std::fmt::Debug for Matcher {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -88,7 +88,7 @@ impl Matcher {
         self.tail.get_or_init(build).as_ref()
     }
 
-    fn traced(&self) -> Result<&NFA, &String> {
+    fn traced(&self) -> Result<&Tracer, &String> {
         let build = || traced(&self.hir, self.limits).map_err(|error| format!("{error:#}"));
         self.traced.get_or_init(build).as_ref()
     }
@@ -96,7 +96,7 @@ impl Matcher {
     pub fn names(&self) -> impl Iterator<Item = Option<&str>> {
         self.traced()
             .into_iter()
-            .flat_map(|nfa| nfa.group_info().pattern_names(PatternID::ZERO))
+            .flat_map(|tracer| tracer.nfa().group_info().pattern_names(PatternID::ZERO))
     }
 
     pub fn is_match(&self, text: &[u8]) -> bool {
@@ -162,14 +162,17 @@ impl Matcher {
 
     pub fn groups(&self, text: &[u8], whole: Range<usize>) -> Groups {
         let has_groups = self.group_count() > 0;
-        let nfa = has_groups.then(|| self.traced().ok()).flatten();
-        trace(nfa, text, whole)
+        let tracer = has_groups.then(|| self.traced().ok()).flatten();
+        tracer.map_or_else(
+            || Groups::without_parts(whole),
+            |tracer| tracer.trace(text, whole),
+        )
     }
 }
 
-fn traced(hir: &Hir, limits: Limits) -> Result<NFA> {
+fn traced(hir: &Hir, limits: Limits) -> Result<Tracer> {
     let hir = syntax::compact(hir, true);
-    compile(&hir, false, WhichCaptures::All, limits)
+    Tracer::new(compile(&hir, false, WhichCaptures::All, limits)?)
 }
 
 #[cfg(test)]

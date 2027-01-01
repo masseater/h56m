@@ -106,6 +106,7 @@ impl Detector {
         source: &Source<'_>,
         above: usize,
         columns: &mut Columns<'_>,
+        excerpts: &mut Excerpts<'_>,
         hit: &Hit,
     ) -> Option<Finding> {
         let rule = self.scanner.rule(hit);
@@ -128,7 +129,7 @@ impl Detector {
             column: before_start + 1,
             end_line: hit.end_line + above,
             end_column: before_end,
-            excerpt: Arc::default(),
+            excerpt: excerpts.of(hit),
             digest,
             secret: String::from_utf8_lossy(&hit.secret).into_owned(),
             commit: source.commit.clone(),
@@ -152,9 +153,11 @@ impl Detector {
     ) -> Result<Vec<Finding>> {
         let span = info_span!(parent: None, "h56m.scan", "code.file.path" = source.path);
         let _entered = span.entered();
+        let is_ignored =
+            |secret: &[u8]| !self.ignored.is_empty() && self.ignored.contains(&digest_of(secret));
         let scanned = blocks.into_iter().filter_map(|(text, above)| {
             let text = lossy::decoded(text);
-            let mut hits = self.scanner.scan(source.path, &text);
+            let mut hits = self.scanner.scan(source.path, &text, is_ignored);
             hits.sort_by_key(|hit| (hit.start, hit.end));
             (!hits.is_empty()).then_some((text, above, hits))
         });
@@ -168,13 +171,11 @@ impl Detector {
             let lines = Lines::new(text);
             let mut columns = Columns::new(&lines);
             let mut excerpts = Excerpts::new(text, hits, &secrets);
-            for hit in hits {
-                let finding = self.finding(source, *above, &mut columns, hit);
-                findings.extend(finding.map(|finding| Finding {
-                    excerpt: excerpts.of(hit),
-                    ..finding
-                }));
-            }
+            findings.extend(
+                hits.iter().filter_map(|hit| {
+                    self.finding(source, *above, &mut columns, &mut excerpts, hit)
+                }),
+            );
         }
         Ok(findings)
     }
@@ -746,6 +747,39 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_is_not_hidden_by_its_own_more_specific_component() {
+        let config = json!({ "rules": [
+            { "id": "db-password", "regex": "://[a-z]+:([^@]+)@", "components": [{ "id": "db-url" }] },
+            { "id": "db-url", "regex": "postgres://\\S+", "specificity": 1, "skipReport": true },
+            { "id": "word", "regex": "hunter[0-9]" }
+        ] });
+        let text = "url = postgres://app:hunter2hunter2@db.example/main";
+        assert_eq!(rules(&detector(&config), text), ["db-password"]);
+    }
+
+    #[test]
+    fn an_ignored_secret_does_not_hide_the_components_near_it() {
+        let config = json!({ "rules": [
+            { "id": "pair", "regex": "id_[a-z]+", "components": [{ "id": "key" }] },
+            { "id": "key", "regex": "key_[a-z]+" }
+        ] });
+        let found = |ignored: &[&str]| -> Vec<(String, String)> {
+            let ignored = ignored.iter().map(|secret| digest_of(secret.as_bytes()));
+            let detector = Detector::new(&config, ignored).unwrap();
+            let found = found(&detector, "a.ts", "id_a key_b");
+            let found = found.into_iter();
+            found
+                .map(|one| (one.rule, one.excerpt.to_string()))
+                .collect()
+        };
+        let one = |rule: &str| vec![(rule.to_owned(), "**** *****".to_owned())];
+        assert_eq!(found(&[]), one("pair"));
+        assert_eq!(found(&["id_a"]), one("key"));
+        assert_eq!(found(&["key_b"]), one("pair"));
+        assert_eq!(found(&["id_a", "key_b"]), []);
+    }
+
+    #[test]
     fn a_path_rule_reports_the_file_itself() {
         let config = json!({ "rules": [{ "id": "keystore", "path": "\\.p12$" }] });
         let detector = detector(&config);
@@ -831,6 +865,28 @@ mod tests {
         let dangling =
             json!({ "rules": [{ "id": "a", "regex": "a", "components": [{ "id": "b" }] }] });
         assert!(Detector::new(&dangling, []).is_err());
+    }
+
+    #[test]
+    fn refuses_a_component_that_is_more_than_a_text_to_find() {
+        for (component, expected) in [
+            (
+                json!({ "id": "b", "path": "\\.key$" }),
+                "a: component \"b\" has no regex, write its path as the path of a",
+            ),
+            (
+                json!({ "id": "b", "regex": "b", "components": [{ "id": "c" }] }),
+                "a: component \"b\" has components of its own, write them as components of a",
+            ),
+        ] {
+            let config = json!({ "rules": [
+                { "id": "a", "regex": "a", "components": [{ "id": "b" }] },
+                component,
+                { "id": "c", "regex": "c" }
+            ] });
+            let refusal = Detector::new(&config, []).err().unwrap();
+            assert_eq!(refusal.to_string(), expected);
+        }
     }
 
     fn refusal(rule: &Value) -> Option<String> {

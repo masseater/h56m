@@ -9,7 +9,7 @@ use crate::confidence::Confidence;
 use crate::constants::{patterns, terms};
 use crate::function::{Each, Function};
 use crate::op::Op;
-use crate::tree::{Expr, Mapping};
+use crate::tree::Expr;
 use crate::value::{Value, calculated};
 use crate::{Answer, Facts};
 
@@ -64,11 +64,8 @@ fn whole(value: &Value) -> Result<i64> {
             .context("int takes a text that holds a whole number"),
         Value::Float(number) => {
             let limit = (1_u64 << 63) as f64;
-            ensure!(
-                *number >= -limit && *number < limit,
-                "int takes a number that fits in 64 bits"
-            );
-            Ok(*number as i64)
+            let is_within = *number >= -limit && *number < limit;
+            Ok(if is_within { *number as i64 } else { i64::MIN })
         }
         _ => value.whole(),
     }
@@ -123,8 +120,8 @@ impl<'e> Machine<'e, '_> {
             },
             Expr::Slice(target, from, to) => {
                 let target = self.eval(target)?;
-                let to = self.eval(to)?.whole()?;
-                target.slice(self.eval(from)?.whole()?, to)?
+                let to = self.bound(to.as_deref(), i64::MAX)?;
+                target.slice(self.bound(from.as_deref(), 0)?, to)?
             }
             Expr::Not(value) => Value::Bool(!self.eval(value)?.flag()?),
             Expr::Negate(value) => self.eval(value)?.negated()?,
@@ -148,10 +145,8 @@ impl<'e> Machine<'e, '_> {
                 Each::Filter => self.filtered(list, body, None)?,
                 Each::Map => self.mapped(list, body)?,
             },
-            Expr::Filtered(list, test, Mapping(map)) => {
-                self.filtered(list, test, map.as_deref())?
-            }
-            Expr::First(list, test, Mapping(map)) => {
+            Expr::Filtered(list, test, map) => self.filtered(list, test, Some(map))?,
+            Expr::First(list, test, map) => {
                 let found = self.over(list, |machine, item| {
                     let is_wanted = machine.eval(test)?.flag()?;
                     is_wanted
@@ -179,6 +174,10 @@ impl<'e> Machine<'e, '_> {
                 find_match(&self.eval(target)?, shared.get(patterns)?)?
             }
         })
+    }
+
+    fn bound(&mut self, bound: Option<&'e Expr>, open: i64) -> Result<i64> {
+        bound.map_or(Ok(open), |bound| self.eval(bound)?.whole())
     }
 
     fn each(&mut self, exprs: &'e [Expr]) -> Result<Vec<Value>> {
@@ -368,7 +367,7 @@ mod tests {
     use super::{Confidence, Facts, Value, evaluate};
     use crate::check::check_filter;
     use crate::constants::Constants;
-    use crate::early::ended;
+    use crate::early::end;
     use crate::fact::Fact;
     use crate::parse::parse;
     use crate::tree::Expr;
@@ -424,22 +423,27 @@ mod tests {
         ])
     }
 
-    fn folded(program: Expr) -> Result<Expr> {
+    type Prepare = fn(&mut Expr) -> Result<()>;
+
+    const AS_WRITTEN: Prepare = |_| Ok(());
+
+    fn folded(program: &mut Expr) -> Result<()> {
         Constants::default().fold(program)
     }
 
-    fn compiled(program: Expr) -> Result<Expr> {
-        ended(folded(program)?)
+    fn compiled(program: &mut Expr) -> Result<()> {
+        folded(program)?;
+        end(program)
     }
 
     fn answered(
         filter: &str,
         finding: &dyn Facts,
-        prepared: fn(Expr) -> Result<Expr>,
+        prepare: Prepare,
     ) -> Result<(Result<bool>, Option<Confidence>)> {
-        let program = parse(filter)?;
+        let mut program = parse(filter)?;
         check_filter(&program)?;
-        let program = prepared(program)?;
+        prepare(&mut program)?;
         let path = Value::text("src/a.ts");
         let answer = evaluate(&program, finding, &path);
         Ok((answer.skips, answer.confidence))
@@ -469,7 +473,7 @@ mod tests {
         for line in RECORDED.lines() {
             let recorded: Recorded = serde_json::from_str(line).unwrap();
             let finding = facts(&recorded.secret, recorded.captures);
-            if let Ok((Ok(plain), _)) = answered(&recorded.filter, &finding, Ok) {
+            if let Ok((Ok(plain), _)) = answered(&recorded.filter, &finding, AS_WRITTEN) {
                 let (known, _) = answered(&recorded.filter, &finding, folded).unwrap();
                 assert_eq!(known.unwrap(), plain, "{line}");
             }
@@ -501,8 +505,8 @@ mod tests {
                 "Ok(false)",
             ),
         ] {
-            for prepared in [Ok, folded, compiled] {
-                let (answer, _) = answered(filter, &finding, prepared).unwrap();
+            for prepare in [AS_WRITTEN, folded, compiled] {
+                let (answer, _) = answered(filter, &finding, prepare).unwrap();
                 assert_eq!(format!("{answer:?}"), expected, "{filter}");
             }
         }

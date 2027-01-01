@@ -61,9 +61,7 @@ const RuleTestSchema = Schema.Struct({
 type RuleTest = typeof RuleTestSchema.Type;
 
 /** @hime5 h56m-rules.test.betterleaks-rules.recorded-schema */
-const Recorded = Schema.fromJsonString(
-  Schema.Struct({ rules: Schema.Array(Schema.String), tests: Schema.Array(RuleTestSchema) }),
-);
+const Recorded = Schema.fromJsonString(Schema.Struct({ tests: Schema.Array(RuleTestSchema) }));
 
 /** @hime5 h56m-rules.test.betterleaks-rules.outcome */
 interface Outcome {

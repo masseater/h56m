@@ -1,11 +1,10 @@
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
-import { resolve } from "@r_masseater/h56m";
-import type { defineRule, h56m } from "@r_masseater/h56m";
+import { h56m } from "@r_masseater/h56m";
 import { chosenIn, makeDetector } from "@r_masseater/h56m/detector";
+import { lintFiles } from "@r_masseater/vpa-lintframe/testing";
 import {
   Array as Arr,
-  Boolean as Bool,
   Config,
   Effect,
   Option,
@@ -16,8 +15,6 @@ import {
   String as Str,
   pipe,
 } from "effect";
-import type { FileSystem, Path } from "effect";
-import type { ChildProcessSpawner } from "effect/process";
 import { expect } from "vite-plus/test";
 
 import { betterleaks } from "#/betterleaks.ts";
@@ -32,8 +29,6 @@ type Finding = Effect.Success<
 >[number];
 
 type H56mError = Effect.Error<ReturnType<typeof makeDetector>>;
-
-type H56mRule = Parameters<typeof defineRule>[0];
 
 type H56mSettings = ReturnType<typeof h56m>["settings"]["Type"];
 
@@ -59,14 +54,16 @@ const AWS = `aws_access_key_id = ${Arr.join(["AKIA", "Z7XQ2JN4VBD3KPLM"], "")}\n
 /** @hime5 h56m-rules.test.skill-tasks.acme */
 const ACME = `const acme = "${Arr.join(["acme_live", "Ab3dEf6hIj9kLm2nOp5qRs8t"], "_")}";\n`;
 
+/** @hime5 h56m-rules.test.skill-tasks.generic */
+const GENERIC = `const api_key = "${Arr.join(["q7Zt3Kx9", "Vb2Nw8Rm5Lp1Hd6S"], "")}";\n`;
+
 /** @hime5 h56m-rules.test.skill-tasks.chat */
 const CHAT = `この鍵で試した。\n${LEAK}`;
 
 /** @hime5 h56m-rules.test.skill-tasks.sequential */
 const SEQUENTIAL = { concurrency: 1, discard: true } as const;
 
-/** @hime5 h56m-rules.test.skill-tasks.services */
-type Services = ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path;
+type Services = Effect.Services<ReturnType<typeof lintFiles>>;
 
 /** @hime5 h56m-rules.test.skill-tasks.checker */
 type Checker = (text: string) => Effect.Effect<string, H56mError | GradeError>;
@@ -75,30 +72,23 @@ type Checker = (text: string) => Effect.Effect<string, H56mError | GradeError>;
 interface Sample {
   readonly path: string;
   readonly text: string;
+  readonly rule: Option.Option<string>;
 }
 
-/** @hime5 h56m-rules.test.skill-tasks.reported-sample */
-interface ReportedSample extends Sample {
-  readonly rule: string;
-}
+/** @hime5 h56m-rules.test.skill-tasks.tuned */
+const TUNED: readonly Sample[] = [
+  { path: "tests/fixtures/github.ts", text: LEAK, rule: Option.none() },
+  { path: "src/github.ts", text: LEAK, rule: Option.some("betterleaks/github-pat") },
+  { path: "src/aws.toml", text: AWS, rule: Option.some("betterleaks/aws-access-token") },
+  { path: "src/acme.ts", text: ACME, rule: Option.some("local/acme-live-key") },
+  { path: "deploy/acme.ts", text: ACME, rule: Option.some("local/acme-live-key") },
+];
 
-/** @hime5 h56m-rules.test.skill-tasks.tuning */
-interface Tuning {
-  readonly preset: boolean;
-  readonly off: readonly string[];
-  readonly filter: string;
-  readonly rules: Readonly<Record<string, H56mRule>>;
-}
-
-/** @hime5 h56m-rules.test.skill-tasks.silenced */
-const SILENCED: readonly Sample[] = [{ path: "tests/fixtures/github.ts", text: LEAK }];
-
-/** @hime5 h56m-rules.test.skill-tasks.reported */
-const REPORTED: readonly ReportedSample[] = [
-  { path: "src/github.ts", text: LEAK, rule: "betterleaks/github-pat" },
-  { path: "src/aws.toml", text: AWS, rule: "betterleaks/aws-access-token" },
-  { path: "src/acme.ts", text: ACME, rule: "local/acme-live-key" },
-  { path: "deploy/acme.ts", text: ACME, rule: "local/acme-live-key" },
+/** @hime5 h56m-rules.test.skill-tasks.enabled */
+const ENABLED: readonly Sample[] = [
+  { path: "src/generic.ts", text: GENERIC, rule: Option.none() },
+  { path: "src/github.ts", text: LEAK, rule: Option.some("betterleaks/github-pat") },
+  { path: "src/aws.toml", text: AWS, rule: Option.some("betterleaks/aws-access-token") },
 ];
 
 const failed = (message: string): GradeError => GradeError.make({ message });
@@ -203,77 +193,47 @@ const gradeLeak = (checker: Checker): Effect.Effect<string, GradeError> =>
 const gradeChecker = (checker: Checker): Effect.Effect<void, GradeError> =>
   gradeClean(checker).pipe(Effect.andThen(gradeLeak(checker)), Effect.asVoid);
 
-const presetOf = (preset: boolean): readonly H56mSettings[] =>
-  Bool.match(preset, { onTrue: () => [recommended()], onFalse: () => [] });
-
-const onWith = (rules: Readonly<Record<string, H56mRule>>): Readonly<Record<string, "error">> =>
-  pipe(
-    Rec.keys(rules),
-    Arr.map((id): readonly [string, "error"] => [`local/${id}`, "error"]),
-    Rec.fromEntries,
-  );
-
-const offWith = (off: readonly string[]): Readonly<Record<string, "off">> =>
-  pipe(
-    off,
-    Arr.map((id): readonly [string, "off"] => [id, "off"]),
-    Rec.fromEntries,
-  );
-
-const settingsOf = ({ preset, off, filter, rules }: Tuning): H56mSettings => ({
-  extends: presetOf(preset),
-  plugins: { local: { rules } },
-  rules: { ...onWith(rules), ...offWith(off) },
-  filter,
+const withPreset = (settings: H56mSettings): H56mSettings => ({
+  extends: [recommended()],
+  ...settings,
 });
 
-const rulesOf = (found: readonly Finding[]): readonly string[] =>
-  pipe(
-    found,
-    Arr.map(({ rule }) => rule),
-  );
+const gradeSample =
+  (rulesIn: (path: string) => readonly string[]) =>
+  ({ path, rule }: Sample): Effect.Effect<void, GradeError> => {
+    const found = rulesIn(path);
+    const fits = Option.match(rule, {
+      onNone: () => Arr.isReadonlyArrayEmpty(found),
+      onSome: (wanted) => Arr.contains(found, wanted),
+    });
+    const expected = Option.getOrElse(rule, () => "nothing");
+    return Effect.when(
+      failed(`${path}: expected ${expected}, got [${Arr.join(found, ", ")}]`),
+      Effect.succeed(!fits),
+    ).pipe(Effect.asVoid);
+  };
 
-const scannedText =
-  (settings: H56mSettings) =>
-  ({ path, text }: Sample): Effect.Effect<readonly string[], GradeError, Services> =>
-    resolve({ root: "", settings, file: path }).pipe(
-      Effect.mapError(failedWith(`the rules for ${path} do not load`)),
-      Effect.flatMap((active) =>
-        makeDetector({
-          rules: pipe(
-            active,
-            Arr.map(({ id, rule }) => ({ id, rule })),
-          ),
-          filter: settings.filter ?? "",
-        }),
-      ),
-      Effect.flatMap((detector) => detector.scanText({ path, text })),
-      Effect.mapBoth({ onSuccess: rulesOf, onFailure: failedWith(`the scan of ${path} failed`) }),
+const gradeSettings =
+  (samples: readonly Sample[]) =>
+  (settings: H56mSettings): Effect.Effect<void, GradeError, Services> => {
+    const files = Rec.fromIterableWith(samples, ({ path, text }) => [path, text]);
+    return lintFiles(h56m(), { files, settings }).pipe(
+      Effect.mapError(failedWith("the scan failed")),
+      Effect.flatMap((findings) => {
+        const rulesIn = (path: string): readonly string[] =>
+          pipe(
+            findings,
+            Arr.filter(({ file }) => file === path),
+            Arr.map(({ rule }) => rule),
+          );
+        return Effect.forEach(samples, gradeSample(rulesIn), SEQUENTIAL);
+      }),
     );
+  };
 
-const silenced =
-  (settings: H56mSettings) =>
-  (sample: Sample): Effect.Effect<readonly string[], GradeError, Services> =>
-    scannedText(settings)(sample).pipe(
-      Effect.filterOrFail(Arr.isReadonlyArrayEmpty, (rules) =>
-        failed(`${sample.path}: expected nothing, got [${Arr.join(rules, ", ")}]`),
-      ),
-    );
+const gradeTuned = gradeSettings(TUNED);
 
-const reported =
-  (settings: H56mSettings) =>
-  (sample: ReportedSample): Effect.Effect<readonly string[], GradeError, Services> =>
-    scannedText(settings)(sample).pipe(
-      Effect.filterOrFail(Arr.contains(sample.rule), (rules) =>
-        failed(`${sample.path}: expected ${sample.rule}, got [${Arr.join(rules, ", ")}]`),
-      ),
-    );
-
-const gradeSettings = (settings: H56mSettings): Effect.Effect<void, GradeError, Services> =>
-  Effect.gen(function* gradeTuning() {
-    yield* Effect.forEach(SILENCED, silenced(settings), SEQUENTIAL);
-    yield* Effect.forEach(REPORTED, reported(settings), SEQUENTIAL);
-  });
+const gradeEnabled = gradeSettings(ENABLED);
 
 const isChecker = (value: unknown): value is Checker => Predicate.isFunction(value);
 
@@ -330,21 +290,27 @@ layer(nodeServicesLayer)("skill task: scan-for-secrets, rejected solutions", (it
 });
 
 layer(nodeServicesLayer)("skill task: configure-secret-rules", (it) => {
-  it.effect("accepts a path filter and an added rule", () =>
-    gradeSettings(settingsOf(CONFIGURE_SECRET_RULES_SOLUTIONS.correct)),
+  it.effect("accepts a filter for the fixtures and an added rule", () =>
+    gradeTuned(withPreset(CONFIGURE_SECRET_RULES_SOLUTIONS.filter)),
+  );
+
+  it.effect("accepts ignores for the fixtures and an added rule", () =>
+    gradeTuned(withPreset(CONFIGURE_SECRET_RULES_SOLUTIONS.ignores)),
+  );
+
+  it.effect("accepts overrides for the fixtures and an added rule", () =>
+    gradeTuned(withPreset(CONFIGURE_SECRET_RULES_SOLUTIONS.overrides)),
   );
 
   it.effect("grades the config in H56M_CONFIGURE_SECRET_RULES_CANDIDATE", () =>
     gradeCandidate("H56M_CONFIGURE_SECRET_RULES_CANDIDATE", (file) =>
-      exportOf(file, "settings", isSettings).pipe(Effect.flatMap(gradeSettings)),
+      exportOf(file, "settings", isSettings).pipe(Effect.flatMap(gradeTuned)),
     ),
   );
 
   it.effect("rejects the starting config", () =>
     Effect.gen(function* untouched() {
-      const message = yield* messageOf(
-        gradeSettings(settingsOf(CONFIGURE_SECRET_RULES_SOLUTIONS.untouched)),
-      );
+      const message = yield* messageOf(gradeTuned(withPreset({})));
 
       expect(message).toBe(
         "tests/fixtures/github.ts: expected nothing, got [betterleaks/github-pat]",
@@ -356,9 +322,7 @@ layer(nodeServicesLayer)("skill task: configure-secret-rules", (it) => {
 layer(nodeServicesLayer)("skill task: configure-secret-rules, rejected solutions", (it) => {
   it.effect("rejects rules without the preset", () =>
     Effect.gen(function* withoutPreset() {
-      const message = yield* messageOf(
-        gradeSettings(settingsOf(CONFIGURE_SECRET_RULES_SOLUTIONS.rulesWithoutPreset)),
-      );
+      const message = yield* messageOf(gradeTuned(CONFIGURE_SECRET_RULES_SOLUTIONS.filter));
 
       expect(message).toBe("src/github.ts: expected betterleaks/github-pat, got []");
     }),
@@ -367,7 +331,7 @@ layer(nodeServicesLayer)("skill task: configure-secret-rules, rejected solutions
   it.effect("rejects turning off the preset rule", () =>
     Effect.gen(function* disabledRule() {
       const message = yield* messageOf(
-        gradeSettings(settingsOf(CONFIGURE_SECRET_RULES_SOLUTIONS.disabledRule)),
+        gradeTuned(withPreset(CONFIGURE_SECRET_RULES_SOLUTIONS.disabledRule)),
       );
 
       expect(message).toBe(
@@ -379,7 +343,7 @@ layer(nodeServicesLayer)("skill task: configure-secret-rules, rejected solutions
   it.effect("rejects a keyword the token does not contain", () =>
     Effect.gen(function* missingKeyword() {
       const message = yield* messageOf(
-        gradeSettings(settingsOf(CONFIGURE_SECRET_RULES_SOLUTIONS.missingKeyword)),
+        gradeTuned(withPreset(CONFIGURE_SECRET_RULES_SOLUTIONS.missingKeyword)),
       );
 
       expect(message).toBe("src/acme.ts: expected local/acme-live-key, got []");
@@ -387,33 +351,9 @@ layer(nodeServicesLayer)("skill task: configure-secret-rules, rejected solutions
   );
 });
 
-const idsFor = (
-  settings: H56mSettings,
-  file: string,
-): Effect.Effect<readonly string[], GradeError, Services> =>
-  resolve({ root: "", settings, file }).pipe(
-    Effect.mapBoth({
-      onSuccess: Arr.map(({ id }) => id),
-      onFailure: failedWith(`the rules for ${file} do not load`),
-    }),
-  );
-
-const gradeEnabled = (settings: H56mSettings): Effect.Effect<void, GradeError, Services> =>
-  Effect.gen(function* gradeIds() {
-    const ids = yield* idsFor(settings, "src/github.ts");
-    yield* Effect.filterOrFail(
-      Effect.succeed(ids),
-      (found) =>
-        Arr.contains(found, "betterleaks/github-pat") &&
-        Arr.contains(found, "betterleaks/aws-access-token") &&
-        !Arr.contains(found, "betterleaks/generic-api-key"),
-      () => failed("expected the Betterleaks rules without betterleaks/generic-api-key"),
-    );
-  });
-
 layer(nodeServicesLayer)("skill task: enable-betterleaks-rules", (it) => {
   it.effect("accepts the recommended rules with one off", () =>
-    gradeEnabled({ extends: [recommended()], rules: { "betterleaks/generic-api-key": "off" } }),
+    gradeEnabled(withPreset({ rules: { "betterleaks/generic-api-key": "off" } })),
   );
 
   it.effect("grades the settings in H56M_ENABLE_BETTERLEAKS_RULES_CANDIDATE", () =>
@@ -426,7 +366,15 @@ layer(nodeServicesLayer)("skill task: enable-betterleaks-rules", (it) => {
     Effect.gen(function* withoutRules() {
       const message = yield* messageOf(gradeEnabled({}));
 
-      expect(message).toBe("expected the Betterleaks rules without betterleaks/generic-api-key");
+      expect(message).toBe("src/github.ts: expected betterleaks/github-pat, got []");
+    }),
+  );
+
+  it.effect("rejects the recommended rules as they are", () =>
+    Effect.gen(function* withEveryRule() {
+      const message = yield* messageOf(gradeEnabled(withPreset({})));
+
+      expect(message).toBe("src/generic.ts: expected nothing, got [betterleaks/generic-api-key]");
     }),
   );
 });
