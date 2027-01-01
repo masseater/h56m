@@ -223,7 +223,7 @@ const failsWithoutRules = Effect.gen(function* failsWithoutRules() {
   });
   const error = yield* checkTool(h56m(), root).pipe(Effect.flip);
 
-  assertTrue(Str.includes("0")(error.message));
+  assertTrue(Str.includes("有効なルールが 0 個")(error.message), error.message);
 });
 
 /** @hime5 h56m.test.linter.runs-rust-rules */

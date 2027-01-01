@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -91,10 +91,10 @@ impl Config {
     }
 
     pub fn patterns(&self) -> Result<Vec<Patterns>> {
-        let mut ids = HashSet::new();
+        let mut rules = HashMap::new();
         for rule in &self.rules {
             ensure!(
-                ids.insert(rule.id.as_str()),
+                rules.insert(rule.id.as_str(), rule).is_none(),
                 "duplicate rule ID {:?}",
                 rule.id
             );
@@ -112,10 +112,23 @@ impl Config {
                 bail!("{}: path-only rules cannot declare components", rule.id);
             }
             let patterns = patterns?;
-            for component in &rule.components {
-                if component.id == rule.id || !ids.contains(component.id.as_str()) {
-                    bail!("{}: unknown component rule {:?}", rule.id, component.id);
-                }
+            for ComponentConfig { id, .. } in &rule.components {
+                let found = rules.get(id.as_str()).filter(|_| *id != rule.id);
+                let Some(component) = found else {
+                    bail!("{}: unknown component rule {id:?}", rule.id);
+                };
+                ensure!(
+                    !component.regex.is_empty(),
+                    "{}: component {id:?} has no regex, write its path as the path of {}",
+                    rule.id,
+                    rule.id
+                );
+                ensure!(
+                    component.components.is_empty(),
+                    "{}: component {id:?} has components of its own, write them as components of {}",
+                    rule.id,
+                    rule.id
+                );
             }
             Ok(patterns)
         });

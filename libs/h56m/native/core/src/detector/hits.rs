@@ -42,8 +42,9 @@ impl Hit {
     }
 }
 
-pub fn attached(hits: &[Hit]) -> impl Iterator<Item = &Hit> {
-    let mut near: Vec<&Near> = hits.iter().flat_map(|hit| &hit.components).collect();
+pub fn attached<'a>(hits: impl IntoIterator<Item = &'a Hit>) -> impl Iterator<Item = &'a Hit> {
+    let hits = hits.into_iter();
+    let mut near: Vec<&Near> = hits.flat_map(|hit| &hit.components).collect();
     near.sort_unstable_by_key(|near| (near.hits.as_ptr(), near.range.start));
     let mut known = (ptr::null(), 0);
     near.into_iter().flat_map(move |Near { hits, range }| {

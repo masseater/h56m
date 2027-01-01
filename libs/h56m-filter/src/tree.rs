@@ -10,15 +10,6 @@ use crate::value::Value;
 use anyhow::Result;
 use h56m_pattern::Matcher;
 
-#[derive(Debug)]
-pub struct Mapping(pub Option<Box<Expr>>);
-
-impl PartialEq for Mapping {
-    fn eq(&self, _other: &Self) -> bool {
-        true
-    }
-}
-
 #[derive(Debug, PartialEq)]
 pub enum Expr {
     Constant(Value),
@@ -32,7 +23,7 @@ pub enum Expr {
         key: Box<Self>,
         is_maybe: bool,
     },
-    Slice(Box<Self>, Box<Self>, Box<Self>),
+    Slice(Box<Self>, Option<Box<Self>>, Option<Box<Self>>),
     Not(Box<Self>),
     Negate(Box<Self>),
     All(Vec<Self>),
@@ -41,8 +32,8 @@ pub enum Expr {
     Choice(Box<Self>, Box<Self>, Box<Self>),
     Let(String, Box<Self>, Box<Self>),
     Each(Each, Box<Self>, Box<Self>),
-    Filtered(Box<Self>, Box<Self>, Mapping),
-    First(Box<Self>, Box<Self>, Mapping),
+    Filtered(Box<Self>, Box<Self>, Box<Self>),
+    First(Box<Self>, Box<Self>, Option<Box<Self>>),
     Counted(Box<Self>, Box<Self>, usize),
     Call(Function, Vec<Self>),
     MatchesAny(Box<Self>, Arc<Shared<Matcher>>),
@@ -51,18 +42,27 @@ pub enum Expr {
 }
 
 impl Expr {
-    pub fn walk(&mut self, visit: &mut impl FnMut(&mut Self) -> Result<()>) -> Result<()> {
+    pub const fn taken(&mut self) -> Self {
+        std::mem::replace(self, Self::Item)
+    }
+
+    pub fn inner(&mut self, mut visit: impl FnMut(&mut Self) -> Result<()>) -> Result<()> {
         match self {
-            Self::Constant(_) | Self::Finding(_) | Self::Path | Self::Name(_) | Self::Item => {}
-            Self::List(parts) | Self::All(parts) | Self::Any(parts) | Self::Call(_, parts) => {
-                for part in parts {
-                    part.walk(visit)?;
-                }
+            Self::Constant(_) | Self::Finding(_) | Self::Path | Self::Name(_) | Self::Item => {
+                Ok(())
             }
-            Self::Slice(one, two, three) | Self::Choice(one, two, three) => {
-                one.walk(visit)?;
-                two.walk(visit)?;
-                three.walk(visit)?;
+            Self::List(parts) | Self::All(parts) | Self::Any(parts) | Self::Call(_, parts) => {
+                parts.iter_mut().try_for_each(visit)
+            }
+            Self::Slice(target, from, to) => {
+                visit(target)?;
+                let bounds = [from, to].into_iter().flatten();
+                bounds.map(Box::as_mut).try_for_each(visit)
+            }
+            Self::Choice(one, two, three) => {
+                visit(one)?;
+                visit(two)?;
+                visit(three)
             }
             Self::Member {
                 target: one,
@@ -75,15 +75,19 @@ impl Expr {
             | Self::Filtered(one, two, _)
             | Self::First(one, two, _)
             | Self::Counted(one, two, _) => {
-                one.walk(visit)?;
-                two.walk(visit)?;
+                visit(one)?;
+                visit(two)
             }
             Self::Not(value)
             | Self::Negate(value)
             | Self::MatchesAny(value, _)
             | Self::ContainsAny(value, _)
-            | Self::FindMatch(value, _) => value.walk(visit)?,
+            | Self::FindMatch(value, _) => visit(value),
         }
+    }
+
+    pub fn walk(&mut self, visit: &mut impl FnMut(&mut Self) -> Result<()>) -> Result<()> {
+        self.inner(|part| part.walk(visit))?;
         visit(self)
     }
 }

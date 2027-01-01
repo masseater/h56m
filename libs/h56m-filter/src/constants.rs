@@ -88,69 +88,39 @@ impl Constants {
         }
     }
 
-    fn boxed(&mut self, expr: Expr) -> Result<Box<Expr>> {
-        self.fold(expr).map(Box::new)
-    }
-
-    fn each(&mut self, exprs: Vec<Expr>) -> Result<Vec<Expr>> {
-        exprs.into_iter().map(|expr| self.fold(expr)).collect()
-    }
-
-    pub fn fold(&mut self, expr: Expr) -> Result<Expr> {
-        Ok(match expr {
-            Expr::List(items) => list(self.each(items)?),
-            Expr::Member {
-                target,
-                key,
-                is_maybe,
-            } => Expr::Member {
-                target: self.boxed(*target)?,
-                key: self.boxed(*key)?,
-                is_maybe,
-            },
-            Expr::Slice(target, from, to) => {
-                Expr::Slice(self.boxed(*target)?, self.boxed(*from)?, self.boxed(*to)?)
-            }
-            Expr::Not(value) => match self.fold(*value)? {
+    pub fn fold(&mut self, expr: &mut Expr) -> Result<()> {
+        if let Expr::Let(name, value, body) = expr {
+            self.fold(value)?;
+            self.names.push((name.clone(), self.sources(value)));
+            let folded = self.fold(body);
+            self.names.pop();
+            return folded;
+        }
+        expr.inner(|part| self.fold(part))?;
+        *expr = match expr.taken() {
+            Expr::List(items) => list(items),
+            Expr::Not(value) => match *value {
                 Expr::Constant(Value::Bool(flag)) => Expr::Constant(Value::Bool(!flag)),
                 value => Expr::Not(Box::new(value)),
             },
-            Expr::Negate(value) => match self.fold(*value)? {
+            Expr::Negate(value) => match *value {
                 Expr::Constant(value) => Expr::Constant(value.negated()?),
                 value => Expr::Negate(Box::new(value)),
             },
-            Expr::All(parts) => conditions(self.each(parts)?, false, Expr::All),
-            Expr::Any(parts) => conditions(self.each(parts)?, true, Expr::Any),
-            Expr::Binary(op, left, right) => {
-                let (left, right) = (self.fold(*left)?, self.fold(*right)?);
-                self.binary(op, left, right)?
-            }
-            Expr::Choice(test, one, other) => {
-                Expr::Choice(self.boxed(*test)?, self.boxed(*one)?, self.boxed(*other)?)
-            }
-            Expr::Let(name, value, body) => {
-                let value = self.boxed(*value)?;
-                self.names.push((name.clone(), self.sources(&value)));
-                let body = self.boxed(*body);
-                self.names.pop();
-                Expr::Let(name, value, body?)
-            }
-            Expr::Each(each, list, body) => {
-                let (list, body) = (self.fold(*list)?, self.fold(*body)?);
-                match (each, list) {
-                    (Each::Filter, Expr::Each(Each::Filter, list, first)) => {
-                        let both = conditions(vec![*first, body], false, Expr::All);
-                        Expr::Each(Each::Filter, list, Box::new(both))
-                    }
-                    (each, list) => Expr::Each(each, Box::new(list), Box::new(body)),
+            Expr::All(parts) => conditions(parts, false, Expr::All),
+            Expr::Any(parts) => conditions(parts, true, Expr::Any),
+            Expr::Binary(op, left, right) => self.binary(op, *left, *right)?,
+            Expr::Each(Each::Filter, list, body) => match *list {
+                Expr::Each(Each::Filter, list, first) => {
+                    let both = conditions(vec![*first, *body], false, Expr::All);
+                    Expr::Each(Each::Filter, list, Box::new(both))
                 }
-            }
-            Expr::Call(function, args) => {
-                let args = self.each(args)?;
-                self.call(function, args)?
-            }
+                list => Expr::Each(Each::Filter, Box::new(list), body),
+            },
+            Expr::Call(function, args) => self.call(function, args)?,
             expr => expr,
-        })
+        };
+        Ok(())
     }
 
     fn binary(&mut self, op: Op, left: Expr, right: Expr) -> Result<Expr> {
@@ -212,8 +182,9 @@ mod tests {
     use crate::tree::Expr;
 
     fn body(source: &str) -> Expr {
-        let folded = Constants::default().fold(parse(source).unwrap());
-        match folded.unwrap() {
+        let mut program = parse(source).unwrap();
+        Constants::default().fold(&mut program).unwrap();
+        match program {
             Expr::Let(_, _, body) => *body,
             other => panic!("{source}: {other:?}"),
         }
@@ -272,7 +243,7 @@ mod tests {
                 "containsAny cannot look for \"\"",
             ),
         ] {
-            let folded = Constants::default().fold(parse(source).unwrap());
+            let folded = Constants::default().fold(&mut parse(source).unwrap());
             let refusal = format!("{:#}", folded.unwrap_err());
             assert!(refusal.contains(expected), "{source}: {refusal}");
         }

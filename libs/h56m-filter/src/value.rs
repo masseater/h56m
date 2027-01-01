@@ -102,6 +102,14 @@ impl Value {
         }
     }
 
+    pub(crate) fn holds_decimal(&self) -> bool {
+        match self {
+            Self::Float(_) => true,
+            Self::List(items) => items.iter().any(Self::holds_decimal),
+            _ => false,
+        }
+    }
+
     pub(crate) fn slice(&self, from: i64, to: i64) -> Result<Self> {
         let within = |bytes: usize| {
             let bound = |index: i64| {

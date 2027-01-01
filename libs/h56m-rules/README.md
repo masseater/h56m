@@ -1,6 +1,6 @@
 # @r_masseater/h56m-rules
 
-![Logo](https://raw.githubusercontent.com/masseater/h56m/main/logo.svg)
+![Logo](https://raw.githubusercontent.com/masseater/h56m/main/.github/logo.svg)
 
 The rules of [Betterleaks](https://betterleaks.com) and two for keys that they do not find, as plugins of the `@r_masseater/h56m` secret scanner, so that a [Vite+](https://viteplus.dev) repository reports leaked tokens and keys. The rule format is the one that [gitleaks](https://gitleaks.io) users know.
 

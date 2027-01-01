@@ -78,8 +78,9 @@ impl Checker {
                 if *is_maybe { kind.maybe() } else { kind }
             }
             Expr::Slice(target, from, to) => {
-                self.takes(from, Want::Int, "[:]")?;
-                self.takes(to, Want::Int, "[:]")?;
+                for bound in [from, to].into_iter().flatten() {
+                    self.takes(bound, Want::Int, "[:]")?;
+                }
                 let kind = self.kind(target)?;
                 ensure!(
                     matches!(kind, Kind::Text | Kind::List(_) | Kind::Nothing),
@@ -98,12 +99,16 @@ impl Checker {
             }
             Expr::Let(name, value, body) => self.binding(name, value, body)?,
             Expr::Each(each, list, body) => self.each(*each, list, body)?,
-            Expr::Filtered(..) | Expr::First(..) | Expr::Counted(..) => {
+            Expr::Filtered(..)
+            | Expr::First(..)
+            | Expr::Counted(..)
+            | Expr::MatchesAny(..)
+            | Expr::ContainsAny(..)
+            | Expr::FindMatch(..) => {
                 bail!("a filter is checked before it is folded")
             }
             Expr::Call(function, args) => self.call(*function, args)?,
-            Expr::MatchesAny(..) | Expr::ContainsAny(..) => Kind::Bool,
-            Expr::Path | Expr::FindMatch(..) => Kind::Text,
+            Expr::Path => Kind::Text,
         })
     }
 
@@ -314,7 +319,7 @@ mod tests {
     use super::{check_filter, check_prefilter};
     use crate::parse::parse;
 
-    const MISTAKES: [(&str, &str); 33] = [
+    const MISTAKES: [(&str, &str); 38] = [
         ("entropi(finding.secret) < 3", "unknown function entropi"),
         (
             "matchesAny(findings.secret, [\"a\"])",
@@ -355,6 +360,20 @@ mod tests {
         (
             "finding.secret == 3",
             "== takes two values of one kind, not a text and a whole number",
+        ),
+        (
+            "finding.captures == \"\"",
+            "== takes two values of one kind, not the captures and a text",
+        ),
+        (
+            "(true ? finding.captures : nil) == nil",
+            "? : takes two values of one kind, not the captures and nil",
+        ),
+        ("lower(nil) == \"\"", "lower takes a text, not nil"),
+        ("[] + 1 == 1", "not an empty list"),
+        (
+            "lower(finding.secret == \"\") == \"\"",
+            "lower takes a text, not true or false",
         ),
         (
             "[1, 2] == [1.0, 2.0]",

@@ -107,7 +107,7 @@ impl<'a> Judge<'a> {
     }
 
     fn keep(&mut self, id: usize, rule: &Rule, mut hits: Vec<Hit>, earlier: usize) {
-        claim(&mut self.owners, self.rules, &hits);
+        claim(&mut self.owners, self.rules, id, &hits);
         if !rule.components.is_empty() && earlier > 0 {
             let place_of = |hit: &Hit| (hit.start, hit.end, Arc::clone(&hit.secret));
             let known = self.hits[..earlier].iter().enumerate().rev();
@@ -126,14 +126,15 @@ impl<'a> Judge<'a> {
         self.hits.append(&mut hits);
     }
 
-    pub fn reported(self) -> Vec<Hit> {
+    pub fn reported(self, is_ignored: impl Fn(&[u8]) -> bool) -> Vec<Hit> {
         let Self {
             rules,
             hits,
             owners,
             ..
         } = self;
-        let hidden: HashSet<_> = attached(&hits)
+        let whole = hits.iter().filter(|hit| !hit.components.is_empty());
+        let hidden: HashSet<_> = attached(whole.filter(|hit| !is_ignored(&hit.secret)))
             .map(|hit| (hit.rule, hit.start, hit.end, &*hit.secret))
             .collect();
         let is_reported = |hit: &Hit| {
@@ -276,9 +277,6 @@ impl<'a> Judge<'a> {
         if !self.target.gets(id) {
             return Rc::default();
         }
-        if !rule.reads_text() {
-            return self.named(id, rule).into_iter().collect();
-        }
         let ranges = self.rules.search.matches_of(id, level.text).into_iter();
         ranges
             .filter_map(|range| self.hit(id, rule, level, range, |_| false))
@@ -311,7 +309,7 @@ impl<'a> Judge<'a> {
     }
 }
 
-fn claim(owners: &mut Owners, rules: &Rules, hits: &[Hit]) {
+fn claim(owners: &mut Owners, rules: &Rules, id: usize, hits: &[Hit]) {
     let mut by_rule: Vec<(usize, Vec<&Hit>)> = Vec::new();
     for hit in hits.iter().chain(attached(hits)) {
         match by_rule.iter_mut().find(|(rule, _)| *rule == hit.rule) {
@@ -322,7 +320,7 @@ fn claim(owners: &mut Owners, rules: &Rules, hits: &[Hit]) {
     for (rule, hits) in by_rule {
         let rule = &rules.all[rule];
         if rule.reads_text() && rule.config.specificity > rules.least_specific {
-            owners.add(rule.config.specificity, hits);
+            owners.add(id, rule.config.specificity, hits);
         }
     }
 }

@@ -1,10 +1,10 @@
 # Answers of Betterleaks to filters
 
-`betterleaks-filters.jsonl` holds what Betterleaks v2.0.3 (commit `bc75d2b1c15aa90276023ec7fd4c61ef5853af76`) answers to 595 filters. `answers_like_betterleaks` in `src/machine.rs` runs each of them and compares. 345 were written by hand, one or more for each operator, function and corner of the language; the others are random filters that h56m once answered in another way.
+`betterleaks-filters.jsonl` holds what Betterleaks v2.0.3 (commit `bc75d2b1c15aa90276023ec7fd4c61ef5853af76`) answers to 609 filters. `answers_like_betterleaks` in `src/machine.rs` runs each of them and compares. 359 were written by hand, one or more for each operator, function and corner of the language; the others are random filters that h56m once answered in another way.
 
 Each line has the filter, the secret of the finding, its named groups (`captures`, or `null` when the regex has none) and the answer: `true` drops the finding, `false` keeps it, `error` means that the filter fails on this finding, which keeps it, and `refused` means that the rule does not load. `level` is the confidence that `setConfidence` left behind, if any. The other fields of the finding follow from the secret, as `finding` below writes them.
 
-Filters that Betterleaks answers and h56m refuses on purpose, such as those with a map or a `|` pipe, are left out; the tests of `src/check.rs` and `src/parse.rs` check what h56m says about them.
+Filters that Betterleaks answers and h56m refuses on purpose, such as those with a map or a `|` pipe, are left out; the tests of `src/check.rs`, `src/early.rs` and `src/parse.rs` check what h56m says about them. Record on an x86-64 machine, because Go leaves `int` of a number outside 64 bits to the processor.
 
 To record the answers again, or to add filters, save the program below as `cmd/recordfilters/main.go` in a Betterleaks checkout of that commit and give it lines with `filter`, `secret` and `captures`.
 

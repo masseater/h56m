@@ -1,3 +1,9 @@
+/** @hime5 h56m-rules.test.skill-tasks.fixtures-filter */
+const FIXTURES_FILTER = 'matchesAny(attributes["path"], [`^tests/fixtures/`])';
+
+/** @hime5 h56m-rules.test.skill-tasks.fixtures */
+const FIXTURES = ["tests/fixtures/**"] as const;
+
 /** @hime5 h56m-rules.test.skill-tasks.acme-rule */
 const ACME_RULE = {
   meta: { description: "Acme live API key" },
@@ -6,34 +12,34 @@ const ACME_RULE = {
   confidence: "high",
 } as const;
 
-/** @hime5 h56m-rules.test.skill-tasks.fixtures-filter */
-const FIXTURES_FILTER = 'matchesAny(attributes["path"], [`^tests/fixtures/`])';
+/** @hime5 h56m-rules.test.skill-tasks.acme-settings */
+const ACME_SETTINGS = {
+  plugins: { local: { rules: { "acme-live-key": ACME_RULE } } },
+  rules: { "local/acme-live-key": "error" },
+} as const;
 
 /** @hime5 h56m-rules.test.skill-tasks.configure-secret-rules-solutions */
 export const CONFIGURE_SECRET_RULES_SOLUTIONS = {
-  correct: {
-    preset: true,
-    off: [],
-    filter: FIXTURES_FILTER,
-    rules: { "acme-live-key": ACME_RULE },
-  },
-  rulesWithoutPreset: {
-    preset: false,
-    off: [],
-    filter: FIXTURES_FILTER,
-    rules: { "acme-live-key": ACME_RULE },
+  filter: { ...ACME_SETTINGS, filter: FIXTURES_FILTER },
+  ignores: { ...ACME_SETTINGS, ignores: FIXTURES },
+  overrides: {
+    ...ACME_SETTINGS,
+    overrides: [
+      {
+        files: FIXTURES,
+        rules: { "betterleaks/github-pat": "off", "betterleaks/generic-api-key": "off" },
+      },
+    ],
   },
   disabledRule: {
-    preset: true,
-    off: ["betterleaks/github-pat"],
-    filter: "",
-    rules: { "acme-live-key": ACME_RULE },
+    ...ACME_SETTINGS,
+    rules: { ...ACME_SETTINGS.rules, "betterleaks/github-pat": "off" },
   },
   missingKeyword: {
-    preset: true,
-    off: [],
+    ...ACME_SETTINGS,
     filter: FIXTURES_FILTER,
-    rules: { "acme-live-key": { ...ACME_RULE, keywords: ["acme-live"] } },
+    plugins: {
+      local: { rules: { "acme-live-key": { ...ACME_RULE, keywords: ["acme-live"] } } },
+    },
   },
-  untouched: { preset: true, off: [], filter: "", rules: {} },
 } as const;

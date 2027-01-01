@@ -1,6 +1,6 @@
 # @r_masseater/h56m
 
-![Logo](https://raw.githubusercontent.com/masseater/h56m/main/logo.svg)
+![Logo](https://raw.githubusercontent.com/masseater/h56m/main/.github/logo.svg)
 
 A secret scanner for a [Vite+](https://viteplus.dev) repository that finds leaked tokens and keys in its files and in the lines that commits add, and reports them as findings of `vp run verify`. It holds no rules itself: they come from plugins such as [`@r_masseater/h56m-rules`](https://www.npmjs.com/package/@r_masseater/h56m-rules), which ships the rules of [Betterleaks](https://betterleaks.com) (see also [gitleaks](https://gitleaks.io)), or from rules you write.
 

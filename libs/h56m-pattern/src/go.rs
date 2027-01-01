@@ -163,16 +163,36 @@ fn head(rest: &str) -> Result<&str> {
     }
 }
 
+fn repetition(rest: &str) -> Option<&str> {
+    let after = match rest.strip_prefix('{') {
+        Some(inner) => count(inner)?.2,
+        None => rest.strip_prefix(['*', '+', '?'])?,
+    };
+    let after = after.strip_prefix('?').unwrap_or(after);
+    Some(&rest[..rest.len() - after.len()])
+}
+
 pub fn translated(pattern: &str) -> Result<String> {
     let mut out = String::with_capacity(pattern.len());
     let mut at = 0;
+    let mut last = None;
     while at < pattern.len() {
         let rest = &pattern[at..];
+        let found = repetition(rest);
+        if let (Some(one), Some(other)) = (last, found) {
+            bail!("invalid nested repetition operator: `{one}{other}`");
+        }
+        last = found;
+        if let Some(operator) = found {
+            out.push_str(operator);
+            at += operator.len();
+            continue;
+        }
         let atom = atom(rest);
         at += atom.len();
         match atom {
             "[" => at += push_class(&rest[1..], &mut out)?,
-            "{" if count(&rest[1..]).is_none() => out.push_str("\\{"),
+            "{" => out.push_str("\\{"),
             "(" => {
                 let head = head(rest)?;
                 out.push_str(head);
@@ -268,6 +288,30 @@ mod tests {
             ("a{x}", "a{x}"),
             ("a{2", "a{2"),
             (r"\bfoo\b{start}", "foo{start}"),
+        ] {
+            assert!(matches(pattern, text), "{pattern}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_repetition_of_a_repetition_like_go() {
+        for (pattern, operators) in [
+            ("a**", "**"),
+            ("a{2}{3}", "{2}{3}"),
+            ("[0-9a-f]{32}+", "{32}+"),
+            ("a+?{2,}?", "+?{2,}?"),
+            ("a{1,}?+", "{1,}?+"),
+            ("a???", "???"),
+        ] {
+            let refusal = crate::Matcher::read(pattern).unwrap_err();
+            let expected = format!("invalid nested repetition operator: `{operators}`");
+            assert!(format!("{refusal:#}").contains(&expected), "{refusal:#}");
+        }
+        for (pattern, text) in [
+            ("a{2}?", "aa"),
+            ("(?:a{2}){2}", "aaaa"),
+            ("a*(?:b)?", "ab"),
+            ("a*{,2}", "aa{,2}"),
         ] {
             assert!(matches(pattern, text), "{pattern}");
         }

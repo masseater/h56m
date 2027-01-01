@@ -2,17 +2,13 @@ use anyhow::{Result, bail};
 
 use crate::function::{Each, Function};
 use crate::op::Op;
-use crate::tree::{Expr, Mapping};
+use crate::tree::Expr;
 use crate::value::Value;
-
-const fn taken(expr: &mut Expr) -> Expr {
-    std::mem::replace(expr, Expr::Item)
-}
 
 fn mapped(expr: Expr) -> Expr {
     match expr {
         Expr::Each(Each::Map, list, body) => match *list {
-            Expr::Each(Each::Filter, list, test) => Expr::Filtered(list, test, Mapping(Some(body))),
+            Expr::Each(Each::Filter, list, test) => Expr::Filtered(list, test, body),
             list => Expr::Each(Each::Map, Box::new(list), body),
         },
         expr => expr,
@@ -31,9 +27,11 @@ fn counted(mut args: Vec<Expr>) -> Expr {
 fn picked(target: Expr, key: Box<Expr>) -> Result<Expr> {
     let (list, test, map) = match (target, &*key) {
         (Expr::Each(Each::Filter, list, test), Expr::Constant(Value::Int(0 | -1))) => {
-            (list, test, Mapping(None))
+            (list, test, None)
         }
-        (Expr::Filtered(list, test, map), Expr::Constant(Value::Int(0 | -1))) => (list, test, map),
+        (Expr::Filtered(list, test, map), Expr::Constant(Value::Int(0 | -1))) => {
+            (list, test, Some(map))
+        }
         (target, _) => {
             return Ok(Expr::Member {
                 target: Box::new(target),
@@ -71,43 +69,67 @@ fn compared(op: Op, left: Expr, right: Box<Expr>) -> Expr {
     Expr::Binary(op, Box::new(left), right)
 }
 
-fn both(one: Expr, other: Expr, each: Each) -> std::result::Result<Expr, [Expr; 2]> {
+fn is_ambiguous(list: &mut Expr) -> Result<bool> {
+    let mut found = false;
+    list.walk(&mut |part| {
+        found |= match part {
+            Expr::Filtered(..) | Expr::First(.., Some(_)) => true,
+            Expr::Constant(value) => value.holds_decimal(),
+            Expr::Slice(target, ..) => matches!(**target, Expr::Binary(..) | Expr::Choice(..)),
+            _ => false,
+        };
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+fn both(one: Expr, other: Expr, each: Each) -> Result<Vec<Expr>> {
     match (one, other) {
-        (Expr::Each(one, list, first), Expr::Each(other, same, second))
-            if one == each && other == each && list == same =>
+        (Expr::Each(one, mut list, first), Expr::Each(other, mut next, second))
+            if one == each && other == each =>
         {
-            let body = joined(vec![*first, *second], each);
-            Ok(Expr::Each(each, list, Box::new(body)))
+            if list == next {
+                let body = joined(vec![*first, *second], each)?;
+                return Ok(vec![Expr::Each(each, list, Box::new(body))]);
+            }
+            if is_ambiguous(&mut list)? || is_ambiguous(&mut next)? {
+                let name = each.name();
+                bail!(
+                    "{name} cannot follow {name} when a list holds a decimal number, a map of a \
+                     filter or a slice of a calculation, write let list = ...; {name}(list, ...)"
+                );
+            }
+            Ok(vec![
+                Expr::Each(one, list, first),
+                Expr::Each(other, next, second),
+            ])
         }
-        apart => Err(apart.into()),
+        (one, other) => Ok(vec![one, other]),
     }
 }
 
-fn joined(parts: Vec<Expr>, each: Each) -> Expr {
+fn joined(parts: Vec<Expr>, each: Each) -> Result<Expr> {
     let mut joined: Vec<Expr> = Vec::with_capacity(parts.len());
     for part in parts {
         match joined.pop() {
-            Some(first) if joined.is_empty() => match both(first, part, each) {
-                Ok(one) => joined.push(one),
-                Err(apart) => joined.extend(apart),
-            },
+            Some(first) if joined.is_empty() => joined = both(first, part, each)?,
             last => joined.extend(last.into_iter().chain([part])),
         }
     }
-    match (each, joined.len()) {
+    Ok(match (each, joined.len()) {
         (_, 1) => joined.swap_remove(0),
         (Each::All, _) => Expr::All(joined),
         _ => Expr::Any(joined),
-    }
+    })
 }
 
-pub fn ended(mut expr: Expr) -> Result<Expr> {
+pub fn end(expr: &mut Expr) -> Result<()> {
     expr.walk(&mut |expr| {
-        *expr = mapped(taken(expr));
+        *expr = mapped(expr.taken());
         Ok(())
     })?;
     expr.walk(&mut |expr| {
-        *expr = match taken(expr) {
+        *expr = match expr.taken() {
             Expr::Call(Function::Len, args) => counted(args),
             Expr::Member {
                 target,
@@ -115,20 +137,26 @@ pub fn ended(mut expr: Expr) -> Result<Expr> {
                 is_maybe: false,
             } => picked(*target, key)?,
             Expr::Binary(op, left, right) => compared(op, *left, right),
-            Expr::All(parts) => joined(parts, Each::All),
-            Expr::Any(parts) => joined(parts, Each::Any),
+            Expr::All(parts) => joined(parts, Each::All)?,
+            Expr::Any(parts) => joined(parts, Each::Any)?,
             expr => expr,
         };
         Ok(())
-    })?;
-    Ok(expr)
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::ended;
+    use super::end;
     use crate::constants::Constants;
     use crate::parse::parse;
+    use anyhow::Result;
+
+    fn ended(source: &str) -> Result<()> {
+        let mut program = parse(source)?;
+        Constants::default().fold(&mut program)?;
+        end(&mut program)
+    }
 
     #[test]
     fn refuses_the_last_item_of_a_filter_that_has_no_name() {
@@ -136,14 +164,64 @@ mod tests {
             "filter(list, {# == \"a\"})[-1] == \"a\"",
             "map(filter(list, {# == \"a\"}), {# + \"b\"})[-1] == \"ab\"",
         ] {
-            let program = parse(&source.replace("-1", "0")).unwrap();
-            assert!(ended(program).is_ok(), "{source}");
-            let folded = Constants::default().fold(parse(source).unwrap());
-            let refusal = folded.and_then(ended).unwrap_err().to_string();
+            assert!(ended(&source.replace("-1", "0")).is_ok(), "{source}");
+            let refusal = ended(source).unwrap_err().to_string();
             assert_eq!(
                 refusal,
                 "filter(...)[-1] is not supported, write let kept = filter(...); kept[-1]"
             );
+        }
+    }
+
+    #[test]
+    fn refuses_lists_that_betterleaks_takes_for_the_same() {
+        let kept = "filter(list, {# != \"a\"})";
+        for (one, other) in [
+            (format!("map({kept}, {{# + \"1\"}})"), kept.to_owned()),
+            (
+                format!("map({kept}, {{# + \"1\"}})"),
+                format!("map({kept}, {{# + \"2\"}})"),
+            ),
+            (
+                format!("split({kept}[0], \"\")"),
+                format!("split(map({kept}, {{# + \"1\"}})[0], \"\")"),
+            ),
+            ("[1000000]".to_owned(), "[1000000.0]".to_owned()),
+            (
+                "split((\"a-\" + text)[2:], \"\")".to_owned(),
+                "split(\"a-\" + text[2:], \"\")".to_owned(),
+            ),
+            (
+                "split((yes ? text : text)[2:], \"\")".to_owned(),
+                "split(yes ? text : text[2:], \"\")".to_owned(),
+            ),
+        ] {
+            for (each, sign) in [("any", "||"), ("all", "&&")] {
+                let joined = |one: &str, other: &str| {
+                    ended(&format!(
+                        "{each}({one}, {{# == x}}) {sign} {each}({other}, {{# == y}})"
+                    ))
+                };
+                for (one, other) in [(&one, &other), (&other, &one)] {
+                    let refusal = joined(one, other).unwrap_err().to_string();
+                    let expected = format!("{each} cannot follow {each} when");
+                    assert!(refusal.starts_with(&expected), "{one} {other}: {refusal}");
+                    assert!(joined(one, one).is_ok(), "{one}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lists_that_are_written_apart_stay_apart() {
+        for source in [
+            "any(list[:2], {# == x}) || any(list[0:2], {# == y})",
+            "any(list, {# == x}) || all([0.5], {# == y})",
+            "any(list, {# == x}) || yes || any([0.5], {# == y})",
+        ] {
+            let mut program = parse(source).unwrap();
+            end(&mut program).unwrap();
+            assert_eq!(program, parse(source).unwrap(), "{source}");
         }
     }
 }

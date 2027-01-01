@@ -175,7 +175,10 @@ pub fn decimal(number: f64) -> String {
     if number.is_infinite() {
         return if number > 0.0 { "+Inf" } else { "-Inf" }.to_owned();
     }
-    let scientific = format!("{number:e}");
+    let shortest = format!("{number:e}");
+    let (digits, _) = shortest.split_once('e').unwrap_or_default();
+    let places = digits.split_once('.').map_or(0, |(_, after)| after.len());
+    let scientific = format!("{number:.places$e}");
     let (digits, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
     match exponent.parse::<i32>() {
         Ok(exponent) if !(-4..6).contains(&exponent) => {
@@ -272,6 +275,7 @@ mod tests {
             (-0.0, "-0"),
             (2.5, "2.5"),
             (100_000.0, "100000"),
+            (931_162_662_490_248.3, "9.311626624902482e+14"),
             (1_234_567.0, "1.234567e+06"),
             (1e21, "1e+21"),
             (1.5e-5, "1.5e-05"),
