@@ -2,10 +2,10 @@ import type { definePlugin, defineRule } from "@r_masseater/h56m";
 import {
   Array as Arr,
   Boolean as Bool,
-  Match,
   Option,
   Record as Rec,
   String as Str,
+  Struct,
   pipe,
 } from "effect";
 
@@ -34,12 +34,7 @@ const joined = (own: string): string =>
     onFalse: () => `(\n${betterleaksData.filter}\n) || (\n${own}\n)`,
   });
 
-const confidenceOf = (level: string): Confidence =>
-  Match.value(level).pipe(
-    Match.when("high", (): Confidence => "high"),
-    Match.when("low", (): Confidence => "low"),
-    Match.orElse((): Confidence => "medium"),
-  );
+const isConfidence = (level: string): level is Confidence => Str.isNonEmpty(level);
 
 const ruleOf = (id: string): H56mRule =>
   built.getOrInsertComputed(id, (): H56mRule => {
@@ -47,19 +42,19 @@ const ruleOf = (id: string): H56mRule =>
       Option.fromNullishOr(declared.get(id)),
       () => new Error(`betterleaks has no rule ${id}`),
     );
+    const { description, filter, confidence, components, ...fields } = Struct.omit(rule, ["id"]);
     return {
-      meta: { description: rule.description },
+      ...fields,
+      meta: { description },
       prefilter: betterleaksData.prefilter,
-      filter: joined(rule.filter),
-      regex: rule.regex,
-      path: rule.path,
-      keywords: rule.keywords,
-      skipReport: rule.skipReport,
-      specificity: rule.specificity,
-      valueGroup: rule.valueGroup,
-      confidence: confidenceOf(rule.confidence),
+      filter: joined(filter),
+      confidence: pipe(
+        confidence,
+        Option.liftPredicate(isConfidence),
+        Option.getOrThrowWith(() => new Error(`betterleaks gives no confidence to ${id}`)),
+      ),
       components: pipe(
-        rule.components,
+        components,
         Arr.map(({ id: component, within, optional }) => ({
           rule: ruleOf(component),
           within,

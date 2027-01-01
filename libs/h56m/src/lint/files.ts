@@ -1,5 +1,5 @@
 import { checkNative } from "@r_masseater/vpa-lintframe/addon";
-import { Array as Arr, Effect, FileSystem, Option, Path } from "effect";
+import { Array as Arr, Effect, FileSystem, Path } from "effect";
 import type { PlatformError } from "effect";
 
 import { lintAt } from "./lint.ts";
@@ -13,12 +13,11 @@ interface ReadFile {
 }
 
 const isRegularFile = (file: string): Effect.Effect<boolean, never, FileSystem.FileSystem> =>
-  Effect.gen(function* regular() {
-    const fs = yield* FileSystem.FileSystem;
-    const linked = yield* fs.readLink(file).pipe(Effect.option);
-    const info = yield* fs.stat(file).pipe(Effect.option);
-    return Option.isNone(linked) && Option.exists(info, ({ type }) => type === "File");
-  });
+  FileSystem.FileSystem.pipe(
+    Effect.flatMap((fs) => fs.lstat(file)),
+    Effect.map(({ type }) => type === "File"),
+    Effect.orElseSucceed(() => false),
+  );
 
 const readIn =
   (root: string) =>

@@ -22,9 +22,6 @@ import type { Outcome, ToolError } from "./tool.ts";
 
 type H56mSettings = (typeof linter)["settings"]["Type"];
 
-/** @hime5 h56m.test.commits.timeout */
-const TIMEOUT = 600_000;
-
 /** @hime5 h56m.test.commits.one */
 const ONE = 1;
 
@@ -56,7 +53,7 @@ const FILES: Files = {
   "src/a.ts": LEAK,
   "fixtures/b.ts": LEAK,
   "src/known.ts": `export const known = "${KNOWN}";\n`,
-  "src/marker.ts": `export const x = 1;\n// ${MARKER}\n`,
+  "src/marker.ts": `export const x = 1;\n// ${MARKER} ${MARKER}\n`,
 };
 
 /** @hime5 h56m.test.commits.github */
@@ -188,7 +185,11 @@ const CASES: readonly Case[] = [
       rules: { "local/github": "error", "marker/no-marker": "error" },
       ignores: ["fixtures/**", "src/known.ts"],
     },
-    expected: ["src/a.ts:1 local/github", "src/marker.ts:2 marker/no-marker"],
+    expected: [
+      "src/a.ts:1 local/github",
+      "src/marker.ts:2 marker/no-marker",
+      "src/marker.ts:2 marker/no-marker",
+    ],
   },
 ];
 
@@ -382,9 +383,6 @@ const readsShallowClones = Effect.gen(function* readsShallowClones() {
   assertTrue(Str.includes("git fetch --unshallow")(refusal.message), refusal.message);
 });
 
-/** @hime5 h56m.test.commits.bin */
-const BIN = `${import.meta.dirname}/../bin/h56m.ts`;
-
 /** @hime5 h56m.test.commits.config */
 const CONFIG = `export default {
   h56m: {
@@ -395,6 +393,9 @@ const CONFIG = `export default {
   },
 };
 `;
+
+/** @hime5 h56m.test.commits.bin */
+const BIN = `${import.meta.dirname}/../bin/h56m.ts`;
 
 const refusalOf = (
   root: string,
@@ -534,7 +535,7 @@ const MESSAGES: readonly Message[] = [
     name: "a rule written in Rust",
     message: `a commit\n\n${MARKER}`,
     settings: MARKER_SETTINGS,
-    expected: ["3 marker/no-marker"],
+    expected: ["3:1 marker/no-marker"],
   },
   {
     name: "ignores for every file",
@@ -688,68 +689,64 @@ const readsOnlyStaged = Effect.gen(function* readsOnlyStaged() {
   deepStrictEqual(filesOf(outcome), ["staged.ts"]);
 });
 
+/** @hime5 h56m.test.commits.reads-sparse-folders */
+const readsSparseFolders = Effect.gen(function* readsSparseFolders() {
+  const root = yield* repository({ "in/a.ts": "a\n", "out/old.ts": LEAK, "out/b.ts": "b\n" });
+  yield* commitFiles(root, {});
+  yield* commitFiles(root, { "out/b.ts": LEAK });
+  yield* gitIn(root, ["sparse-checkout", "set", "--cone", "--sparse-index", "in"]);
+  yield* gitIn(root, ["reset", "-q", "--soft", "HEAD~1"]);
+  const entries = yield* gitIn(root, ["ls-files", "--sparse"]);
+  const outcome = yield* stagedCheck(contextOf(root, SETTINGS));
+
+  assertTrue(Str.includes("out/\n")(`${entries}\n`), entries);
+  deepStrictEqual(linesOf(outcome), ["out/b.ts:1 local/github"]);
+});
+
 layer(nodeServicesLayer)("h56m commits and h56m staged", (it) => {
-  it.effect.each(CASES)(
-    "agree with h56m on $name",
-    (given) => agrees(given).pipe(Effect.scoped),
-    TIMEOUT,
+  it.effect.each(CASES)("agree with h56m on $name", (given) => agrees(given).pipe(Effect.scoped));
+
+  it.effect("read a range", () => readsRanges.pipe(Effect.scoped));
+
+  it.effect("refuse what is not one range", () => refusesRanges.pipe(Effect.scoped));
+
+  it.effect("read the commits of a shallow clone that have their parents", () =>
+    readsShallowClones.pipe(Effect.scoped),
   );
 
-  it.effect("read a range", () => readsRanges.pipe(Effect.scoped), TIMEOUT);
-
-  it.effect("refuse what is not one range", () => refusesRanges.pipe(Effect.scoped), TIMEOUT);
-
-  it.effect(
-    "read the commits of a shallow clone that have their parents",
-    () => readsShallowClones.pipe(Effect.scoped),
-    TIMEOUT,
+  it.effect("fetch the files that a partial clone lacks", () =>
+    fetchesLackingFiles.pipe(Effect.scoped),
   );
 
-  it.effect(
-    "fetch the files that a partial clone lacks",
-    () => fetchesLackingFiles.pipe(Effect.scoped),
-    TIMEOUT,
+  it.effect("repeat what Git says when it does not read the repository", () =>
+    repeatsWhatGitSays.pipe(Effect.scoped),
   );
 
-  it.effect(
-    "repeat what Git says when it does not read the repository",
-    () => repeatsWhatGitSays.pipe(Effect.scoped),
-    TIMEOUT,
+  it.effect.each(LOST)("fail when the range lacks $name", (given) =>
+    failsWithout(given).pipe(Effect.scoped),
   );
 
-  it.effect.each(LOST)(
-    "fail when the range lacks $name",
-    (given) => failsWithout(given).pipe(Effect.scoped),
-    TIMEOUT,
-  );
+  it.effect("fail when the branch cannot be read", () => failsOnABrokenBranch.pipe(Effect.scoped));
 
-  it.effect(
-    "fail when the branch cannot be read",
-    () => failsOnABrokenBranch.pipe(Effect.scoped),
-    TIMEOUT,
+  it.effect("report only the changed lines that a rule written in Rust names", () =>
+    reportsChangedLines.pipe(Effect.scoped),
   );
+});
 
-  it.effect(
-    "report only the changed lines that a rule written in Rust names",
-    () => reportsChangedLines.pipe(Effect.scoped),
-    TIMEOUT,
+layer(nodeServicesLayer)("h56m staged", (it) => {
+  it.effect("reads the index alone", () => readsOnlyStaged.pipe(Effect.scoped));
+
+  it.effect("reads the folders that a sparse checkout leaves out", () =>
+    readsSparseFolders.pipe(Effect.scoped),
   );
-
-  it.effect("read the index alone", () => readsOnlyStaged.pipe(Effect.scoped), TIMEOUT);
 });
 
 layer(nodeServicesLayer)("h56m commits on the messages of the commits", (it) => {
-  it.effect.each(MESSAGES)(
-    "with $name",
-    (given) => readsMessage(given).pipe(Effect.scoped),
-    TIMEOUT,
+  it.effect.each(MESSAGES)("with $name", (given) => readsMessage(given).pipe(Effect.scoped));
+
+  it.effect("reads every commit of the range, merges too", () =>
+    readsMessagesOfTheRange.pipe(Effect.scoped),
   );
 
-  it.effect(
-    "reads every commit of the range, merges too",
-    () => readsMessagesOfTheRange.pipe(Effect.scoped),
-    TIMEOUT,
-  );
-
-  it.effect("prints the commit", () => printsTheCommit.pipe(Effect.scoped), TIMEOUT);
+  it.effect("prints the commit", () => printsTheCommit.pipe(Effect.scoped));
 });

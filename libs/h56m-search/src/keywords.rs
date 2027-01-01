@@ -107,13 +107,12 @@ pub struct Keywords {
 }
 
 fn literals_of(words: &[String], length: usize) -> Result<Literals> {
-    let mut literals: Vec<(String, usize)> = words
+    let literals: Vec<(&str, usize)> = words
         .iter()
         .enumerate()
         .filter(|(_, word)| word.len() == length)
-        .map(|(id, word)| (word.clone(), id))
+        .map(|(id, word)| (word.as_str(), id))
         .collect();
-    literals.sort();
     Literals::new(&literals)
 }
 

@@ -1,5 +1,5 @@
 use std::iter::successors;
-use std::ops::Range;
+use std::range::Range;
 
 use anyhow::{Result, anyhow};
 use regex_automata::hybrid::LazyStateID;
@@ -31,7 +31,7 @@ struct Walk<'a> {
 
 fn strides(size: usize) -> impl Iterator<Item = Range<usize>> {
     successors(Some(0..FIRST_STRIDE), |part| Some(part.end..part.end * 2))
-        .map(move |part| part.start..part.end.min(size))
+        .map(move |part| Range::from(part.start..part.end.min(size)))
         .take_while(|part| !part.is_empty())
 }
 
@@ -126,12 +126,12 @@ impl Walk<'_> {
         }
         let mut marks = Vec::new();
         for part in strides(size) {
-            self.abreast(&mut rows, begins.map(|begin| &text[begin..][part.clone()]))?;
+            self.abreast(&mut rows, begins.map(|begin| &text[begin..][part]))?;
             marks.push((part, rows));
         }
         let mut row = rows[0];
         for lane in 1..LANES {
-            let marks = marks.iter().map(|(part, rows)| (part.clone(), rows[lane]));
+            let marks = marks.iter().map(|(part, rows)| (*part, rows[lane]));
             row = self.joined(row, &text[begins[lane]..], marks)?;
         }
         row = self.follow(row, &text[start + LANES * size..end])?;
@@ -171,7 +171,8 @@ impl Automaton {
         })
     }
 
-    pub fn exists(&self, text: &[u8], start: usize, end: usize) -> bool {
+    pub fn exists(&self, text: &[u8], window: Range<usize>) -> bool {
+        let Range { start, end } = window;
         let mut cache = self.caches.get();
         let nfa = self.dfa.get_nfa();
         let splits = !nfa.is_always_start_anchored() && !nfa.has_empty();
@@ -186,22 +187,24 @@ impl Automaton {
                 Err(Stop::Cleared) => {}
             }
         }
-        let input = Input::new(text).span(start..end).earliest(true);
+        let input = Input::new(text).span(start..end).earliest(!nfa.has_empty());
         self.dfa
             .try_search_fwd(&mut cache, &input)
             .is_ok_and(|found| found.is_some())
     }
 
-    pub fn end(&self, text: &[u8], start: usize, end: usize) -> Option<usize> {
-        let input = Input::new(text).span(start..end).anchored(Anchored::Yes);
+    pub fn end(&self, text: &[u8], window: Range<usize>) -> Option<usize> {
+        let input = Input::new(text)
+            .span(window.start..window.end)
+            .anchored(Anchored::Yes);
         let found = self.dfa.try_search_fwd(&mut self.caches.get(), &input);
         found.ok().flatten().map(|found| found.offset())
     }
 
-    pub fn matches(&self, text: &[u8], starts: &[usize]) -> Vec<(usize, usize)> {
+    pub fn matches(&self, text: &[u8], starts: &[usize]) -> Vec<Range<usize>> {
         let mut cache = self.caches.get();
         let mut next = 0;
-        let mut found: Vec<(usize, usize)> = Vec::new();
+        let mut found: Vec<Range<usize>> = Vec::new();
         for start in starts {
             if *start < next {
                 continue;
@@ -210,19 +213,19 @@ impl Automaton {
             if let Ok(Some(end)) = self.dfa.try_search_fwd(&mut cache, &input) {
                 let end = end.offset();
                 let is_at_the_last =
-                    end == *start && found.last().is_some_and(|last| last.1 == end);
+                    end == *start && found.last().is_some_and(|last| last.end == end);
                 if !is_at_the_last {
                     next = end.max(start + 1);
-                    found.push((*start, end));
+                    found.push((*start..end).into());
                 }
             }
         }
         found
     }
 
-    pub fn starts(&self, text: &[u8], start: usize, end: usize) -> Vec<usize> {
+    pub fn starts(&self, text: &[u8], window: Range<usize>) -> Vec<usize> {
         let mut cache = self.caches.get();
-        let input = Input::new(text).span(start..end);
+        let input = Input::new(text).span(window.start..window.end);
         let mut state = OverlappingState::start();
         let found = std::iter::from_fn(|| {
             let searched = self

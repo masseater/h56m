@@ -1,6 +1,6 @@
 # Answers of Betterleaks to filters
 
-`betterleaks-filters.jsonl` holds what Betterleaks v2.0.3 (commit `bc75d2b1c15aa90276023ec7fd4c61ef5853af76`) answers to 535 filters. `answers_like_betterleaks` in `src/machine.rs` runs each of them and compares. 285 were written by hand, one or more for each operator, function and corner of the language; the others are random filters that h56m once answered in another way.
+`betterleaks-filters.jsonl` holds what Betterleaks v2.0.3 (commit `bc75d2b1c15aa90276023ec7fd4c61ef5853af76`) answers to 595 filters. `answers_like_betterleaks` in `src/machine.rs` runs each of them and compares. 345 were written by hand, one or more for each operator, function and corner of the language; the others are random filters that h56m once answered in another way.
 
 Each line has the filter, the secret of the finding, its named groups (`captures`, or `null` when the regex has none) and the answer: `true` drops the finding, `false` keeps it, `error` means that the filter fails on this finding, which keeps it, and `refused` means that the rule does not load. `level` is the confidence that `setConfidence` left behind, if any. The other fields of the finding follow from the secret, as `finding` below writes them.
 

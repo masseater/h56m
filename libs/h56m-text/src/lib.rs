@@ -12,7 +12,7 @@ pub use go::{
     decimal, decoded, from_base64, length, lower, replace, source_offset, split, trim, upper,
 };
 pub use lines::{Columns, Lines, line_end, line_start, lines_after, lines_before};
-pub use range::Range;
+pub use range::joined;
 use table::Table;
 
 static WORDS: Table = Table(include_bytes!(concat!(env!("OUT_DIR"), "/words.bin")));

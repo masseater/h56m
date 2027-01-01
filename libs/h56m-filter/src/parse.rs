@@ -167,69 +167,36 @@ fn input(owner: &str, name: &str) -> Option<Result<Expr>> {
     Some(found.with_context(|| format!("{owner} has no {name:?}, only {known}")))
 }
 
-fn member(target: Tree, name: String, maybe: bool) -> Result<Tree> {
-    if let Expr::Name(owner) = &target.expr
+fn member(target: Tree, key: Tree, is_maybe: bool) -> Result<Tree> {
+    if let (Expr::Name(owner), Expr::Constant(Value::Text(name))) = (&target.expr, &key.expr)
+        && let name = String::from_utf8_lossy(name)
         && let Some(found) = input(owner, &name)
     {
-        ensure!(!maybe, "{owner} is never nil, write {owner}.{name}");
+        ensure!(!is_maybe, "{owner} is never nil, write {owner}.{name}");
         return found.map(leaf);
     }
-    over([target], |[target]| {
-        if maybe {
-            Expr::MaybeField(target, name)
-        } else {
-            Expr::Field(target, name)
-        }
-    })
-}
-
-fn keyed(target: Tree, key: Tree, maybe: bool) -> Result<Tree> {
-    if let Expr::Constant(Value::Text(name)) = &key.expr {
-        let name = String::from_utf8_lossy(name).into_owned();
-        return member(target, name, maybe);
-    }
-    over([target, key], |[target, key]| {
-        if maybe {
-            Expr::MaybeKey(target, key)
-        } else {
-            Expr::Key(target, key)
-        }
+    over([target, key], |[target, key]| Expr::Member {
+        target,
+        key,
+        is_maybe,
     })
 }
 
 fn chained(op: Op, left: Tree, right: Tree) -> Result<Tree> {
-    let height = left.height.max(deeper(right.height)?);
-    match (op, left) {
-        (
-            Op::And,
-            Tree {
-                expr: Expr::All(mut parts),
-                ..
-            },
-        ) => {
-            parts.push(right.expr);
-            Ok(Tree {
-                expr: Expr::All(parts),
-                height,
-            })
-        }
-        (
-            Op::Or,
-            Tree {
-                expr: Expr::Any(mut parts),
-                ..
-            },
-        ) => {
-            parts.push(right.expr);
-            Ok(Tree {
-                expr: Expr::Any(parts),
-                height,
-            })
-        }
-        (Op::And, left) => over_each(vec![left, right], Expr::All),
-        (Op::Or, left) => over_each(vec![left, right], Expr::Any),
-        (_, left) => over([left, right], |[left, right]| Expr::Binary(op, left, right)),
-    }
+    let join = match op {
+        Op::And => Expr::All,
+        Op::Or => Expr::Any,
+        _ => return over([left, right], |[left, right]| Expr::Binary(op, left, right)),
+    };
+    let (mut parts, height) = match (op, left.expr) {
+        (Op::And, Expr::All(parts)) | (Op::Or, Expr::Any(parts)) => (parts, left.height),
+        (_, first) => (vec![first], deeper(left.height)?),
+    };
+    parts.push(right.expr);
+    Ok(Tree {
+        expr: join(parts),
+        height: height.max(deeper(right.height)?),
+    })
 }
 
 struct Parser {
@@ -401,7 +368,7 @@ impl Parser {
             !self.sees("("),
             "x.{name}() is not supported, a function takes every value in its parentheses"
         );
-        member(target, name, maybe)
+        member(target, leaf(Expr::Constant(Value::text(name))), maybe)
     }
 
     fn maybe(&mut self, target: Tree) -> Result<Tree> {
@@ -410,7 +377,7 @@ impl Parser {
         }
         let key = self.expression()?;
         self.expect("]")?;
-        keyed(target, key, true)
+        member(target, key, true)
     }
 
     fn bracket(&mut self, target: Tree) -> Result<Tree> {
@@ -422,7 +389,7 @@ impl Parser {
             return self.slice(target, first);
         }
         self.expect("]")?;
-        keyed(target, first, false)
+        member(target, first, false)
     }
 
     fn slice(&mut self, target: Tree, from: Tree) -> Result<Tree> {
@@ -458,7 +425,7 @@ impl Parser {
                     );
                     bail!("unknown function {name}");
                 };
-                let args = self.series(")", Self::expression)?;
+                let args = self.series(")")?;
                 over_each(args, |args| Expr::Call(function, args))
             }
             Token::Symbol("#") => {
@@ -473,7 +440,7 @@ impl Parser {
             }
             Token::Symbol("[") => {
                 self.at += 1;
-                let items = self.series("]", Self::expression)?;
+                let items = self.series("]")?;
                 over_each(items, Expr::List)
             }
             _ => Err(self.unexpected()),
@@ -494,11 +461,7 @@ impl Parser {
         over([list, body], |[list, body]| Expr::Each(each, list, body))
     }
 
-    fn series(
-        &mut self,
-        close: &str,
-        read: impl Fn(&mut Self) -> Result<Tree>,
-    ) -> Result<Vec<Tree>> {
+    fn series(&mut self, close: &str) -> Result<Vec<Tree>> {
         let mut found = Vec::new();
         while !self.eat(close) {
             if !found.is_empty() {
@@ -507,7 +470,7 @@ impl Parser {
                     break;
                 }
             }
-            found.push(read(self)?);
+            found.push(self.expression()?);
         }
         Ok(found)
     }

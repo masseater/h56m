@@ -4,7 +4,6 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use gix::objs::Kind;
 use gix::open::Options;
 use gix::{ObjectId, Repository, ThreadSafeRepository};
 
@@ -53,20 +52,10 @@ pub fn commit_of(repository: &Repository, revision: &str) -> Result<ObjectId> {
 }
 
 pub fn head_of(repository: &Repository) -> Result<Option<ObjectId>> {
-    let head = repository.head()?;
-    if !head.is_detached() {
-        return Ok(head.try_into_peeled_id()?.map(gix::Id::detach));
-    }
-    let Some(mut id) = head.id().map(gix::Id::detach) else {
+    if repository.head()?.is_unborn() {
         return Ok(None);
-    };
-    loop {
-        let object = repository.find_object(id)?;
-        if object.kind != Kind::Tag {
-            return Ok(Some(id));
-        }
-        id = object.to_tag_ref_iter().target_id()?;
     }
+    commit_of(repository, "HEAD").map(Some)
 }
 
 fn is_partial(repository: &Repository) -> bool {
@@ -167,15 +156,18 @@ mod tests {
     }
 
     #[test]
-    fn a_head_detached_at_a_tag_of_a_tag_is_the_tagged_object() {
+    fn a_head_detached_at_a_tag_of_a_tag_is_the_tagged_commit() {
         let (_directory, repository) = initialized();
         assert_eq!(head_of(&repository).unwrap(), None);
-        let blob = detach(&repository, Kind::Blob, b"text");
-        assert_eq!(head_of(&repository).unwrap(), Some(blob));
+        let tree = repository.objects.write_buf(Kind::Tree, b"").unwrap();
+        let person = "t <t@example.invalid> 0 +0000";
+        let commit = format!("tree {tree}\nauthor {person}\ncommitter {person}\n\n");
+        let commit = detach(&repository, Kind::Commit, commit.as_bytes());
+        assert_eq!(head_of(&repository).unwrap(), Some(commit));
         let tag = |kind, target| format!("object {target}\ntype {kind}\ntag t\n\n");
-        let inner = detach(&repository, Kind::Tag, tag("blob", blob).as_bytes());
+        let inner = detach(&repository, Kind::Tag, tag("commit", commit).as_bytes());
         detach(&repository, Kind::Tag, tag("tag", inner).as_bytes());
-        assert_eq!(head_of(&repository).unwrap(), Some(blob));
+        assert_eq!(head_of(&repository).unwrap(), Some(commit));
     }
 
     #[test]

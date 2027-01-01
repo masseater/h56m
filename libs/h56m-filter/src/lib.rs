@@ -1,6 +1,7 @@
 mod check;
 mod confidence;
 mod constants;
+mod early;
 mod fact;
 mod function;
 mod kind;
@@ -22,7 +23,7 @@ pub use fact::Fact;
 pub use value::Value;
 
 use constants::Constants;
-use machine::{Scope, evaluate};
+use machine::evaluate;
 use tree::Expr;
 
 pub trait Facts {
@@ -73,6 +74,7 @@ impl<'a> Unique<'a> {
             .map(|(program, (_, name))| {
                 program
                     .and_then(|program| constants.fold(program))
+                    .and_then(early::ended)
                     .with_context(|| format!("invalid {name}"))
             })
             .collect()
@@ -120,17 +122,13 @@ pub struct Filters {
 impl Filters {
     #[must_use]
     pub fn answer(&self, filter: usize, facts: &dyn Facts, path: &Value) -> Answer {
-        let scope = Scope::new(facts, path);
-        Answer {
-            skips: evaluate(&self.filters[filter], &scope),
-            confidence: scope.confidence.take(),
-        }
+        evaluate(&self.filters[filter], facts, path)
     }
 
     pub fn prefiltered(&self, path: &Value) -> impl Iterator<Item = Result<bool>> {
         self.prefilters
             .iter()
-            .map(move |program| evaluate(program, &Scope::new(&NoFacts, path)))
+            .map(move |program| evaluate(program, &NoFacts, path).skips)
     }
 }
 

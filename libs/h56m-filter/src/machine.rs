@@ -1,4 +1,3 @@
-use std::cell::Cell;
 use std::cmp::Ordering;
 
 use anyhow::{Context, Result, anyhow, ensure};
@@ -6,34 +5,20 @@ use anyhow::{Context, Result, anyhow, ensure};
 use h56m_pattern::Matcher;
 use h56m_text as text;
 
-use crate::Facts;
 use crate::confidence::Confidence;
 use crate::constants::{patterns, terms};
 use crate::function::{Each, Function};
 use crate::op::Op;
-use crate::tree::Expr;
+use crate::tree::{Expr, Mapping};
 use crate::value::{Value, calculated};
+use crate::{Answer, Facts};
 
 const LARGEST: usize = 1_000_000;
 
-pub struct Scope<'a> {
-    pub finding: &'a dyn Facts,
-    pub path: &'a Value,
-    pub confidence: Cell<Option<Confidence>>,
-}
-
-impl<'a> Scope<'a> {
-    pub fn new(finding: &'a dyn Facts, path: &'a Value) -> Self {
-        Self {
-            finding,
-            path,
-            confidence: Cell::new(None),
-        }
-    }
-}
-
 struct Machine<'e, 's> {
-    scope: &'s Scope<'s>,
+    finding: &'s dyn Facts,
+    path: &'s Value,
+    confidence: Option<Confidence>,
     names: Vec<(&'e str, Value)>,
     item: Option<Value>,
     used: usize,
@@ -59,7 +44,7 @@ fn find_match(value: &Value, matcher: &Matcher) -> Result<Value> {
     let place = |at| text::source_offset(bytes, at);
     Ok(matcher.find(&decoded).map_or_else(
         || Value::text(""),
-        |(start, end)| Value::text(&bytes[place(start)..place(end)]),
+        |found| Value::text(&bytes[place(found.start)..place(found.end)]),
     ))
 }
 
@@ -113,8 +98,8 @@ impl<'e> Machine<'e, '_> {
     fn eval(&mut self, expr: &'e Expr) -> Result<Value> {
         Ok(match expr {
             Expr::Constant(value) => value.clone(),
-            Expr::Finding(fact) => self.scope.finding.get(*fact),
-            Expr::Path => self.scope.path.clone(),
+            Expr::Finding(fact) => self.finding.get(*fact),
+            Expr::Path => self.path.clone(),
             Expr::Name(name) => self
                 .names
                 .iter()
@@ -128,14 +113,12 @@ impl<'e> Machine<'e, '_> {
                 self.grow(items.len())?;
                 Value::List(items.into())
             }
-            Expr::Field(target, name) => self.eval(target)?.capture(name)?,
-            Expr::Key(target, key) => self.eval(target)?.item(&self.eval(key)?)?,
-            Expr::MaybeField(target, name) => match self.eval(target)? {
-                target if target.is_nil() => Value::Nil,
-                target => target.capture(name)?,
-            },
-            Expr::MaybeKey(target, key) => match self.eval(target)? {
-                target if target.is_nil() => Value::Nil,
+            Expr::Member {
+                target,
+                key,
+                is_maybe,
+            } => match self.eval(target)? {
+                target if *is_maybe && target.is_nil() => Value::Nil,
                 target => target.item(&self.eval(key)?)?,
             },
             Expr::Slice(target, from, to) => {
@@ -159,7 +142,32 @@ impl<'e> Machine<'e, '_> {
                 self.names.pop();
                 body
             }
-            Expr::Each(each, list, body) => self.each_of(*each, list, body)?,
+            Expr::Each(each, list, body) => match each {
+                Each::All => self.decided(list, body, false)?,
+                Each::Any => self.decided(list, body, true)?,
+                Each::Filter => self.filtered(list, body, None)?,
+                Each::Map => self.mapped(list, body)?,
+            },
+            Expr::Filtered(list, test, Mapping(map)) => {
+                self.filtered(list, test, map.as_deref())?
+            }
+            Expr::First(list, test, Mapping(map)) => {
+                let found = self.over(list, |machine, item| {
+                    let is_wanted = machine.eval(test)?.flag()?;
+                    is_wanted
+                        .then(|| machine.shown(item, map.as_deref()))
+                        .transpose()
+                })?;
+                found.context("the list has no item at that place")?
+            }
+            Expr::Counted(list, test, limit) => {
+                let mut count = 0;
+                self.over(list, |machine, _| {
+                    count += usize::from(machine.eval(test)?.flag()?);
+                    Ok((count == *limit).then_some(()))
+                })?;
+                Value::Int(count as i64)
+            }
             Expr::Call(function, args) => self.call(*function, args)?,
             Expr::MatchesAny(target, shared) => {
                 matches_any(&self.eval(target)?, shared.get(patterns)?)?
@@ -217,34 +225,54 @@ impl<'e> Machine<'e, '_> {
         }))
     }
 
-    fn each_of(&mut self, each: Each, list: &'e Expr, body: &'e Expr) -> Result<Value> {
+    fn over<T>(
+        &mut self,
+        list: &'e Expr,
+        mut visit: impl FnMut(&mut Self, &Value) -> Result<Option<T>>,
+    ) -> Result<Option<T>> {
         let list = self.eval(list)?;
         let outer = self.item.take();
-        let mut kept = Vec::new();
-        let mut decided = None;
+        let mut found = None;
         for item in list.items()? {
             self.item = Some(item.clone());
-            let found = self.eval(body)?;
-            match each {
-                Each::Map => kept.push(found),
-                Each::Filter => {
-                    if found.flag()? {
-                        kept.push(item.clone());
-                    }
-                }
-                Each::Any | Each::All => {
-                    let wanted = each == Each::Any;
-                    if found.flag()? == wanted {
-                        decided = Some(wanted);
-                        break;
-                    }
-                }
+            found = visit(self, item)?;
+            if found.is_some() {
+                break;
             }
         }
         self.item = outer;
-        if matches!(each, Each::Any | Each::All) {
-            return Ok(Value::Bool(decided.unwrap_or(each == Each::All)));
-        }
+        Ok(found)
+    }
+
+    fn shown(&mut self, item: &Value, map: Option<&'e Expr>) -> Result<Value> {
+        map.map_or_else(|| Ok(item.clone()), |map| self.eval(map))
+    }
+
+    fn decided(&mut self, list: &'e Expr, body: &'e Expr, wanted: bool) -> Result<Value> {
+        let found = self.over(list, |machine, _| {
+            Ok((machine.eval(body)?.flag()? == wanted).then_some(wanted))
+        })?;
+        Ok(Value::Bool(found.unwrap_or(!wanted)))
+    }
+
+    fn mapped(&mut self, list: &'e Expr, body: &'e Expr) -> Result<Value> {
+        let mut all = Vec::new();
+        self.over(list, |machine, _| -> Result<Option<()>> {
+            all.push(machine.eval(body)?);
+            Ok(None)
+        })?;
+        self.grow(all.len())?;
+        Ok(Value::List(all.into()))
+    }
+
+    fn filtered(&mut self, list: &'e Expr, test: &'e Expr, map: Option<&'e Expr>) -> Result<Value> {
+        let mut kept = Vec::new();
+        self.over(list, |machine, item| -> Result<Option<()>> {
+            if machine.eval(test)?.flag()? {
+                kept.push(machine.shown(item, map)?);
+            }
+            Ok(None)
+        })?;
         self.grow(kept.len())?;
         Ok(Value::List(kept.into()))
     }
@@ -260,7 +288,7 @@ impl<'e> Machine<'e, '_> {
             Function::FailsTokenEfficiency => Value::Bool(text::fails_token_efficiency(bytes(0)?)),
             Function::SetConfidence => {
                 let confidence = Confidence::named(bytes(0)?)?;
-                self.scope.confidence.set(Some(confidence));
+                self.confidence = Some(confidence);
                 Value::text(confidence.name())
             }
             Function::Lower => Value::text(text::lower(bytes(0)?)),
@@ -296,22 +324,8 @@ impl<'e> Machine<'e, '_> {
                 self.grow(once.len().saturating_mul(times as usize))?;
                 Value::text(once.repeat(times as usize))
             }
-            Function::MatchesAny => {
-                let sources = written(value(1)?)?;
-                if sources.is_empty() {
-                    Value::Bool(false)
-                } else {
-                    matches_any(first, &patterns(&sources)?)?
-                }
-            }
-            Function::ContainsAny => {
-                let sources = written(value(1)?)?;
-                if sources.is_empty() {
-                    Value::Bool(false)
-                } else {
-                    contains_any(first, &terms(&sources)?)?
-                }
-            }
+            Function::MatchesAny => matches_any(first, &patterns(&written(value(1)?)?)?)?,
+            Function::ContainsAny => contains_any(first, &terms(&written(value(1)?)?)?)?,
             Function::FindMatch => find_match(first, &patterns(&written(value(1)?)?)?)?,
             Function::StartsWithAny => {
                 let starts = value(1)?.words()?;
@@ -327,14 +341,19 @@ impl<'e> Machine<'e, '_> {
     }
 }
 
-pub fn evaluate(expr: &Expr, scope: &Scope<'_>) -> Result<bool> {
+pub fn evaluate(expr: &Expr, finding: &dyn Facts, path: &Value) -> Answer {
     let mut machine = Machine {
-        scope,
+        finding,
+        path,
+        confidence: None,
         names: Vec::new(),
         item: None,
         used: 0,
     };
-    machine.eval(expr)?.flag()
+    Answer {
+        skips: machine.eval(expr).and_then(|value| value.flag()),
+        confidence: machine.confidence,
+    }
 }
 
 #[cfg(test)]
@@ -346,11 +365,13 @@ mod tests {
     use fastrand::Rng;
     use serde::Deserialize;
 
-    use super::{Confidence, Facts, Scope, Value, evaluate};
+    use super::{Confidence, Facts, Value, evaluate};
     use crate::check::check_filter;
     use crate::constants::Constants;
+    use crate::early::ended;
     use crate::fact::Fact;
     use crate::parse::parse;
+    use crate::tree::Expr;
 
     const RECORDED: &str = include_str!("../tests/fixtures/betterleaks-filters.jsonl");
 
@@ -403,24 +424,29 @@ mod tests {
         ])
     }
 
+    fn folded(program: Expr) -> Result<Expr> {
+        Constants::default().fold(program)
+    }
+
+    fn compiled(program: Expr) -> Result<Expr> {
+        ended(folded(program)?)
+    }
+
     fn answered(
         filter: &str,
         finding: &dyn Facts,
-        folds: bool,
+        prepared: fn(Expr) -> Result<Expr>,
     ) -> Result<(Result<bool>, Option<Confidence>)> {
-        let mut program = parse(filter)?;
+        let program = parse(filter)?;
         check_filter(&program)?;
-        if folds {
-            program = Constants::default().fold(program)?;
-        }
+        let program = prepared(program)?;
         let path = Value::text("src/a.ts");
-        let scope = Scope::new(finding, &path);
-        let answer = evaluate(&program, &scope);
-        Ok((answer, scope.confidence.take()))
+        let answer = evaluate(&program, finding, &path);
+        Ok((answer.skips, answer.confidence))
     }
 
     fn failure(filter: &str, secret: &str) -> String {
-        let answer = answered(filter, &facts(secret, None), true);
+        let answer = answered(filter, &facts(secret, None), compiled);
         format!("{:?}", answer.and_then(|(answer, _)| answer).unwrap_err())
     }
 
@@ -429,7 +455,7 @@ mod tests {
         for line in RECORDED.lines() {
             let recorded: Recorded = serde_json::from_str(line).unwrap();
             let finding = facts(&recorded.secret, recorded.captures);
-            let (answer, level) = match answered(&recorded.filter, &finding, true) {
+            let (answer, level) = match answered(&recorded.filter, &finding, compiled) {
                 Ok((Ok(answer), level)) => (answer.to_string(), level),
                 Ok((Err(_), level)) => ("error".to_owned(), level),
                 Err(_) => ("refused".to_owned(), None),
@@ -443,9 +469,9 @@ mod tests {
         for line in RECORDED.lines() {
             let recorded: Recorded = serde_json::from_str(line).unwrap();
             let finding = facts(&recorded.secret, recorded.captures);
-            if let Ok((Ok(plain), _)) = answered(&recorded.filter, &finding, false) {
-                let (folded, _) = answered(&recorded.filter, &finding, true).unwrap();
-                assert_eq!(folded.unwrap(), plain, "{line}");
+            if let Ok((Ok(plain), _)) = answered(&recorded.filter, &finding, Ok) {
+                let (known, _) = answered(&recorded.filter, &finding, folded).unwrap();
+                assert_eq!(known.unwrap(), plain, "{line}");
             }
         }
     }
@@ -471,20 +497,12 @@ mod tests {
                 "Ok(true)",
             ),
             (
-                "let sign = \"(\"; finding.secret matches sign",
-                "Err(a regex of the filter cannot be compiled)",
-            ),
-            (
-                "let list = [\"\"]; containsAny(finding.secret, list)",
-                "Err(containsAny cannot look for \"\")",
-            ),
-            (
                 "let list = []; containsAny(finding.secret, list)",
                 "Ok(false)",
             ),
         ] {
-            for folds in [false, true] {
-                let (answer, _) = answered(filter, &finding, folds).unwrap();
+            for prepared in [Ok, folded, compiled] {
+                let (answer, _) = answered(filter, &finding, prepared).unwrap();
                 assert_eq!(format!("{answer:?}"), expected, "{filter}");
             }
         }
@@ -524,7 +542,7 @@ mod tests {
         }
         let fine = "len(repeat(finding.secret, 1)) == 600000 && repeat(\"\", 1000000) == \"\"";
         assert!(
-            answered(fine, &facts(&long, None), true)
+            answered(fine, &facts(&long, None), compiled)
                 .unwrap()
                 .0
                 .unwrap()
@@ -645,14 +663,14 @@ mod tests {
         let finding = facts("aB3-x", None);
         for seed in 0..3_000 {
             let (filter, slots) = written(seed, None);
-            let (answer, _) = answered(&filter, &finding, true)
+            let (answer, _) = answered(&filter, &finding, compiled)
                 .unwrap_or_else(|error| panic!("{filter}: {error:#}"));
             if let Err(error) = answer {
                 panic!("{filter}: {error}");
             }
             let broken = Rng::with_seed(seed).usize(..slots);
             let (filter, _) = written(seed, Some(broken));
-            assert!(answered(&filter, &finding, true).is_err(), "{filter}");
+            assert!(answered(&filter, &finding, compiled).is_err(), "{filter}");
         }
     }
 }

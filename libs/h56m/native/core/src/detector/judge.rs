@@ -1,13 +1,13 @@
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
+use std::range::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use anyhow::Result;
 use h56m_filter::{Confidence, Facts, Value};
 use h56m_pattern::Groups;
-use h56m_search::{Matches, Place as _, Text};
-use h56m_text::{Lines, Range, line_end, line_start};
+use h56m_search::{Matches, Text};
+use h56m_text::{Lines, line_end, line_start};
 
 use super::codec::{self, Segment};
 use super::facts::{Found, FoundPath, Graded};
@@ -15,14 +15,14 @@ use super::hits::{Hit, Near, attached};
 use super::owners::Owners;
 use super::rules::{Rule, Rules, Window};
 
-pub struct Place<'a> {
+pub struct Target<'a> {
     rules: &'a Rules,
     path: &'a str,
     written: Value,
     skipped: Vec<bool>,
 }
 
-impl<'a> Place<'a> {
+impl<'a> Target<'a> {
     pub fn new(rules: &'a Rules, path: &'a str) -> Self {
         let written = Value::text(path);
         let answers = rules.filters.prefiltered(&written);
@@ -39,16 +39,14 @@ impl<'a> Place<'a> {
             written,
         }
     }
-}
 
-impl h56m_search::Place for Place<'_> {
-    fn skips(&self, rule: usize) -> bool {
+    pub fn is_skipped(&self, rule: usize) -> bool {
         let prefilter = self.rules.all[rule].prefilter;
         prefilter.is_some_and(|index| self.skipped[index])
     }
 
-    fn covers(&self, rule: usize) -> Result<bool> {
-        self.rules.all[rule].covers_path(self.path)
+    pub fn gets(&self, rule: usize) -> bool {
+        !self.is_skipped(rule) && self.rules.all[rule].covers_path(self.path)
     }
 }
 
@@ -59,14 +57,14 @@ struct Level<'a> {
 }
 
 impl Level<'_> {
-    fn decoded_near(&self, range: Range) -> Option<Range> {
+    fn decoded_near(&self, range: Range<usize>) -> Option<Range<usize>> {
         codec::overlapping(self.decodings.last()?, range)
     }
 }
 
 pub struct Judge<'a> {
     rules: &'a Rules,
-    place: &'a Place<'a>,
+    target: &'a Target<'a>,
     raw: &'a [u8],
     lines: OnceCell<Lines<'a>>,
     hits: Vec<Hit>,
@@ -74,10 +72,10 @@ pub struct Judge<'a> {
 }
 
 impl<'a> Judge<'a> {
-    pub fn new(place: &'a Place<'a>, raw: &'a [u8]) -> Self {
+    pub fn new(target: &'a Target<'a>, raw: &'a [u8]) -> Self {
         Self {
-            rules: place.rules,
-            place,
+            rules: target.rules,
+            target,
             raw,
             lines: OnceCell::new(),
             hits: Vec::new(),
@@ -89,12 +87,7 @@ impl<'a> Judge<'a> {
         self.lines.get_or_init(|| Lines::new(self.raw))
     }
 
-    pub fn judge(
-        &mut self,
-        text: &Text<'_>,
-        decodings: &[Vec<Segment>],
-        matches: Vec<Matches>,
-    ) -> Result<()> {
+    pub fn judge(&mut self, text: &Text<'_>, decodings: &[Vec<Segment>], matches: Vec<Matches>) {
         let level = Level {
             text,
             decodings,
@@ -104,14 +97,13 @@ impl<'a> Judge<'a> {
         for Matches { rule: id, ranges } in matches {
             let rule = &self.rules.all[id];
             if rule.reads_text() {
-                let hits = self.primary(id, rule, &level, ranges)?;
+                let hits = self.primary(id, rule, &level, ranges);
                 self.keep(id, rule, hits, earlier);
             } else if decodings.is_empty() {
-                let hit = self.named(id, rule)?;
+                let hit = self.named(id, rule);
                 self.hits.extend(hit);
             }
         }
-        Ok(())
     }
 
     fn keep(&mut self, id: usize, rule: &Rule, mut hits: Vec<Hit>, earlier: usize) {
@@ -163,7 +155,7 @@ impl<'a> Judge<'a> {
             let answer = self
                 .rules
                 .filters
-                .answer(index, &finding, &self.place.written);
+                .answer(index, &finding, &self.target.written);
             let skip = answer.skips.unwrap_or_else(|error| {
                 tracing::warn!(rule = %rule.config.id, %error, "filter evaluation failed");
                 false
@@ -176,19 +168,16 @@ impl<'a> Judge<'a> {
         (false, confidence)
     }
 
-    fn named(&self, id: usize, rule: &Rule) -> Result<Option<Hit>> {
-        if self.place.path.is_empty() || !self.place.covers(id)? {
-            return Ok(None);
-        }
+    fn named(&self, id: usize, rule: &Rule) -> Option<Hit> {
         let facts = FoundPath {
-            path: self.place.path,
+            path: self.target.path,
             config: &rule.config,
         };
         let (skip, confidence) = self.filtered(rule, &facts);
-        Ok((!skip).then(|| Hit {
+        (!skip).then(|| Hit {
             confidence,
             ..Hit::found(id, Arc::default(), 0, 0)
-        }))
+        })
     }
 
     fn primary(
@@ -196,22 +185,22 @@ impl<'a> Judge<'a> {
         id: usize,
         rule: &Rule,
         level: &Level<'_>,
-        mut ranges: Vec<Range>,
-    ) -> Result<Vec<Hit>> {
-        let is_unchanged = |range: &Range| level.decoded_near(*range).is_none();
+        mut ranges: Vec<Range<usize>>,
+    ) -> Vec<Hit> {
+        let is_unchanged = |range: &Range<usize>| level.decoded_near(*range).is_none();
         if !level.decodings.is_empty()
             && ranges.iter().any(is_unchanged)
-            && !self.has_decoded_component(rule, level)?
+            && !self.has_decoded_component(rule, level)
         {
             ranges.retain(|range| !is_unchanged(range));
         }
         let hits = ranges.into_iter().filter_map(|range| {
             let is_beaten = |hit: &Hit| self.owners.beat(rule.config.specificity, hit);
-            self.hit(id, rule, level, range, is_beaten).transpose()
+            self.hit(id, rule, level, range, is_beaten)
         });
-        let hits = hits.collect::<Result<Vec<Hit>>>()?;
+        let hits: Vec<Hit> = hits.collect();
         if rule.components.is_empty() || hits.is_empty() {
-            return Ok(hits);
+            return hits;
         }
         self.with_components(rule, level, hits)
     }
@@ -221,9 +210,9 @@ impl<'a> Judge<'a> {
         id: usize,
         rule: &Rule,
         level: &Level<'_>,
-        whole: Range,
+        whole: Range<usize>,
         is_beaten: impl Fn(&Hit) -> bool,
-    ) -> Result<Option<Hit>> {
+    ) -> Option<Hit> {
         let (raw, current) = (self.raw, level.text.bytes());
         let near = level.decoded_near(whole);
         let inner = without_breaks(current, whole);
@@ -231,8 +220,8 @@ impl<'a> Judge<'a> {
         let (original, encoded) = codec::to_original(level.decodings, matched);
         let (start, end) = (original.start.min(raw.len()), original.end.min(raw.len()));
         let matcher = self.rules.search.matcher(id)?;
-        let groups = matcher.groups(current, whole.start, whole.end);
-        let full = &current[inner.start..inner.end];
+        let groups = matcher.groups(current, whole);
+        let full = &current[inner];
         let secret = Arc::from(secret_of(rule, &groups, current, full));
         let mut hit = Hit {
             encoded,
@@ -240,7 +229,7 @@ impl<'a> Judge<'a> {
             ..Hit::found(id, secret, start, end)
         };
         if is_beaten(&hit) {
-            return Ok(None);
+            return None;
         }
         let line = || match near {
             Some(near) => codec::current_line(near, current),
@@ -262,62 +251,44 @@ impl<'a> Judge<'a> {
         };
         let (skip, confidence) = self.filtered(rule, &facts);
         if skip {
-            return Ok(None);
+            return None;
         }
         hit.confidence = confidence;
         hit.start_line = self.lines().number(start);
         hit.end_line = self.lines().number(end.max(start));
-        Ok(Some(hit))
+        Some(hit)
     }
 
-    fn has_decoded_component(&self, rule: &Rule, level: &Level<'_>) -> Result<bool> {
-        for component in &rule.components {
-            let id = component.rule;
-            if self.rules.all[id].reads_text()
-                && !self.place.skips(id)
-                && self.place.covers(id)?
+    fn has_decoded_component(&self, rule: &Rule, level: &Level<'_>) -> bool {
+        rule.components.iter().any(|component| {
+            self.target.gets(component.rule)
                 && self
                     .rules
                     .search
-                    .matches_of(id, level.text)?
+                    .matches_of(component.rule, level.text)
                     .iter()
                     .any(|range| level.decoded_near(*range).is_some())
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        })
     }
 
-    fn component(&self, id: usize, level: &Level<'_>) -> Result<Rc<[Hit]>> {
+    fn component(&self, id: usize, level: &Level<'_>) -> Rc<[Hit]> {
         let rule = &self.rules.all[id];
-        if self.place.skips(id) {
-            return Ok(Rc::default());
+        if !self.target.gets(id) {
+            return Rc::default();
         }
         if !rule.reads_text() {
-            return Ok(self.named(id, rule)?.into_iter().collect());
+            return self.named(id, rule).into_iter().collect();
         }
-        if !self.place.covers(id)? {
-            return Ok(Rc::default());
-        }
-        let hits = self
-            .rules
-            .search
-            .matches_of(id, level.text)?
-            .into_iter()
-            .filter_map(|range| self.hit(id, rule, level, range, |_| false).transpose());
-        hits.collect()
+        let ranges = self.rules.search.matches_of(id, level.text).into_iter();
+        ranges
+            .filter_map(|range| self.hit(id, rule, level, range, |_| false))
+            .collect()
     }
 
-    fn with_components(
-        &self,
-        rule: &Rule,
-        level: &Level<'_>,
-        mut primary: Vec<Hit>,
-    ) -> Result<Vec<Hit>> {
+    fn with_components(&self, rule: &Rule, level: &Level<'_>, mut primary: Vec<Hit>) -> Vec<Hit> {
         let mut found = Vec::with_capacity(rule.components.len());
         for component in &rule.components {
-            let hits = self.component(component.rule, level)?;
+            let hits = self.component(component.rule, level);
             let decoded = hits.iter().enumerate().filter(|(_, hit)| hit.decoded);
             let decoded: Vec<usize> = decoded.map(|(at, _)| at).collect();
             found.push((component, hits, decoded));
@@ -336,7 +307,7 @@ impl<'a> Judge<'a> {
             }
             is_new
         });
-        Ok(primary)
+        primary
     }
 }
 
@@ -356,8 +327,8 @@ fn claim(owners: &mut Owners, rules: &Rules, hits: &[Hit]) {
     }
 }
 
-fn without_breaks(text: &[u8], range: Range) -> Range {
-    let found = &text[range.start..range.end];
+fn without_breaks(text: &[u8], range: Range<usize>) -> Range<usize> {
+    let found = &text[range];
     let is_text = |byte: &u8| *byte != b'\n';
     let start = found.iter().position(is_text).unwrap_or(found.len());
     let end = found.iter().rposition(is_text).map_or(start, |at| at + 1);
@@ -375,15 +346,15 @@ fn secret_of<'a>(rule: &Rule, groups: &Groups, current: &'a [u8], full: &'a [u8]
     if rule.config.value_group > 0 {
         return groups
             .get(rule.config.value_group)
-            .map_or(&[], |(start, end)| &current[start..end]);
+            .map_or(&[], |found| &current[found]);
     }
     (1..count)
         .filter_map(|group| groups.get(group))
-        .find(|(start, end)| start < end)
-        .map_or(full, |(start, end)| &current[start..end])
+        .find(|found| !found.is_empty())
+        .map_or(full, |found| &current[found])
 }
 
-fn within(len: usize, primary: &Hit, found: &[Hit], window: Window) -> std::ops::Range<usize> {
+fn within(len: usize, primary: &Hit, found: &[Hit], window: Window) -> Range<usize> {
     let (start, end) = match window {
         Window::Any => (0, found.len()),
         Window::Lines(before, after) => {
@@ -403,5 +374,5 @@ fn within(len: usize, primary: &Hit, found: &[Hit], window: Window) -> std::ops:
             )
         }
     };
-    start..end.max(start)
+    (start..end.max(start)).into()
 }

@@ -9,7 +9,7 @@ use h56m_text as text;
 
 type Named = BTreeMap<String, Arc<[u8]>>;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Nil,
     Bool(bool),
@@ -74,25 +74,18 @@ impl Value {
 
     pub(crate) fn len(&self) -> Result<usize> {
         Ok(match self {
-            Self::Text(bytes) => std::str::from_utf8(bytes)
-                .map_or_else(|_| text::length(bytes), |text| text.chars().count()),
+            Self::Text(bytes) => text::length(bytes),
             Self::List(items) => items.len(),
             Self::Captures(named) => named.as_ref().map_or(0, |named| named.len()),
             _ => bail!("expected a text or a list"),
         })
     }
 
-    pub(crate) fn capture(&self, name: &str) -> Result<Self> {
-        let Self::Captures(named) = self else {
-            bail!("expected the captures");
-        };
-        let found = named.as_ref().and_then(|named| named.get(name));
-        Ok(Self::Text(found.map_or_default(Arc::clone)))
-    }
-
     pub(crate) fn item(&self, key: &Self) -> Result<Self> {
-        if let Self::Captures(_) = self {
-            return self.capture(&text::decoded(key.bytes()?));
+        if let Self::Captures(named) = self {
+            let name = text::decoded(key.bytes()?);
+            let found = named.as_ref().and_then(|named| named.get(&*name));
+            return Ok(Self::Text(found.map_or_default(Arc::clone)));
         }
         let (items, index) = (self.items()?, key.whole()?);
         let index = if index < 0 {
@@ -201,29 +194,4 @@ pub fn calculated(op: Op, left: &Value, right: &Value) -> Result<Value> {
             })
         }
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Value;
-    use fastrand::Rng;
-    use h56m_text as text;
-
-    #[test]
-    fn counts_the_letters_of_any_bytes() {
-        let mut rng = Rng::with_seed(7);
-        for _ in 0..2_000 {
-            let mut bytes = Vec::new();
-            for _ in 0..rng.usize(..40) {
-                let part = rng
-                    .choice(["a", "b\n", "\u{e9}", "\u{65e5}", "\u{1f600}"])
-                    .unwrap();
-                bytes.extend_from_slice(part.as_bytes());
-            }
-            let end = rng.usize(..=bytes.len());
-            for cut in [&bytes[..], &bytes[..end], &bytes[end..]] {
-                assert_eq!(Value::text(cut).len().unwrap(), text::length(cut));
-            }
-        }
-    }
 }

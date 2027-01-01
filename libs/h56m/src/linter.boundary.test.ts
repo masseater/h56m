@@ -16,21 +16,13 @@ import {
 } from "effect";
 
 import { definePlugin, defineRule, h56m, nativePlugin } from "./index.ts";
-import type { linter } from "./linter.ts";
 import { IDENTITY, LEAK, TOKEN } from "./repository.test.fixture.ts";
-
-type H56mSettings = (typeof linter)["settings"]["Type"];
+import type { H56mSettings } from "./settings.ts";
 
 type Findings = Effect.Success<ReturnType<typeof lintFiles>>;
 
 /** @hime5 h56m.test.linter.native-plugin */
 const NATIVE = new URL("../test-plugin/Cargo.toml", import.meta.url).href;
-
-/** @hime5 h56m.test.linter.native-timeout */
-const NATIVE_TIMEOUT = 600_000;
-
-/** @hime5 h56m.test.linter.timeout */
-const TIMEOUT = 120_000;
 
 /** @hime5 h56m.test.linter.files */
 const FILES = {
@@ -124,19 +116,31 @@ const foldsOverridesAndIgnores = Effect.gen(function* foldsOverridesAndIgnores()
   deepStrictEqual(filesOf(ignored), ["fixtures/b.ts"]);
 });
 
+/** @hime5 h56m.test.linter.links */
+const LINKS: readonly (readonly [string, string])[] = [
+  ["fixtures", "linked"],
+  ["src/a.ts", "linked.ts"],
+  ["src/marker.ts", "linked-marker.ts"],
+  ["nowhere", "broken"],
+];
+
 /** @hime5 h56m.test.linter.skips-links-and-removed-files */
 const skipsLinksAndRemovedFiles = Effect.gen(function* skipsLinksAndRemovedFiles() {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { root, lint } = yield* testRepository(h56m(), { ...FILES, "removed.ts": LEAK });
-  yield* fs.symlink("fixtures", path.join(root, "linked"));
-  yield* fs.symlink("src/a.ts", path.join(root, "linked.ts"));
-  yield* fs.symlink("nowhere", path.join(root, "broken"));
+  yield* Effect.forEach(LINKS, ([to, from]) => fs.symlink(to, path.join(root, from)), {
+    concurrency: 1,
+    discard: true,
+  });
   yield* run("git", [...IDENTITY, "add", "-A"], { cwd: root });
   yield* fs.remove(path.join(root, "removed.ts"));
-  const findings = yield* lint(SETTINGS);
+  const findings = yield* lint({
+    plugins: { local, marker: nativePlugin(NATIVE) },
+    rules: { "local/github-pat": "error", "marker/no-marker": "error" },
+  });
 
-  deepStrictEqual(filesOf(findings), ["fixtures/b.ts", "src/a.ts"]);
+  deepStrictEqual(filesOf(findings), ["fixtures/b.ts", "src/a.ts", "src/marker.ts"]);
 });
 
 const digestOf = (findings: Findings): string =>
@@ -171,6 +175,13 @@ const refusesUnknownRules = Effect.gen(function* refusesUnknownRules() {
 
 /** @hime5 h56m.test.linter.unreadable */
 const UNREADABLE = [
+  {
+    broken: {
+      ...github,
+      components: [{ rule: github }, { rule: { meta: { description: "A part" }, regex: "(" } }],
+    },
+    said: 'local/broken component 2: invalid regex "("',
+  },
   {
     broken: { ...github, components: [{ rule: github, within: "5 lines" }] },
     said: 'local/broken: within "5 lines" is not a distance, write digits and L for lines',
@@ -238,55 +249,33 @@ const runsRustRules = Effect.gen(function* runsRustRules() {
 });
 
 layer(nodeServicesLayer)("h56m linter", (it) => {
-  it.effect(
-    "reports a secret under the id of the rule",
-    () => reportsSecrets.pipe(Effect.scoped),
-    TIMEOUT,
+  it.effect("reports a secret under the id of the rule", () => reportsSecrets.pipe(Effect.scoped));
+
+  it.effect("reads each tracked file once and skips links and removed files", () =>
+    skipsLinksAndRemovedFiles.pipe(Effect.scoped),
   );
 
-  it.effect(
-    "reads each tracked file once and skips links and removed files",
-    () => skipsLinksAndRemovedFiles.pipe(Effect.scoped),
-    TIMEOUT,
+  it.effect("marks a found value from its start to its end", () =>
+    marksTheFoundValue.pipe(Effect.scoped),
   );
 
-  it.effect(
-    "marks a found value from its start to its end",
-    () => marksTheFoundValue.pipe(Effect.scoped),
-    TIMEOUT,
+  it.effect("folds overrides and ignores", () => foldsOverridesAndIgnores.pipe(Effect.scoped));
+
+  it.effect("filters findings and ignores known digests", () =>
+    filtersAndIgnoresDigests.pipe(Effect.scoped),
   );
 
-  it.effect(
-    "folds overrides and ignores",
-    () => foldsOverridesAndIgnores.pipe(Effect.scoped),
-    TIMEOUT,
-  );
-
-  it.effect(
-    "filters findings and ignores known digests",
-    () => filtersAndIgnoresDigests.pipe(Effect.scoped),
-    TIMEOUT,
-  );
-
-  it.effect(
-    "runs a rule written in Rust next to the data rules",
-    () => runsRustRules.pipe(Effect.scoped),
-    NATIVE_TIMEOUT,
+  it.effect("runs a rule written in Rust next to the data rules", () =>
+    runsRustRules.pipe(Effect.scoped),
   );
 });
 
 layer(nodeServicesLayer)("h56m linter, wrong settings", (it) => {
-  it.effect(
-    "refuses a rule id no plugin has",
-    () => refusesUnknownRules.pipe(Effect.scoped),
-    TIMEOUT,
+  it.effect("refuses a rule id no plugin has", () => refusesUnknownRules.pipe(Effect.scoped));
+
+  it.effect("refuses a rule it cannot read, with the id of the rule", () =>
+    refusesUnreadableRules.pipe(Effect.scoped),
   );
 
-  it.effect(
-    "refuses a rule it cannot read, with the id of the rule",
-    () => refusesUnreadableRules.pipe(Effect.scoped),
-    TIMEOUT,
-  );
-
-  it.effect("fails when no rule is enabled", () => failsWithoutRules.pipe(Effect.scoped), TIMEOUT);
+  it.effect("fails when no rule is enabled", () => failsWithoutRules.pipe(Effect.scoped));
 });

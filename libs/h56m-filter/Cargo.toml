@@ -8,17 +8,17 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-aho-corasick = "=1.1.5"
-anyhow = "=1.0.106"
-h56m-pattern = { path = "../h56m-pattern" }
-h56m-text = { path = "../h56m-text" }
-memchr = "=2.8.4"
-rayon = "=1.12.0"
-serde = { version = "=1.0.230", features = ["derive"] }
+aho-corasick.workspace = true
+anyhow.workspace = true
+h56m-pattern.workspace = true
+h56m-text.workspace = true
+memchr.workspace = true
+rayon.workspace = true
+serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
-fastrand = "=2.5.0"
-serde_json = "=1.0.158"
+fastrand.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

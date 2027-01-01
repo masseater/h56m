@@ -1,5 +1,6 @@
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
+use std::range::Range;
 use std::sync::Arc;
 
 use memchr::{memchr2, memrchr2};
@@ -7,7 +8,7 @@ use memchr::{memchr2, memrchr2};
 use super::config::RuleConfig;
 use h56m_filter::{Confidence, Fact, Facts, Value};
 use h56m_pattern::{Groups, Matcher};
-use h56m_text::{Range, decimal, letter_entropy};
+use h56m_text::{decimal, letter_entropy};
 
 fn written(confidence: Option<Confidence>) -> Value {
     Value::text(confidence.map_or("", Confidence::name))
@@ -19,7 +20,7 @@ pub struct Found<'a> {
     pub config: &'a RuleConfig,
     pub matcher: &'a Matcher,
     pub groups: &'a Groups,
-    pub whole: Range,
+    pub whole: Range<usize>,
     pub full: &'a [u8],
     pub secret: &'a Arc<[u8]>,
     pub line: &'a dyn Fn() -> &'a [u8],
@@ -48,8 +49,8 @@ impl Facts for Found<'_> {
                     .names()
                     .enumerate()
                     .filter_map(|(i, name)| {
-                        let (start, end) = self.groups.get(i).filter(|(a, b)| a < b)?;
-                        Some((name?.to_owned(), Arc::from(&current[start..end])))
+                        let found = self.groups.get(i).filter(|found| !found.is_empty())?;
+                        Some((name?.to_owned(), Arc::from(&current[found])))
                     })
                     .collect();
                 Value::Captures((!found.is_empty()).then(|| Arc::new(found)))

@@ -17,10 +17,11 @@ impl Rule for NoMarker {
     fn check(&self, context: &mut Context<'_, Self>) -> Result<(), Refused> {
         for file in context.files() {
             for (text, line) in file.text.lines().zip(1..) {
-                if text.contains(MARKER) {
+                for (at, _) in text.match_indices(MARKER) {
                     context.report(Finding {
                         file: file.path.clone(),
                         line: Some(line),
+                        column: Some(at as u32 + 1),
                         message: format!("{MARKER} is in the file"),
                         ..Finding::default()
                     });

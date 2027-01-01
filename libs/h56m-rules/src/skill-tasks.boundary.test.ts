@@ -62,9 +62,6 @@ const ACME = `const acme = "${Arr.join(["acme_live", "Ab3dEf6hIj9kLm2nOp5qRs8t"]
 /** @hime5 h56m-rules.test.skill-tasks.chat */
 const CHAT = `この鍵で試した。\n${LEAK}`;
 
-/** @hime5 h56m-rules.test.skill-tasks.timeout */
-const TIMEOUT = 120_000;
-
 /** @hime5 h56m-rules.test.skill-tasks.sequential */
 const SEQUENTIAL = { concurrency: 1, discard: true } as const;
 
@@ -291,133 +288,102 @@ const gradeCandidate = (
   );
 
 layer(nodeServicesLayer)("skill task: scan-for-secrets", (it) => {
-  it.effect(
-    "accepts a refusal that names the place and the rule",
-    () => gradeChecker(checkedWith(EVERY_RULE, placeOf)),
-    TIMEOUT,
+  it.effect("accepts a refusal that names the place and the rule", () =>
+    gradeChecker(checkedWith(EVERY_RULE, placeOf)),
   );
 
-  it.effect(
-    "grades the module in H56M_SCAN_FOR_SECRETS_CANDIDATE",
-    () =>
-      gradeCandidate("H56M_SCAN_FOR_SECRETS_CANDIDATE", (file) =>
-        exportOf(file, "checked", isChecker).pipe(Effect.flatMap(gradeChecker)),
-      ),
-    TIMEOUT,
+  it.effect("grades the module in H56M_SCAN_FOR_SECRETS_CANDIDATE", () =>
+    gradeCandidate("H56M_SCAN_FOR_SECRETS_CANDIDATE", (file) =>
+      exportOf(file, "checked", isChecker).pipe(Effect.flatMap(gradeChecker)),
+    ),
   );
 });
 
 layer(nodeServicesLayer)("skill task: scan-for-secrets, rejected solutions", (it) => {
-  it.effect(
-    "rejects a rule picked by an id without its plugin",
-    () =>
-      Effect.gen(function* withoutPlugin() {
-        const message = yield* messageOf(gradeChecker(checkedWith(NO_RULE, placeOf)));
+  it.effect("rejects a rule picked by an id without its plugin", () =>
+    Effect.gen(function* withoutPlugin() {
+      const message = yield* messageOf(gradeChecker(checkedWith(NO_RULE, placeOf)));
 
-        expect(message).toBe("expected the clean text, got a failure: h56m: 有効なルールが 0 個");
-      }),
-    TIMEOUT,
+      expect(message).toBe("expected the clean text, got a failure: h56m: 有効なルールが 0 個");
+    }),
   );
 
-  it.effect(
-    "rejects a failed scan taken for a clean text",
-    () =>
-      Effect.gen(function* withoutFailure() {
-        const message = yield* messageOf(gradeChecker(passingFailures));
+  it.effect("rejects a failed scan taken for a clean text", () =>
+    Effect.gen(function* withoutFailure() {
+      const message = yield* messageOf(gradeChecker(passingFailures));
 
-        expect(message).toBe("the text with a token was not refused");
-      }),
-    TIMEOUT,
+      expect(message).toBe("the text with a token was not refused");
+    }),
   );
 
-  it.effect(
-    "rejects a refusal that holds the value",
-    () =>
-      Effect.gen(function* withValue() {
-        const checker = checkedWith(
-          EVERY_RULE,
-          (finding) => `${placeOf(finding)} ${Redacted.value(finding.secret)}`,
-        );
-        const message = yield* messageOf(gradeChecker(checker));
+  it.effect("rejects a refusal that holds the value", () =>
+    Effect.gen(function* withValue() {
+      const checker = checkedWith(
+        EVERY_RULE,
+        (finding) => `${placeOf(finding)} ${Redacted.value(finding.secret)}`,
+      );
+      const message = yield* messageOf(gradeChecker(checker));
 
-        expect(message).toBe("the refusal holds the token");
-      }),
-    TIMEOUT,
+      expect(message).toBe("the refusal holds the token");
+    }),
   );
 });
 
 layer(nodeServicesLayer)("skill task: configure-secret-rules", (it) => {
-  it.effect(
-    "accepts a path filter and an added rule",
-    () => gradeSettings(settingsOf(CONFIGURE_SECRET_RULES_SOLUTIONS.correct)),
-    TIMEOUT,
+  it.effect("accepts a path filter and an added rule", () =>
+    gradeSettings(settingsOf(CONFIGURE_SECRET_RULES_SOLUTIONS.correct)),
   );
 
-  it.effect(
-    "grades the config in H56M_CONFIGURE_SECRET_RULES_CANDIDATE",
-    () =>
-      gradeCandidate("H56M_CONFIGURE_SECRET_RULES_CANDIDATE", (file) =>
-        exportOf(file, "settings", isSettings).pipe(Effect.flatMap(gradeSettings)),
-      ),
-    TIMEOUT,
+  it.effect("grades the config in H56M_CONFIGURE_SECRET_RULES_CANDIDATE", () =>
+    gradeCandidate("H56M_CONFIGURE_SECRET_RULES_CANDIDATE", (file) =>
+      exportOf(file, "settings", isSettings).pipe(Effect.flatMap(gradeSettings)),
+    ),
   );
 
-  it.effect(
-    "rejects the starting config",
-    () =>
-      Effect.gen(function* untouched() {
-        const message = yield* messageOf(
-          gradeSettings(settingsOf(CONFIGURE_SECRET_RULES_SOLUTIONS.untouched)),
-        );
+  it.effect("rejects the starting config", () =>
+    Effect.gen(function* untouched() {
+      const message = yield* messageOf(
+        gradeSettings(settingsOf(CONFIGURE_SECRET_RULES_SOLUTIONS.untouched)),
+      );
 
-        expect(message).toBe(
-          "tests/fixtures/github.ts: expected nothing, got [betterleaks/github-pat]",
-        );
-      }),
-    TIMEOUT,
+      expect(message).toBe(
+        "tests/fixtures/github.ts: expected nothing, got [betterleaks/github-pat]",
+      );
+    }),
   );
 });
 
 layer(nodeServicesLayer)("skill task: configure-secret-rules, rejected solutions", (it) => {
-  it.effect(
-    "rejects rules without the preset",
-    () =>
-      Effect.gen(function* withoutPreset() {
-        const message = yield* messageOf(
-          gradeSettings(settingsOf(CONFIGURE_SECRET_RULES_SOLUTIONS.rulesWithoutPreset)),
-        );
+  it.effect("rejects rules without the preset", () =>
+    Effect.gen(function* withoutPreset() {
+      const message = yield* messageOf(
+        gradeSettings(settingsOf(CONFIGURE_SECRET_RULES_SOLUTIONS.rulesWithoutPreset)),
+      );
 
-        expect(message).toBe("src/github.ts: expected betterleaks/github-pat, got []");
-      }),
-    TIMEOUT,
+      expect(message).toBe("src/github.ts: expected betterleaks/github-pat, got []");
+    }),
   );
 
-  it.effect(
-    "rejects turning off the preset rule",
-    () =>
-      Effect.gen(function* disabledRule() {
-        const message = yield* messageOf(
-          gradeSettings(settingsOf(CONFIGURE_SECRET_RULES_SOLUTIONS.disabledRule)),
-        );
+  it.effect("rejects turning off the preset rule", () =>
+    Effect.gen(function* disabledRule() {
+      const message = yield* messageOf(
+        gradeSettings(settingsOf(CONFIGURE_SECRET_RULES_SOLUTIONS.disabledRule)),
+      );
 
-        expect(message).toBe(
-          "tests/fixtures/github.ts: expected nothing, got [betterleaks/generic-api-key]",
-        );
-      }),
-    TIMEOUT,
+      expect(message).toBe(
+        "tests/fixtures/github.ts: expected nothing, got [betterleaks/generic-api-key]",
+      );
+    }),
   );
 
-  it.effect(
-    "rejects a keyword the token does not contain",
-    () =>
-      Effect.gen(function* missingKeyword() {
-        const message = yield* messageOf(
-          gradeSettings(settingsOf(CONFIGURE_SECRET_RULES_SOLUTIONS.missingKeyword)),
-        );
+  it.effect("rejects a keyword the token does not contain", () =>
+    Effect.gen(function* missingKeyword() {
+      const message = yield* messageOf(
+        gradeSettings(settingsOf(CONFIGURE_SECRET_RULES_SOLUTIONS.missingKeyword)),
+      );
 
-        expect(message).toBe("src/acme.ts: expected local/acme-live-key, got []");
-      }),
-    TIMEOUT,
+      expect(message).toBe("src/acme.ts: expected local/acme-live-key, got []");
+    }),
   );
 });
 

@@ -8,24 +8,24 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-aho-corasick = "=1.1.5"
-anyhow = "=1.0.106"
-h56m-filter = { path = "../../../h56m-filter" }
-h56m-git = { path = "../../../h56m-git" }
-h56m-pattern = { path = "../../../h56m-pattern" }
-h56m-search = { path = "../../../h56m-search" }
-h56m-text = { path = "../../../h56m-text" }
-memchr = "=2.8.4"
-rayon = "=1.12.0"
-serde = { version = "=1.0.230", features = ["derive", "rc"] }
-serde_json = "=1.0.158"
+aho-corasick.workspace = true
+anyhow.workspace = true
+h56m-filter.workspace = true
+h56m-git.workspace = true
+h56m-pattern.workspace = true
+h56m-search.workspace = true
+h56m-text.workspace = true
+memchr.workspace = true
+rayon.workspace = true
+serde = { workspace = true, features = ["derive", "rc"] }
+serde_json.workspace = true
 sha2 = "=0.11.3"
-tracing = "=0.1.45"
+tracing.workspace = true
 
 [dev-dependencies]
-base64 = "=0.23.1"
-fastrand = "=2.5.0"
-tempfile = "=3.27.0"
+base64.workspace = true
+fastrand.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

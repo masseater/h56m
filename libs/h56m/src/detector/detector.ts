@@ -73,11 +73,8 @@ export const detectorOf = ({
   }).pipe(Effect.map(scannerOf));
 
 /** @hime5 h56m.detector.detector-config */
-interface DetectorConfig {
+interface DetectorConfig extends Omit<EngineConfig, "rules"> {
   readonly rules: readonly Chosen[];
-  readonly filter?: string;
-  readonly ignoredSecrets?: readonly string[];
-  readonly maxDecodeDepth?: number;
 }
 
 /** @internal */

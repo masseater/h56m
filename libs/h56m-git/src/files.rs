@@ -122,22 +122,31 @@ fn compare_index<'a>(
     let mut buffers = Vec::new();
     let mut trees = open(objects, trees, &mut buffers)?;
     let mut parents = Vec::new();
-    while let Some(&(path, blob)) = index.peek() {
+    while let Some(&(path, id)) = index.peek() {
         let Some(name) = path.strip_prefix(folder.as_bytes()) else {
             break;
         };
         if let Some(slash) = name.find_byte(b'/') {
             before(&mut trees, &name[..slash], true, &mut parents)?;
             let inner = path[..=folder.len() + slash].as_bstr();
-            compare_index(objects, &parents, inner, index, out)?;
+            if inner == path {
+                index.next();
+                let step = Step {
+                    before: std::mem::take(&mut parents),
+                    after: id,
+                };
+                compare(objects, &step, &mut path.to_vec(), out)?;
+            } else {
+                compare_index(objects, &parents, inner, index, out)?;
+            }
             continue;
         }
         index.next();
         before(&mut trees, name, false, &mut parents)?;
-        if !parents.contains(&blob) {
+        if !parents.contains(&id) {
             out.push(Version {
                 path: path.to_str_lossy().into_owned(),
-                blob,
+                blob: id,
                 parents: std::mem::take(&mut parents),
             });
         }
@@ -163,6 +172,8 @@ pub fn staged<'a>(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use gix::ObjectId;
     use gix::bstr::ByteSlice;
 
@@ -211,11 +222,40 @@ mod tests {
             .collect()
     }
 
-    fn index_of(files: &Files) -> Vec<(&gix::bstr::BStr, ObjectId)> {
+    type Index = BTreeMap<String, ObjectId>;
+
+    fn index_of(files: &Files) -> Index {
         let files = files.iter().filter(|(_, (mode, _))| *mode == FILE);
-        files
-            .map(|(path, (_, id))| (path.as_bytes().as_bstr(), *id))
-            .collect()
+        files.map(|(path, (_, id))| (path.clone(), *id)).collect()
+    }
+
+    fn sparse_index_of(rng: &mut Rng, objects: &Objects, files: &Files) -> Index {
+        let mut index = index_of(files);
+        for path in files.keys() {
+            if !index.contains_key(path) {
+                continue;
+            }
+            let slashes: Vec<(usize, &str)> = path.match_indices('/').collect();
+            let Some((slash, _)) = rng.choice(slashes).filter(|_| rng.usize(..3) == 0) else {
+                continue;
+            };
+            let folder = &path[..=slash];
+            let inner = files.iter().filter_map(|(path, file)| {
+                let path = path.strip_prefix(folder)?;
+                Some((path.to_owned(), *file))
+            });
+            let tree = objects.tree(&inner.collect());
+            index.retain(|path, _| !path.starts_with(folder));
+            index.insert(folder.to_owned(), tree);
+        }
+        index
+    }
+
+    fn compared_to_index(objects: &Objects, trees: &[ObjectId], index: &Index) -> Vec<Version> {
+        let entries = index
+            .iter()
+            .map(|(path, id)| (path.as_bytes().as_bstr(), *id));
+        staged(objects, trees, entries).unwrap()
     }
 
     #[test]
@@ -235,8 +275,12 @@ mod tests {
             parents.truncate(rng.usize(..4));
             let before: Vec<ObjectId> = parents.iter().map(|files| objects.tree(files)).collect();
             let expected = compared(&parents, &after);
-            let from_index = staged(&objects, &before, index_of(&after).into_iter()).unwrap();
+            let from_index = compared_to_index(&objects, &before, &index_of(&after));
             assert_eq!(from_index, expected);
+            let sparse = sparse_index_of(&mut rng, &objects, &after);
+            let mut from_sparse = compared_to_index(&objects, &before, &sparse);
+            from_sparse.sort_by(|left, right| left.path.cmp(&right.path));
+            assert_eq!(from_sparse, expected);
             let after = objects.tree(&after);
             let mut found = changed(&objects, &Step { before, after }).unwrap();
             found.sort_by(|left, right| left.path.cmp(&right.path));
@@ -273,7 +317,7 @@ mod tests {
         let tree = objects.tree(&head);
         let index: Files = [file("a/b/target.ts"), file("new/added.ts")].into();
         objects.opened();
-        let found = staged(&objects, &[tree], index_of(&index).into_iter()).unwrap();
+        let found = compared_to_index(&objects, &[tree], &index_of(&index));
         let paths: Vec<&str> = found.iter().map(|version| version.path.as_str()).collect();
         assert_eq!(paths, ["new/added.ts"]);
         assert_eq!(objects.opened().len(), 3);
