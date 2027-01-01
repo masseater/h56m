@@ -19,7 +19,6 @@ memchr.workspace = true
 rayon.workspace = true
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true
-sha2 = "=0.11.3"
 tracing.workspace = true
 
 [dev-dependencies]

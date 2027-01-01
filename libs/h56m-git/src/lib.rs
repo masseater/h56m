@@ -69,8 +69,8 @@ impl Addition<'_> {
     }
 
     #[must_use]
-    pub fn file(&self) -> &[u8] {
-        &self.added.text
+    pub fn blob(&self) -> String {
+        self.change.version.blob.to_string()
     }
 
     pub fn blocks(&self) -> impl Iterator<Item = (&[u8], usize)> {
@@ -267,7 +267,7 @@ impl Changes {
         let mut texts = self.each(paths, |addition| {
             Ok(ChangedText {
                 path: addition.path().to_owned(),
-                text: addition.file().to_str_lossy().into_owned(),
+                text: addition.added.text.to_str_lossy().into_owned(),
                 added: addition.added.lines(),
                 commit: addition.commit(),
             })
