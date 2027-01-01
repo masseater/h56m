@@ -1,8 +1,7 @@
 import { callAddon, exposes, loadAddon } from "@r_masseater/vpa-lintframe/addon";
 import { Effect, Schema } from "effect";
 
-import { failedWith } from "#/errors.ts";
-import type { H56mError } from "#/errors.ts";
+import { H56mError, failedWith } from "#/errors.ts";
 
 /** @hime5 h56m.native.engine-component */
 export interface EngineComponent {
@@ -91,12 +90,11 @@ interface Native {
 const isNative = exposes<Native>(["SecretDetector", "GitChanges", "startSpans", "takeSpans"]);
 
 /** @hime5 h56m.native.addon */
-const native: Effect.Effect<Native, H56mError> = loadAddon({
+const native = loadAddon<Native>({
   packageName: "@r_masseater/h56m",
   binary: "h56m",
   from: import.meta.url,
   isAddon: isNative,
-  failWith: failedWith,
 });
 
 /** @hime5 h56m.native.whole-repository */
@@ -113,7 +111,9 @@ export const callNative = <Answer>({
   files = WHOLE_REPOSITORY,
   call,
 }: Call<Answer>): Effect.Effect<Answer, H56mError> =>
-  callAddon({ addon: native, name, files, call, failWith: failedWith });
+  callAddon({ addon: native, name, files, call }).pipe(
+    Effect.mapError(({ message }) => H56mError.make({ message })),
+  );
 
 interface Question<Answer> extends Call<unknown> {
   readonly answer: Schema.Decoder<Answer>;

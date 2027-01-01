@@ -12,16 +12,24 @@ const H56M: ReturnType<typeof defineTool<"h56m", Frame["settings"]["Type"], unkn
   manifest,
   module: import.meta.url,
   settings: linter.settings,
+  takes: "pathspecs",
+  fixes: false,
   check: linter.check,
   rules: linter.rules,
   commands: {
     commits: {
-      description:
-        "Scans the lines that the commits of a range add, and their messages; the argument is a range such as origin/main..HEAD",
+      description: "Scans the lines that the commits of a range add, and their messages",
+      takes: {
+        name: "range",
+        description: "The commits to scan, such as origin/main..HEAD",
+      },
+      fixes: false,
       run: commitsCheck,
     },
     staged: {
       description: "Scans the lines that the staged changes add, for a pre-commit hook",
+      takes: "nothing",
+      fixes: false,
       run: stagedCheck,
     },
   },

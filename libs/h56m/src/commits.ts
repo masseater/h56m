@@ -1,4 +1,4 @@
-import { checksFailed, toolFailed } from "@r_masseater/vpa";
+import { toolFailed } from "@r_masseater/vpa";
 import {
   Array as Arr,
   Effect,
@@ -42,13 +42,12 @@ const inMessages = (
   Arr.match({
     onEmpty: () => Effect.succeed([]),
     onNonEmpty: (messages) =>
-      linter
-        .resolve({ root, settings: withoutOverrides(settings), file: "" })
-        .pipe(
-          Effect.flatMap((rules) =>
-            lintMessages(root, messages)({ ...plan, groups: [{ files: [], rules }] }),
-          ),
+      linter.resolve({ root, settings: withoutOverrides(settings), file: "" }).pipe(
+        Effect.flatMap((rules) =>
+          lintMessages(root, messages)({ ...plan, groups: [{ files: [], rules }] }),
         ),
+        Effect.map(({ findings }) => findings),
+      ),
   });
 
 const scanned = (
@@ -56,14 +55,14 @@ const scanned = (
   source: GitSource,
 ): Effect.Effect<Outcome, ToolError, ToolServices> =>
   Effect.gen(function* scan() {
-    const { key, root, settings } = context;
+    const { root, settings } = context;
     const changes = yield* changesOf({ root, source }).pipe(Effect.mapError(toolFailed("h56m")));
-    const plan = yield* linter.plan({ key, root, settings, files: changes.paths });
+    const plan = yield* linter.plan({ root, settings, files: changes.paths });
     const added = yield* lintAdded(root, changes)(plan);
     const messages = yield* changes.messages.pipe(Effect.mapError(toolFailed("h56m")));
     const said = yield* inMessages(context, plan)(messages);
     return {
-      findings: Arr.sort([...added, ...said], byPlace),
+      findings: Arr.sort([...added.findings, ...said], byPlace),
       rules: plan.rules,
       commits: Option.getOrUndefined(changes.commits),
     };
@@ -72,15 +71,12 @@ const scanned = (
 /** @internal */
 export const commitsCheck = (
   context: ToolContext<H56mSettings>,
-): Effect.Effect<Outcome, ToolError, ToolServices> =>
-  sourceOf(context.arguments).pipe(Effect.flatMap((source) => scanned(context, source)));
+): Effect.Effect<Outcome, ToolError, ToolServices> => {
+  const [range = ""] = context.arguments;
+  return sourceOf(range).pipe(Effect.flatMap((source) => scanned(context, source)));
+};
 
 /** @internal */
 export const stagedCheck = (
   context: ToolContext<H56mSettings>,
-): Effect.Effect<Outcome, ToolError, ToolServices> =>
-  Arr.match(context.arguments, {
-    onEmpty: () => scanned(context, { type: "staged" }),
-    onNonEmpty: (given) =>
-      Effect.fail(checksFailed(`h56m staged takes no argument, not ${Arr.join(given, " ")}`)),
-  });
+): Effect.Effect<Outcome, ToolError, ToolServices> => scanned(context, { type: "staged" });

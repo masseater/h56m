@@ -8,6 +8,12 @@ import type { Finding, ToolError, ToolServices } from "#/tool.ts";
 /** @internal */
 export type NativeChecks = Parameters<ReturnType<typeof checkNative>>[0];
 
+/** @hime5 h56m.place.native-found */
+interface NativeFound {
+  readonly findings: readonly Finding[];
+  readonly reads?: Readonly<Record<string, readonly string[]>>;
+}
+
 /**
  * @hime5 h56m.place.place
  * @internal
@@ -20,5 +26,5 @@ export interface Place {
   readonly native: (
     rules: NativeChecks,
     paths: readonly string[],
-  ) => Effect.Effect<readonly Finding[], ToolError, ToolServices>;
+  ) => Effect.Effect<NativeFound, ToolError, ToolServices>;
 }
