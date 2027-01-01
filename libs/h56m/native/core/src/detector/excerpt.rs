@@ -5,7 +5,7 @@ use aho_corasick::{AhoCorasick, AhoCorasickKind};
 use anyhow::Result;
 use memchr::memmem;
 
-use super::hits::Hit;
+use super::hits::{Hit, attached};
 use h56m_text::{line_end, line_start};
 
 const MASK: &str = "*";
@@ -43,7 +43,8 @@ pub struct Excerpts<'a> {
 }
 
 impl<'a> Excerpts<'a> {
-    pub fn new(text: &'a [u8], hits: &[&Hit]) -> Result<Self> {
+    pub fn new(text: &'a [u8], hits: &[Hit]) -> Result<Self> {
+        let hits: Vec<&Hit> = hits.iter().chain(attached(hits)).collect();
         let mut secrets: Vec<&[u8]> = hits.iter().map(|hit| &*hit.secret).collect();
         secrets.sort_unstable();
         secrets.dedup();

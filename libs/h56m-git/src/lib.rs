@@ -166,7 +166,7 @@ fn staged(repository: &Repository) -> Result<Vec<Change>> {
         .into_iter()
         .map(|parent| Ok(repository.find_commit(parent)?.tree_id()?.detach()))
         .collect::<Result<Vec<_>>>()?;
-    let index = repository.open_index()?;
+    let index = repository.index_or_empty()?;
     let entries = index
         .entries()
         .iter()
@@ -377,6 +377,13 @@ mod tests {
         std::fs::write(root.join("staged.ts"), format!("const s = \"{MARK}\";\n")).unwrap();
         git(root, &["add", "staged.ts"]);
         assert_eq!(staged_paths(root), ["staged.ts"]);
+    }
+
+    #[test]
+    fn a_repository_without_an_index_has_nothing_staged() {
+        let directory = tempfile::tempdir().unwrap();
+        git(directory.path(), &["init", "-q"]);
+        assert_eq!(staged_paths(directory.path()), Vec::<String>::new());
     }
 
     fn commit(root: &Path, name: &str, text: &str) -> String {
@@ -655,6 +662,7 @@ mod tests {
         commit(root, "a.ts", "a\nb\nc\n");
         let head = commit(root, "a.ts", "a\nnew\nb\nc\nlast");
         commit(root, "old.ts", "");
+        commit(root, "empty.ts", "");
         let changes = Changes::read(root, &history(Some(format!("{head}~1")))).unwrap();
         assert_ne!(base, head);
         assert_eq!(
@@ -669,6 +677,7 @@ mod tests {
             }]
         );
         assert_eq!(changes.texts(&["old.ts"].into()).unwrap(), []);
-        assert_eq!(changes.commits(), Some(2));
+        assert_eq!(changes.texts(&["empty.ts"].into()).unwrap(), []);
+        assert_eq!(changes.commits(), Some(3));
     }
 }

@@ -201,15 +201,20 @@ impl Automaton {
     pub fn matches(&self, text: &[u8], starts: &[usize]) -> Vec<(usize, usize)> {
         let mut cache = self.caches.get();
         let mut next = 0;
-        let mut found = Vec::new();
+        let mut found: Vec<(usize, usize)> = Vec::new();
         for start in starts {
             if *start < next {
                 continue;
             }
             let input = Input::new(text).range(*start..).anchored(Anchored::Yes);
             if let Ok(Some(end)) = self.dfa.try_search_fwd(&mut cache, &input) {
-                next = end.offset().max(start + 1);
-                found.push((*start, end.offset()));
+                let end = end.offset();
+                let is_at_the_last =
+                    end == *start && found.last().is_some_and(|last| last.1 == end);
+                if !is_at_the_last {
+                    next = end.max(start + 1);
+                    found.push((*start, end));
+                }
             }
         }
         found
