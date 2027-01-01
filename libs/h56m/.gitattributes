@@ -1,2 +1,2 @@
-src/fixtures/** linguist-vendored
+src/detector/fixtures/** linguist-vendored
 src/presets/fixtures/** linguist-vendored

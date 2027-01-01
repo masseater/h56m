@@ -1,38 +1,7 @@
 import { Array as Arr, Struct, pipe } from "effect";
 
+import type { EngineComponent, EngineRule } from "#/native.ts";
 import type { Component, H56mRule } from "#/rule.ts";
-
-/** @hime5 h56m.engine.engine-component */
-export interface EngineComponent {
-  readonly id: string;
-  readonly within: string;
-  readonly optional: boolean;
-}
-
-/** @hime5 h56m.engine.engine-rule */
-export interface EngineRule {
-  readonly id: string;
-  readonly description: string;
-  readonly regex: string;
-  readonly path: string;
-  readonly keywords: readonly string[];
-  readonly prefilter?: string;
-  readonly filter: string;
-  readonly skipReport: boolean;
-  readonly specificity: number;
-  readonly valueGroup: number;
-  readonly confidence: string;
-  readonly components: readonly EngineComponent[];
-}
-
-/** @hime5 h56m.engine.engine-config */
-export interface EngineConfig {
-  readonly rules: readonly EngineRule[];
-  readonly prefilter?: string;
-  readonly filter?: string;
-  readonly maxDecodeDepth?: number;
-  readonly ignoredSecrets?: readonly string[];
-}
 
 /** @hime5 h56m.engine.chosen */
 export interface Chosen {

@@ -2,7 +2,9 @@ import { checkNative } from "@r_masseater/vpa-lintframe/addon";
 import { Array as Arr, Effect, FileSystem, Option, Path } from "effect";
 import type { PlatformError } from "effect";
 
-import type { Place } from "#/lint.ts";
+import { lintAt } from "./lint.ts";
+import type { Lint } from "./lint.ts";
+import type { Place } from "./place.ts";
 
 /** @hime5 h56m.files.read-file */
 interface ReadFile {
@@ -39,8 +41,7 @@ const readIn =
       return [{ path, text: new TextDecoder().decode(bytes) }];
     });
 
-/** @internal */
-export const filesIn = (root: string): Place => ({
+const filesIn = (root: string): Place => ({
   secrets: (detector, paths) => detector.scanFiles({ root, paths }),
   native: (rules, paths) =>
     Effect.forEach(paths, readIn(root), { concurrency: 1 }).pipe(
@@ -48,3 +49,6 @@ export const filesIn = (root: string): Place => ({
       Effect.flatMap((files) => checkNative({ root, files, read: {} })(rules)),
     ),
 });
+
+/** @internal */
+export const lintFiles: Lint = (call) => lintAt(filesIn(call.root))(call);

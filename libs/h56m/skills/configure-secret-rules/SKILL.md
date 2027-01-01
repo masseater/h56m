@@ -215,6 +215,6 @@ To run such scans from code, read <skill:@r_masseater/h56m#scan-for-secrets>. To
 
 - [the rule and the settings types](../../src/rule.ts)
 - [the settings of the key](../../src/settings.ts)
-- [how data rules reach the engine](../../src/engine.ts)
+- [how data rules reach the engine](../../src/detector/engine.ts)
 - [loading and checking the rules](../../native/core/src/detector/config.rs)
 - [ignored digests](../../native/core/src/detector/mod.rs)

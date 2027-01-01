@@ -130,8 +130,8 @@ To tune which rules run, ignore a known value or exclude paths, read <skill:@r_m
 
 ## 出典
 
-- [makeDetector, chosenIn and scanText](../../src/detector.ts)
-- [what a finding holds](../../src/finding.ts)
-- [the tests of the detector](../../src/detector.boundary.test.ts)
+- [makeDetector, chosenIn and scanText](../../src/detector/detector.ts)
+- [what a finding holds](../../src/detector/finding.ts)
+- [the tests of the detector](../../src/detector/detector.boundary.test.ts)
 - [the commits and staged commands](../../src/commits.ts)
-- [how a range is read](../../src/range.ts)
+- [how a range is read](../../src/changes/range.ts)

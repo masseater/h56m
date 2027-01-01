@@ -1,5 +1,4 @@
 import { checksFailed, toolFailed } from "@r_masseater/vpa";
-import type { mergeOutcomes, defineTool, installAll } from "@r_masseater/vpa";
 import {
   Array as Arr,
   Effect,
@@ -11,29 +10,12 @@ import {
   pipe,
 } from "effect";
 
-import { addedIn } from "#/added.ts";
-import { changesOf, messagesOf } from "#/changes.ts";
-import type { Message } from "#/changes.ts";
-import type { GitSource } from "#/finding.ts";
-import { lintAt } from "#/lint.ts";
+import { changesOf, sourceOf } from "#/changes/index.ts";
+import type { GitSource, Message } from "#/changes/index.ts";
+import { lintAdded, lintMessages } from "#/lint/index.ts";
 import { linter } from "#/linter.ts";
-import { messagesIn } from "#/messages.ts";
-import { sourceOf } from "#/range.ts";
 import type { H56mSettings } from "#/settings.ts";
-
-type Outcome = ReturnType<typeof mergeOutcomes>;
-
-type Finding = Outcome["findings"][number];
-
-type ToolContext<Given> = Parameters<
-  NonNullable<Parameters<typeof defineTool<string, Given, unknown>>[0]["check"]>
->[0];
-
-type ToolError = Effect.Error<typeof installAll>;
-
-type ToolServices = Effect.Services<
-  ReturnType<NonNullable<Parameters<typeof defineTool>[0]["check"]>>
->;
+import type { Finding, Outcome, ToolContext, ToolError, ToolServices } from "#/tool.ts";
 
 /** @hime5 h56m.commits.no-position */
 const NO_POSITION = 0;
@@ -46,7 +28,7 @@ const byPlace: Order.Order<Finding> = Order.combineAll([
   Order.mapInput(Str.Order, ({ rule }: Finding) => rule),
 ]);
 
-type Plan = Parameters<ReturnType<typeof lintAt>>[0];
+type Plan = Effect.Success<ReturnType<typeof linter.plan>>;
 
 const withoutOverrides = (settings: H56mSettings): H56mSettings => ({
   ...Struct.omit(settings, ["overrides"]),
@@ -64,7 +46,7 @@ const inMessages = (
         .resolve({ root, settings: withoutOverrides(settings), file: "" })
         .pipe(
           Effect.flatMap((rules) =>
-            lintAt(messagesIn(root, messages))({ ...plan, groups: [{ files: [], rules }] }),
+            lintMessages(root, messages)({ ...plan, groups: [{ files: [], rules }] }),
           ),
         ),
   });
@@ -76,14 +58,14 @@ const scanned = (
   Effect.gen(function* scan() {
     const { key, root, settings } = context;
     const changes = yield* changesOf({ root, source }).pipe(Effect.mapError(toolFailed("h56m")));
-    const plan = yield* linter.plan({ key, root, settings, files: changes.paths() });
-    const added = yield* lintAt(addedIn(root, changes))(plan);
-    const messages = yield* messagesOf(changes).pipe(Effect.mapError(toolFailed("h56m")));
+    const plan = yield* linter.plan({ key, root, settings, files: changes.paths });
+    const added = yield* lintAdded(root, changes)(plan);
+    const messages = yield* changes.messages.pipe(Effect.mapError(toolFailed("h56m")));
     const said = yield* inMessages(context, plan)(messages);
     return {
       findings: Arr.sort([...added, ...said], byPlace),
       rules: plan.rules,
-      commits: Option.getOrUndefined(Option.fromNullOr(changes.commits())),
+      commits: Option.getOrUndefined(changes.commits),
     };
   });
 

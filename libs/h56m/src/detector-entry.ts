@@ -1,1 +1,1 @@
-export { chosenIn, makeDetector } from "#/detector.ts";
+export { chosenIn, makeDetector } from "#/detector/index.ts";

@@ -1,17 +1,19 @@
 import { checkNative } from "@r_masseater/vpa-lintframe/addon";
 import { Array as Arr, Effect, Struct } from "effect";
 
-import type { Message } from "#/changes.ts";
-import { shortCommit } from "#/lint.ts";
-import type { Place } from "#/lint.ts";
+import type { Message } from "#/changes/index.ts";
+
+import { shortCommit } from "./commit.ts";
+import { lintAt } from "./lint.ts";
+import type { Lint } from "./lint.ts";
+import type { Place } from "./place.ts";
 
 /** @hime5 h56m.messages.no-path */
 const NO_PATH = "";
 
 const placeOf = ({ commit }: Message): string => `コミット ${shortCommit(commit)} の文`;
 
-/** @internal */
-export const messagesIn = (root: string, messages: readonly Message[]): Place => ({
+const messagesIn = (root: string, messages: readonly Message[]): Place => ({
   secrets: (detector) =>
     Effect.forEach(
       messages,
@@ -34,3 +36,7 @@ export const messagesIn = (root: string, messages: readonly Message[]): Place =>
       { concurrency: 1 },
     ).pipe(Effect.map(Arr.flatten)),
 });
+
+/** @internal */
+export const lintMessages = (root: string, messages: readonly Message[]): Lint =>
+  lintAt(messagesIn(root, messages));
