@@ -1,6 +1,6 @@
 # Secret Scanner
 
-![Logo](logo.svg)
+![Logo](.github/logo.svg)
 
 A scanner that finds leaked tokens and keys in the files and the commits of a [Vite+](https://viteplus.dev) repository. It runs as a task of `vite.config.ts` with its rules in the same file, and its engine runs natively, so one `vp run verify` blocks a push that adds a secret.
 
