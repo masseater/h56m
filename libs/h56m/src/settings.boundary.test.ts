@@ -273,29 +273,27 @@ const gitIn = (
 ): Effect.Effect<string, never, FixtureServices> =>
   run("git", [...IDENTITY, ...args], { cwd: root }).pipe(Effect.orDie);
 
-const writeFiles = (root: string, files: Files): Effect.Effect<void, never, FixtureServices> =>
-  Effect.gen(function* write() {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    yield* Effect.forEach(
-      Rec.toEntries(files),
-      ([file, text]) => {
-        const target = path.join(root, file);
-        return fs
-          .makeDirectory(path.dirname(target), { recursive: true })
-          .pipe(Effect.andThen(fs.writeFileString(target, text)));
-      },
-      { concurrency: 1, discard: true },
-    );
-  }).pipe(Effect.orDie);
+const writeFiles = Effect.fn(function* writeFiles(root: string, files: Files) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* Effect.forEach(
+    Rec.toEntries(files),
+    ([file, text]) => {
+      const target = path.join(root, file);
+      return fs
+        .makeDirectory(path.dirname(target), { recursive: true })
+        .pipe(Effect.andThen(fs.writeFileString(target, text)));
+    },
+    { concurrency: 1, discard: true },
+  );
+}, Effect.orDie);
 
-const commitFiles = (root: string, files: Files): Effect.Effect<string, never, FixtureServices> =>
-  Effect.gen(function* commit() {
-    yield* writeFiles(root, files);
-    yield* gitIn(root, ["add", "-A"]);
-    yield* gitIn(root, ["commit", "-q", "--allow-empty", "-m", "a commit"]);
-    return yield* gitIn(root, ["rev-parse", "HEAD"]);
-  });
+const commitFiles = Effect.fn(function* commitFiles(root: string, files: Files) {
+  yield* writeFiles(root, files);
+  yield* gitIn(root, ["add", "-A"]);
+  yield* gitIn(root, ["commit", "-q", "--allow-empty", "-m", "a commit"]);
+  return yield* gitIn(root, ["rev-parse", "HEAD"]);
+});
 
 class Fixture extends Context.Service<Fixture, { readonly root: string; readonly range: string }>()(
   "@r_masseater/h56m/settings.boundary.test/Fixture",
@@ -322,25 +320,24 @@ const fixtureLayer = Layer.effect(
   }),
 ).pipe(Layer.provideMerge(nodeServicesLayer));
 
-const agrees = (given: Layers): Effect.Effect<void, ToolError, Fixture | FixtureServices> =>
-  Effect.gen(function* agree() {
-    const { root, range } = yield* Fixture;
-    const context = { key: "h56m", root, configFiles: [], settings: settingsOf(given) };
-    const files = yield* answerOf(linter.check({ ...context, arguments: [] }));
-    const again = yield* answerOf(linter.check({ ...context, arguments: [] }));
-    const commits = yield* answerOf(commitsCheck({ ...context, arguments: [range] }));
-    const staged = yield* answerOf(stagedCheck({ ...context, arguments: [] }));
-    const isRefused = pipe(files, Arr.some(Str.startsWith(IDLE)));
-    const expected = Bool.match(isRefused, {
-      onFalse: () => expectedOf(given),
-      onTrue: () => files,
-    });
-
-    deepStrictEqual(
-      { files, again, commits, staged },
-      { files: expected, again: expected, commits: expected, staged: expected },
-    );
+const agrees = Effect.fn(function* agrees(given: Layers) {
+  const { root, range } = yield* Fixture;
+  const context = { key: "h56m", root, configFiles: [], settings: settingsOf(given) };
+  const files = yield* answerOf(linter.check({ ...context, arguments: [] }));
+  const again = yield* answerOf(linter.check({ ...context, arguments: [] }));
+  const commits = yield* answerOf(commitsCheck({ ...context, arguments: [range] }));
+  const staged = yield* answerOf(stagedCheck({ ...context, arguments: [] }));
+  const isRefused = pipe(files, Arr.some(Str.startsWith(IDLE)));
+  const expected = Bool.match(isRefused, {
+    onFalse: () => expectedOf(given),
+    onTrue: () => files,
   });
+
+  deepStrictEqual(
+    { files, again, commits, staged },
+    { files: expected, again: expected, commits: expected, staged: expected },
+  );
+});
 
 layer(fixtureLayer)("h56m, h56m commits and h56m staged", (it) => {
   it.effect.prop(

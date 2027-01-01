@@ -50,23 +50,22 @@ const inMessages = (
       ),
   });
 
-const scanned = (
+const scanned = Effect.fnUntraced(function* scanned(
   context: ToolContext<H56mSettings>,
   source: GitSource,
-): Effect.Effect<Outcome, ToolError, ToolServices> =>
-  Effect.gen(function* scan() {
-    const { root, settings } = context;
-    const changes = yield* changesOf({ root, source }).pipe(Effect.mapError(toolFailed("h56m")));
-    const plan = yield* linter.plan({ root, settings, files: changes.paths });
-    const added = yield* lintAdded(root, changes)(plan);
-    const messages = yield* changes.messages.pipe(Effect.mapError(toolFailed("h56m")));
-    const said = yield* inMessages(context, plan)(messages);
-    return {
-      findings: Arr.sort([...added.findings, ...said], byPlace),
-      rules: plan.rules,
-      commits: Option.getOrUndefined(changes.commits),
-    };
-  });
+) {
+  const { root, settings } = context;
+  const changes = yield* changesOf({ root, source }).pipe(Effect.mapError(toolFailed("h56m")));
+  const plan = yield* linter.plan({ root, settings, files: changes.paths });
+  const added = yield* lintAdded(root, changes)(plan);
+  const messages = yield* changes.messages.pipe(Effect.mapError(toolFailed("h56m")));
+  const said = yield* inMessages(context, plan)(messages);
+  return {
+    findings: Arr.sort([...added.findings, ...said], byPlace),
+    rules: plan.rules,
+    commits: Option.getOrUndefined(changes.commits),
+  };
+});
 
 /** @internal */
 export const commitsCheck = (

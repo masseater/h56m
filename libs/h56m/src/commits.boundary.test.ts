@@ -18,7 +18,7 @@ import { definePlugin, defineRule, nativePlugin } from "./index.ts";
 import { linter } from "./linter.ts";
 import { IDENTITY, LEAK, TOKEN } from "./repository.test.fixture.ts";
 import type { Files, FixtureServices } from "./repository.test.fixture.ts";
-import type { Outcome, ToolError } from "./tool.ts";
+import type { Outcome } from "./tool.ts";
 
 type H56mSettings = (typeof linter)["settings"]["Type"];
 
@@ -191,21 +191,20 @@ const gitIn = (
 ): Effect.Effect<string, never, FixtureServices> =>
   run("git", [...IDENTITY, ...args], { cwd: root }).pipe(Effect.orDie);
 
-const writeFiles = (root: string, files: Files): Effect.Effect<void, never, FixtureServices> =>
-  Effect.gen(function* write() {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    yield* Effect.forEach(
-      Rec.toEntries(files),
-      ([file, text]) => {
-        const target = path.join(root, file);
-        return fs
-          .makeDirectory(path.dirname(target), { recursive: true })
-          .pipe(Effect.andThen(fs.writeFileString(target, text)));
-      },
-      { concurrency: 1, discard: true },
-    );
-  }).pipe(Effect.orDie);
+const writeFiles = Effect.fn(function* writeFiles(root: string, files: Files) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* Effect.forEach(
+    Rec.toEntries(files),
+    ([file, text]) => {
+      const target = path.join(root, file);
+      return fs
+        .makeDirectory(path.dirname(target), { recursive: true })
+        .pipe(Effect.andThen(fs.writeFileString(target, text)));
+    },
+    { concurrency: 1, discard: true },
+  );
+}, Effect.orDie);
 
 const emptyDirectory: Effect.Effect<string, never, FixtureServices> = Effect.gen(
   function* directory() {
@@ -214,21 +213,19 @@ const emptyDirectory: Effect.Effect<string, never, FixtureServices> = Effect.gen
   },
 ).pipe(Effect.orDie);
 
-const repository = (files: Files): Effect.Effect<string, never, FixtureServices> =>
-  Effect.gen(function* create() {
-    const root = yield* emptyDirectory;
-    yield* writeFiles(root, files);
-    yield* gitIn(root, ["init", "-q", "-b", "main"]);
-    return root;
-  });
+const repository = Effect.fn(function* repository(files: Files) {
+  const root = yield* emptyDirectory;
+  yield* writeFiles(root, files);
+  yield* gitIn(root, ["init", "-q", "-b", "main"]);
+  return root;
+});
 
-const commitFiles = (root: string, files: Files): Effect.Effect<string, never, FixtureServices> =>
-  Effect.gen(function* commit() {
-    yield* writeFiles(root, files);
-    yield* gitIn(root, ["add", "-A"]);
-    yield* gitIn(root, ["commit", "-q", "--allow-empty", "-m", "a commit"]);
-    return yield* gitIn(root, ["rev-parse", "HEAD"]);
-  });
+const commitFiles = Effect.fn(function* commitFiles(root: string, files: Files) {
+  yield* writeFiles(root, files);
+  yield* gitIn(root, ["add", "-A"]);
+  yield* gitIn(root, ["commit", "-q", "--allow-empty", "-m", "a commit"]);
+  return yield* gitIn(root, ["rev-parse", "HEAD"]);
+});
 
 const contextOf = (
   root: string,
@@ -249,28 +246,27 @@ const linesOf = (outcome: Outcome): readonly string[] =>
     Arr.sortBy(Str.Order),
   );
 
-const agrees = ({ settings, expected }: Case): Effect.Effect<void, ToolError, FixtureServices> =>
-  Effect.gen(function* agree() {
-    const root = yield* repository({ ".gitignore": "node_modules\n" });
-    const base = yield* commitFiles(root, {});
-    const added = yield* commitFiles(root, FILES);
-    const files = yield* linter.check(contextOf(root, settings));
-    const repeated = yield* linter.check(contextOf(root, settings));
-    const commits = yield* commitsCheck(contextOf(root, settings, [`${base}..${added}`]));
-    yield* gitIn(root, ["reset", "-q", "--soft", base]);
-    const staged = yield* stagedCheck(contextOf(root, settings));
+const agrees = Effect.fn(function* agrees({ settings, expected }: Case) {
+  const root = yield* repository({ ".gitignore": "node_modules\n" });
+  const base = yield* commitFiles(root, {});
+  const added = yield* commitFiles(root, FILES);
+  const files = yield* linter.check(contextOf(root, settings));
+  const repeated = yield* linter.check(contextOf(root, settings));
+  const commits = yield* commitsCheck(contextOf(root, settings, [`${base}..${added}`]));
+  yield* gitIn(root, ["reset", "-q", "--soft", base]);
+  const staged = yield* stagedCheck(contextOf(root, settings));
 
-    deepStrictEqual(
-      {
-        files: linesOf(files),
-        repeated: linesOf(repeated),
-        commits: linesOf(commits),
-        staged: linesOf(staged),
-      },
-      { files: expected, repeated: expected, commits: expected, staged: expected },
-    );
-    deepStrictEqual(commits.commits, ONE);
-  });
+  deepStrictEqual(
+    {
+      files: linesOf(files),
+      repeated: linesOf(repeated),
+      commits: linesOf(commits),
+      staged: linesOf(staged),
+    },
+    { files: expected, repeated: expected, commits: expected, staged: expected },
+  );
+  deepStrictEqual(commits.commits, ONE);
+});
 
 /** @hime5 h56m.test.commits.range */
 interface Range {
@@ -450,20 +446,19 @@ const LOST: readonly Lost[] = [
   { name: "a file", revision: "HEAD:three.ts" },
 ];
 
-const failsWithout = ({ revision }: Lost): Effect.Effect<void, Outcome, FixtureServices> =>
-  Effect.gen(function* fails() {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* threeCommits;
-    const id = yield* gitIn(root, ["rev-parse", revision]);
-    const [directory, name] = [Str.takeLeft(TWO)(id), Str.slice(TWO)(id)];
-    yield* fs.remove(path.join(root, ".git/objects", directory, name)).pipe(Effect.orDie);
-    const failure = yield* commitsCheck(contextOf(root, SETTINGS, ["HEAD~2..HEAD"])).pipe(
-      Effect.flip,
-    );
+const failsWithout = Effect.fn(function* failsWithout({ revision }: Lost) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* threeCommits;
+  const id = yield* gitIn(root, ["rev-parse", revision]);
+  const [directory, name] = [Str.takeLeft(TWO)(id), Str.slice(TWO)(id)];
+  yield* fs.remove(path.join(root, ".git/objects", directory, name)).pipe(Effect.orDie);
+  const failure = yield* commitsCheck(contextOf(root, SETTINGS, ["HEAD~2..HEAD"])).pipe(
+    Effect.flip,
+  );
 
-    assertTrue(Str.includes(id)(failure.message), failure.message);
-  });
+  assertTrue(Str.includes(id)(failure.message), failure.message);
+});
 
 /** @hime5 h56m.test.commits.fails-on-a-broken-branch */
 const failsOnABrokenBranch = Effect.gen(function* failsOnABrokenBranch() {
@@ -575,41 +570,32 @@ const MESSAGES: readonly Message[] = [
 
 const placeOf = (commit: string): string => `コミット ${Str.takeLeft(TWELVE)(commit)} の文`;
 
-const commitSaying = (
-  root: string,
-  message: string,
-): Effect.Effect<string, never, FixtureServices> =>
-  Effect.gen(function* commit() {
-    yield* gitIn(root, ["commit", "-q", "--allow-empty", "-m", message]);
-    return yield* gitIn(root, ["rev-parse", "HEAD"]);
-  });
+const commitSaying = Effect.fn(function* commitSaying(root: string, message: string) {
+  yield* gitIn(root, ["commit", "-q", "--allow-empty", "-m", message]);
+  return yield* gitIn(root, ["rev-parse", "HEAD"]);
+});
 
-const readsMessage = ({
-  message,
-  settings,
-  expected,
-}: Message): Effect.Effect<void, ToolError, FixtureServices> =>
-  Effect.gen(function* reads() {
-    const root = yield* repository({ "kept.ts": "export {};\n" });
-    const commit = yield* commitSaying(root, message);
-    const outcome = yield* commitsCheck(contextOf(root, settings, ["HEAD"]));
-    const found = pipe(
-      outcome.findings,
-      Arr.map(({ file, line, column, rule }) => {
-        const place = pipe([file, line, column], Arr.filter(Predicate.isNotUndefined));
-        return `${pipe(place, Arr.map(String), Arr.join(":"))} ${rule}`;
-      }),
-    );
+const readsMessage = Effect.fn(function* readsMessage({ message, settings, expected }: Message) {
+  const root = yield* repository({ "kept.ts": "export {};\n" });
+  const commit = yield* commitSaying(root, message);
+  const outcome = yield* commitsCheck(contextOf(root, settings, ["HEAD"]));
+  const found = pipe(
+    outcome.findings,
+    Arr.map(({ file, line, column, rule }) => {
+      const place = pipe([file, line, column], Arr.filter(Predicate.isNotUndefined));
+      return `${pipe(place, Arr.map(String), Arr.join(":"))} ${rule}`;
+    }),
+  );
 
-    deepStrictEqual(
-      found,
-      pipe(
-        expected,
-        Arr.map((place) => `${placeOf(commit)}:${place}`),
-      ),
-    );
-    deepStrictEqual(outcome.commits, ONE);
-  });
+  deepStrictEqual(
+    found,
+    pipe(
+      expected,
+      Arr.map((place) => `${placeOf(commit)}:${place}`),
+    ),
+  );
+  deepStrictEqual(outcome.commits, ONE);
+});
 
 /** @hime5 h56m.test.commits.merged-topic */
 const mergedTopic = Effect.gen(function* mergedTopic() {
