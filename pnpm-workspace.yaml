@@ -14,7 +14,7 @@ catalog:
   "@effect/platform-node": 4.2.3
   "@effect/platform-node-shared": 4.2.3
   "@effect/vitest": 4.2.3
-  "@r_masseater/msch": 0.216.16
+  "@r_masseater/msch": 0.217.0
   "@r_masseater/glossary": 0.2.3
   "@r_masseater/node-repo": 0.21.3
   "@r_masseater/quinvaro": 0.5.5
@@ -29,8 +29,8 @@ catalogs:
   stack:
     "@effect/tsgo": 0.81.1
     effect: 4.2.3
-    fallow: 4.1.0
-    fallow-type-aware: 4.1.0
+    fallow: 4.2.0
+    fallow-type-aware: 4.2.0
     tsrs: 7.1.0
     typescript: 7.1.2
     vite-plus: 1.12.0
