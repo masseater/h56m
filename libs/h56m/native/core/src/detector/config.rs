@@ -211,13 +211,7 @@ impl Config {
     pub fn read(value: &Value) -> Result<Self> {
         let raw = object(value).context("invalid h56m config")?;
         let raw = resolve(raw, 0)?;
-        let rules = raw.rules.into_iter().map(|rule| {
-            let keywords = rule.keywords.iter().map(|word| word.to_lowercase());
-            Arc::new(RuleConfig {
-                keywords: keywords.collect(),
-                ..rule
-            })
-        });
+        let rules = raw.rules.into_iter().map(Arc::new);
         Ok(Self {
             prefilter: raw.prefilter,
             filter: raw.filter,

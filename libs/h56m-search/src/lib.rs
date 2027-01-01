@@ -136,6 +136,7 @@ impl Rule {
 pub struct Search {
     rules: Vec<Rule>,
     keywords: Keywords,
+    is_ascii: bool,
     longest: usize,
     markers: Vec<Vec<Marker>>,
     always: Vec<usize>,
@@ -157,6 +158,25 @@ fn by_chunk<T: Send>(
     } else {
         (0..count).map(read).collect()
     }
+}
+
+fn lowered(text: &[u8]) -> Vec<u8> {
+    let mut lowered = text.to_ascii_lowercase();
+    let mut at = 0;
+    for part in text.utf8_chunks() {
+        for letter in part.valid().chars() {
+            let place = at..at + letter.len_utf8();
+            at = place.end;
+            let mut lower = letter.to_lowercase();
+            if let (Some(lower), None) = (lower.next(), lower.next())
+                && lower.len_utf8() == place.len()
+            {
+                lower.encode_utf8(&mut lowered[place]);
+            }
+        }
+        at += part.invalid().len();
+    }
+    lowered
 }
 
 fn folded_in(at: usize, chunk: &[u8]) -> Vec<usize> {
@@ -353,6 +373,10 @@ impl Search {
                 regex,
                 is_reported,
             } = wanted;
+            let keywords: Vec<String> = keywords
+                .iter()
+                .map(|word| String::from_utf8_lossy(&lowered(word.as_bytes())).into_owned())
+                .collect();
             if is_reported {
                 if keywords.iter().any(String::is_empty) || keywords.is_empty() {
                     always.push(rule);
@@ -378,6 +402,7 @@ impl Search {
         let count = rules.len();
         Ok(Self {
             rules,
+            is_ascii: words.iter().all(|word| word.is_ascii()),
             longest: words.iter().map(String::len).max().unwrap_or(0),
             keywords: Keywords::new(words)?,
             markers,
@@ -412,7 +437,12 @@ impl Search {
     fn words(&self, text: &[u8]) -> Vec<(usize, usize)> {
         let read = |offset: usize, chunk: &[u8]| {
             let mut found = Vec::new();
-            self.keywords.each(&chunk.to_ascii_lowercase(), |word, at| {
+            let chunk = if self.is_ascii {
+                chunk.to_ascii_lowercase()
+            } else {
+                lowered(chunk)
+            };
+            self.keywords.each(&chunk, |word, at| {
                 if at < CHUNK {
                     found.push((word, offset + at));
                 }
@@ -561,14 +591,11 @@ mod tests {
     }
 
     fn plain(regex: &Regex, text: &[u8]) -> Vec<Range> {
-        let mut next = 0;
-        let mut found = Vec::new();
-        while let Some(one) = regex.find_at(text, next) {
-            let (start, end) = (one.start(), one.end());
-            found.push(Range { start, end });
-            next = end.max(start + 1);
-        }
-        found
+        let found = regex.find_iter(text).map(|one| Range {
+            start: one.start(),
+            end: one.end(),
+        });
+        found.collect()
     }
 
     struct Everywhere;
@@ -643,6 +670,25 @@ mod tests {
             }
         }
         assert!(kinds.iter().all(|matched| *matched > 50), "{kinds:?}");
+    }
+
+    #[test]
+    fn a_keyword_matches_in_any_case() {
+        for (pattern, word, text) in [
+            ("Пароль=[0-9]", "Пароль", "Пароль=1"),
+            ("(?i)пароль=[0-9]", "пароль", "é ПАРОЛЬ=1"),
+            ("(?i)é(?:key|ß)=[0-9]", "ÉKey", "x ékEY=1"),
+            ("İd=[0-9]", "İD", "İd=1"),
+            ("AKIA[0-9]", "AKIA", "AKIA1"),
+        ] {
+            let alone = Alone::new(pattern, &[word]);
+            let expected = plain(&Regex::new(pattern).unwrap(), text.as_bytes());
+            assert_eq!(expected.len(), 1, "{pattern}");
+            assert_eq!(alone.found(text), expected, "{pattern}");
+            let far = format!("{}{text}", "é".repeat(CHUNK / 2 - 1));
+            assert_eq!(alone.found(&far).len(), 1, "{pattern}");
+        }
+        assert_eq!(Alone::new("x", &["Пароль"]).found("x парол"), []);
     }
 
     #[test]

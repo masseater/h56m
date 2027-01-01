@@ -154,13 +154,18 @@ impl Detector {
         hits.sort_by_key(|hit| (hit.start, hit.end));
         let lines = Lines::new(&text);
         let mut columns = Columns::new(&lines);
-        let (hits, mut findings): (Vec<&Hit>, Vec<Finding>) = hits
-            .iter()
-            .filter_map(|hit| Some((hit, self.finding(part, &mut columns, hit)?)))
-            .unzip();
-        let mut excerpts = Excerpts::new(&text, &hits)?;
-        for (finding, hit) in findings.iter_mut().zip(&hits) {
+        let mut excerpts = None;
+        let mut findings = Vec::new();
+        for hit in &hits {
+            let Some(mut finding) = self.finding(part, &mut columns, hit) else {
+                continue;
+            };
+            let excerpts = match &mut excerpts {
+                Some(excerpts) => excerpts,
+                none => none.insert(Excerpts::new(&text, &hits)?),
+            };
             finding.excerpt = excerpts.of(hit);
+            findings.push(finding);
         }
         Ok(findings)
     }
@@ -304,6 +309,20 @@ mod tests {
         let text = format!("{}1", "x".repeat(200_000));
         let found = found(&detector(&config), "a.ts", &text);
         assert_eq!(*found[0].excerpt, *"*".repeat(text.len()));
+    }
+
+    #[test]
+    fn the_excerpt_hides_the_secrets_that_are_not_reported() {
+        let config = json!({ "rules": [
+            { "id": "id", "regex": "id_[a-z]+", "components": [{ "id": "key" }] },
+            { "id": "key", "regex": "key_[a-z]+", "skipReport": true },
+            { "id": "known", "regex": "known_[a-z]+" },
+        ] });
+        let ignored = [digest_of(b"known_a")];
+        let detector = Detector::new(&config, ignored).unwrap();
+        let found = found(&detector, "a.ts", "id_a key_b known_a c\n");
+        assert_eq!(found.len(), 1);
+        assert_eq!(&*found[0].excerpt, "**** ***** ******* c");
     }
 
     #[test]

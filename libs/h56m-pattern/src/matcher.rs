@@ -351,6 +351,7 @@ mod tests {
         assert_eq!(matcher.matches(b"aaa", &[0, 1, 2]), [(0, 2), (2, 3)]);
         assert_eq!(matcher.matches(b"aaa", &[1]), [(1, 3)]);
         assert_eq!(matcher.matches(b"cbb", &[0, 1, 2]), [(0, 0), (1, 3)]);
+        assert_eq!(matcher.matches(b"bc", &[0, 1, 2]), [(0, 1), (2, 2)]);
     }
 
     #[test]

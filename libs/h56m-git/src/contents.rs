@@ -88,6 +88,7 @@ impl Added {
 
     pub fn lines(&self) -> Vec<(usize, usize)> {
         self.below_lines()
+            .filter(|(range, _)| !range.is_empty())
             .map(|(range, above)| {
                 let text = &self.text[range];
                 let text = text.strip_suffix(b"\n").unwrap_or(text);
