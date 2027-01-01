@@ -22,6 +22,7 @@ pub struct Hit {
     pub confidence: Option<Confidence>,
     pub encoded: bool,
     pub decoded: bool,
+    pub ignored: bool,
     pub components: Vec<Near>,
 }
 
@@ -37,6 +38,7 @@ impl Hit {
             confidence: None,
             encoded: false,
             decoded: false,
+            ignored: false,
             components: Vec::new(),
         }
     }

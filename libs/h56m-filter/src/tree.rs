@@ -10,6 +10,9 @@ use crate::value::Value;
 use anyhow::Result;
 use h56m_pattern::Matcher;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Written(pub usize);
+
 #[derive(Debug, PartialEq)]
 pub enum Expr {
     Constant(Value),
@@ -31,7 +34,7 @@ pub enum Expr {
     Binary(Op, Box<Self>, Box<Self>),
     Choice(Box<Self>, Box<Self>, Box<Self>),
     Let(String, Box<Self>, Box<Self>),
-    Each(Each, Box<Self>, Box<Self>),
+    Each(Each, Written, Box<Self>, Box<Self>),
     Filtered(Box<Self>, Box<Self>, Box<Self>),
     First(Box<Self>, Box<Self>, Option<Box<Self>>),
     Counted(Box<Self>, Box<Self>, usize),
@@ -71,7 +74,7 @@ impl Expr {
             }
             | Self::Binary(_, one, two)
             | Self::Let(_, one, two)
-            | Self::Each(_, one, two)
+            | Self::Each(.., one, two)
             | Self::Filtered(one, two, _)
             | Self::First(one, two, _)
             | Self::Counted(one, two, _) => {

@@ -16,6 +16,10 @@ impl<T> PartialEq for Shared<T> {
 }
 
 impl<T> Shared<T> {
+    pub fn sources(&self) -> &[String] {
+        &self.sources
+    }
+
     pub fn get(&self, build: impl FnOnce(&[String]) -> Result<T>) -> Result<&T> {
         self.built
             .get_or_init(|| build(&self.sources).map_err(|error| error.to_string()))

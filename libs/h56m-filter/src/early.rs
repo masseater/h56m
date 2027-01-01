@@ -1,4 +1,7 @@
+use std::collections::BTreeSet;
+
 use anyhow::{Result, bail};
+use h56m_text::decoded;
 
 use crate::function::{Each, Function};
 use crate::op::Op;
@@ -7,9 +10,9 @@ use crate::value::Value;
 
 fn mapped(expr: Expr) -> Expr {
     match expr {
-        Expr::Each(Each::Map, list, body) => match *list {
-            Expr::Each(Each::Filter, list, test) => Expr::Filtered(list, test, body),
-            list => Expr::Each(Each::Map, Box::new(list), body),
+        Expr::Each(Each::Map, written, list, body) => match *list {
+            Expr::Each(Each::Filter, _, list, test) => Expr::Filtered(list, test, body),
+            list => Expr::Each(Each::Map, written, Box::new(list), body),
         },
         expr => expr,
     }
@@ -17,7 +20,7 @@ fn mapped(expr: Expr) -> Expr {
 
 fn counted(mut args: Vec<Expr>) -> Expr {
     match args.pop() {
-        Some(Expr::Each(Each::Filter, list, test) | Expr::Filtered(list, test, _)) => {
+        Some(Expr::Each(Each::Filter, _, list, test) | Expr::Filtered(list, test, _)) => {
             Expr::Counted(list, test, usize::MAX)
         }
         other => Expr::Call(Function::Len, args.into_iter().chain(other).collect()),
@@ -26,7 +29,7 @@ fn counted(mut args: Vec<Expr>) -> Expr {
 
 fn picked(target: Expr, key: Box<Expr>) -> Result<Expr> {
     let (list, test, map) = match (target, &*key) {
-        (Expr::Each(Each::Filter, list, test), Expr::Constant(Value::Int(0 | -1))) => {
+        (Expr::Each(Each::Filter, _, list, test), Expr::Constant(Value::Int(0 | -1))) => {
             (list, test, None)
         }
         (Expr::Filtered(list, test, map), Expr::Constant(Value::Int(0 | -1))) => {
@@ -69,39 +72,55 @@ fn compared(op: Op, left: Expr, right: Box<Expr>) -> Expr {
     Expr::Binary(op, Box::new(left), right)
 }
 
-fn is_ambiguous(list: &mut Expr) -> Result<bool> {
-    let mut found = false;
+fn note(value: &Value, marks: &mut BTreeSet<String>) {
+    match value {
+        Value::Int(number) => marks.extend([(*number as f64).to_string()]),
+        Value::Float(number) => marks.extend([number.to_string()]),
+        Value::Text(text) => marks.extend([decoded(text).into_owned()]),
+        Value::List(items) => items.iter().for_each(|item| note(item, marks)),
+        Value::Nil | Value::Bool(_) | Value::Captures(_) => {}
+    }
+}
+
+fn marks(list: &mut Expr) -> Result<BTreeSet<String>> {
+    let mut marks = BTreeSet::new();
     list.walk(&mut |part| {
-        found |= match part {
-            Expr::Filtered(..) | Expr::First(.., Some(_)) => true,
-            Expr::Constant(value) => value.holds_decimal(),
-            Expr::Slice(target, ..) => matches!(**target, Expr::Binary(..) | Expr::Choice(..)),
-            _ => false,
-        };
+        match part {
+            Expr::Constant(value) => note(value, &mut marks),
+            Expr::Finding(fact) => marks.extend([fact.name().to_owned()]),
+            Expr::Name(name) => marks.extend([name.clone()]),
+            Expr::Call(function, _) => marks.extend([function.name().to_owned()]),
+            Expr::MatchesAny(_, shared) | Expr::FindMatch(_, shared) => {
+                marks.extend(shared.sources().iter().cloned());
+            }
+            Expr::ContainsAny(_, shared) => marks.extend(shared.sources().iter().cloned()),
+            _ => {}
+        }
         Ok(())
     })?;
-    Ok(found)
+    Ok(marks)
 }
 
 fn both(one: Expr, other: Expr, each: Each) -> Result<Vec<Expr>> {
     match (one, other) {
-        (Expr::Each(one, mut list, first), Expr::Each(other, mut next, second))
-            if one == each && other == each =>
-        {
-            if list == next {
+        (
+            Expr::Each(one, written, mut list, first),
+            Expr::Each(other, rewritten, mut next, second),
+        ) if one == each && other == each => {
+            if written == rewritten {
                 let body = joined(vec![*first, *second], each)?;
-                return Ok(vec![Expr::Each(each, list, Box::new(body))]);
+                return Ok(vec![Expr::Each(each, written, list, Box::new(body))]);
             }
-            if is_ambiguous(&mut list)? || is_ambiguous(&mut next)? {
+            if marks(&mut list)? == marks(&mut next)? {
                 let name = each.name();
                 bail!(
-                    "{name} cannot follow {name} when a list holds a decimal number, a map of a \
-                     filter or a slice of a calculation, write let list = ...; {name}(list, ...)"
+                    "{name} cannot follow {name} with a list that is nearly the same, write one \
+                     list in both or let list = ...; {name}(list, ...)"
                 );
             }
             Ok(vec![
-                Expr::Each(one, list, first),
-                Expr::Each(other, next, second),
+                Expr::Each(one, written, list, first),
+                Expr::Each(other, rewritten, next, second),
             ])
         }
         (one, other) => Ok(vec![one, other]),
@@ -187,6 +206,23 @@ mod tests {
                 format!("split(map({kept}, {{# + \"1\"}})[0], \"\")"),
             ),
             ("[1000000]".to_owned(), "[1000000.0]".to_owned()),
+            ("[\"1\", \"2\"]".to_owned(), "[\"2\", \"1\"]".to_owned()),
+            (
+                "filter(list, {# in [\"1\", \"2\"]})".to_owned(),
+                "filter(list, {# in [\"2\", \"1\", \"2\"]})".to_owned(),
+            ),
+            (
+                "filter(list, {# matches \"1|2\"})".to_owned(),
+                "filter(list, {matchesAny(#, [\"1|2\"])})".to_owned(),
+            ),
+            (
+                "filter(list, {(# != \"1\" && # != \"2\") && # != \"3\"})".to_owned(),
+                "filter(list, {# != \"1\" && # != \"2\" && # != \"3\"})".to_owned(),
+            ),
+            (
+                "split((let n = text; n + \"a\")[1:], \"\")".to_owned(),
+                "split(let n = text; n + \"a\"[1:], \"\")".to_owned(),
+            ),
             (
                 "split((\"a-\" + text)[2:], \"\")".to_owned(),
                 "split(\"a-\" + text[2:], \"\")".to_owned(),
@@ -204,7 +240,7 @@ mod tests {
                 };
                 for (one, other) in [(&one, &other), (&other, &one)] {
                     let refusal = joined(one, other).unwrap_err().to_string();
-                    let expected = format!("{each} cannot follow {each} when");
+                    let expected = format!("{each} cannot follow {each} with a list");
                     assert!(refusal.starts_with(&expected), "{one} {other}: {refusal}");
                     assert!(joined(one, one).is_ok(), "{one}");
                 }

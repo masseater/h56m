@@ -30,12 +30,9 @@ type test struct {
 	Input      string            `json:"input"`
 	Path       string            `json:"path"`
 	Expect     []expected        `json:"expect"`
-	Captures   bool              `json:"captures"`
-	Sets       bool              `json:"componentSets"`
 }
 
 type dump struct {
-	Rules []string `json:"rules"`
 	Tests []test   `json:"tests"`
 }
 
@@ -44,9 +41,8 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	out := dump{Rules: []string{}, Tests: []test{}}
+	out := dump{Tests: []test{}}
 	for _, rule := range cfg.Rules {
-		out.Rules = append(out.Rules, rule.ID)
 		components := []string{}
 		for _, c := range rule.Components {
 			components = append(components, c.RuleID)
@@ -63,8 +59,6 @@ func main() {
 			entry := test{Rule: rule.ID, Components: components, Name: t.Name, Match: t.Mode == "match", Input: t.Input, Path: t.Attributes["path"], Expect: []expected{}}
 			for _, e := range t.Expect {
 				entry.Expect = append(entry.Expect, expected{Secret: e.Secret})
-				entry.Captures = entry.Captures || len(e.Captures) > 0
-				entry.Sets = entry.Sets || len(e.ComponentSets) > 0
 			}
 			out.Tests = append(out.Tests, entry)
 		}

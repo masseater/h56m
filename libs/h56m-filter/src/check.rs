@@ -98,7 +98,7 @@ impl Checker {
                 paired("? :", self.kind(one)?, self.kind(other)?)?
             }
             Expr::Let(name, value, body) => self.binding(name, value, body)?,
-            Expr::Each(each, list, body) => self.each(*each, list, body)?,
+            Expr::Each(each, _, list, body) => self.each(*each, list, body)?,
             Expr::Filtered(..)
             | Expr::First(..)
             | Expr::Counted(..)
@@ -319,7 +319,7 @@ mod tests {
     use super::{check_filter, check_prefilter};
     use crate::parse::parse;
 
-    const MISTAKES: [(&str, &str); 38] = [
+    const MISTAKES: [(&str, &str); 39] = [
         ("entropi(finding.secret) < 3", "unknown function entropi"),
         (
             "matchesAny(findings.secret, [\"a\"])",
@@ -378,6 +378,10 @@ mod tests {
         (
             "[1, 2] == [1.0, 2.0]",
             "not a list of whole numbers and a list of decimal numbers",
+        ),
+        (
+            "[true] == [\"a\"]",
+            "not a list of true or false and a list of texts",
         ),
         (
             "[1, \"a\"] == nil",
