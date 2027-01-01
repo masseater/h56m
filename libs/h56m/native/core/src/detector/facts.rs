@@ -7,7 +7,7 @@ use memchr::{memchr2, memrchr2};
 
 use super::config::RuleConfig;
 use h56m_filter::{Confidence, Fact, Facts, Value};
-use h56m_pattern::{Groups, Matcher};
+use h56m_pattern::Matcher;
 use h56m_text::{decimal, letter_entropy};
 
 fn written(confidence: Option<Confidence>) -> Value {
@@ -19,7 +19,7 @@ pub struct Found<'a> {
     pub fragment: &'a OnceCell<Value>,
     pub config: &'a RuleConfig,
     pub matcher: &'a Matcher,
-    pub groups: &'a Groups,
+    pub groups: &'a [Option<Range<usize>>],
     pub whole: Range<usize>,
     pub full: &'a [u8],
     pub secret: &'a Arc<[u8]>,
@@ -49,7 +49,7 @@ impl Facts for Found<'_> {
                     .names()
                     .enumerate()
                     .filter_map(|(i, name)| {
-                        let found = self.groups.get(i).filter(|found| !found.is_empty())?;
+                        let found = self.groups[i].filter(|found| !found.is_empty())?;
                         Some((name?.to_owned(), Arc::from(&current[found])))
                     })
                     .collect();

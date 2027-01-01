@@ -4,7 +4,7 @@
 
 Each line has the filter, the secret of the finding, its named groups (`captures`, or `null` when the regex has none) and the answer: `true` drops the finding, `false` keeps it, `error` means that the filter fails on this finding, which keeps it, and `refused` means that the rule does not load. `level` is the confidence that `setConfidence` left behind, if any. The other fields of the finding follow from the secret, as `finding` below writes them.
 
-Filters that Betterleaks answers and h56m refuses on purpose, such as those with a map or a `|` pipe, are left out; the tests of `src/check.rs`, `src/early.rs` and `src/parse.rs` check what h56m says about them. Record on an x86-64 machine, because Go leaves `int` of a number outside 64 bits to the processor.
+Filters that Betterleaks answers and h56m refuses on purpose, such as those with a map or a `|` pipe, are left out; the unit tests in `src/` check what h56m says about them. Record on an x86-64 machine, because Go leaves `int` of a number outside 64 bits to the processor.
 
 To record the answers again, or to add filters, save the program below as `cmd/recordfilters/main.go` in a Betterleaks checkout of that commit and give it lines with `filter`, `secret` and `captures`.
 

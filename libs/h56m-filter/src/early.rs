@@ -74,7 +74,7 @@ fn compared(op: Op, left: Expr, right: Box<Expr>) -> Expr {
 
 fn note(value: &Value, marks: &mut BTreeSet<String>) {
     match value {
-        Value::Int(number) => marks.extend([(*number as f64).to_string()]),
+        Value::Int(number) => marks.extend([number.to_string()]),
         Value::Float(number) => marks.extend([number.to_string()]),
         Value::Text(text) => marks.extend([decoded(text).into_owned()]),
         Value::List(items) => items.iter().for_each(|item| note(item, marks)),

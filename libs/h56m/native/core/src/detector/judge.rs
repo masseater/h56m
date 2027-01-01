@@ -5,7 +5,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use h56m_filter::{Confidence, Facts, Value};
-use h56m_pattern::Groups;
 use h56m_search::{Matches, Text};
 use h56m_text::{Lines, line_end, line_start};
 
@@ -335,20 +334,22 @@ fn without_breaks(text: &[u8], range: Range<usize>) -> Range<usize> {
     }
 }
 
-fn secret_of<'a>(rule: &Rule, groups: &Groups, current: &'a [u8], full: &'a [u8]) -> &'a [u8] {
-    let count = groups.count();
-    if count == 1 {
+fn secret_of<'a>(
+    rule: &Rule,
+    groups: &[Option<Range<usize>>],
+    current: &'a [u8],
+    full: &'a [u8],
+) -> &'a [u8] {
+    if groups.len() == 1 {
         return full;
     }
     if rule.config.value_group > 0 {
-        return groups
-            .get(rule.config.value_group)
-            .map_or(&[], |found| &current[found]);
+        return groups[rule.config.value_group].map_or(&[], |found| &current[found]);
     }
-    (1..count)
-        .filter_map(|group| groups.get(group))
+    let mut found = groups[1..].iter().flatten();
+    found
         .find(|found| !found.is_empty())
-        .map_or(full, |found| &current[found])
+        .map_or(full, |found| &current[*found])
 }
 
 fn within(len: usize, primary: &Hit, found: &[Hit], window: Window) -> Range<usize> {

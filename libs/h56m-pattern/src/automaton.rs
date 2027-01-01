@@ -4,7 +4,6 @@ use std::range::Range;
 use anyhow::{Result, anyhow};
 use regex_automata::hybrid::LazyStateID;
 use regex_automata::hybrid::dfa::{Cache, Config, DFA, OverlappingState};
-use regex_automata::nfa::thompson::WhichCaptures;
 use regex_automata::util::pool::Pool;
 use regex_automata::{Anchored, Input, MatchKind};
 use regex_syntax::hir::Hir;
@@ -150,7 +149,7 @@ pub struct Automaton {
 
 impl Automaton {
     pub fn new(hir: &Hir, reverse: bool, limits: Limits) -> Result<Self> {
-        let nfa = compile(hir, reverse, WhichCaptures::None, limits)?;
+        let nfa = compile(hir, reverse, limits)?;
         let kind = if reverse {
             MatchKind::All
         } else {
