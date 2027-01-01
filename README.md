@@ -6,8 +6,8 @@ A scanner that finds leaked tokens and keys in the files and the commits of a [V
 
 The rules come as plugins. A plugin ships the rule set of [Betterleaks](https://betterleaks.com) (the rule format that [gitleaks](https://gitleaks.io) users know), or your own rules for in-house token formats, and the repository chooses which ones report.
 
-The packages are published to npm under the `@r_masseater` scope. Each package has a README in its own directory under [`libs/`](libs).
+Two packages are published to npm: [`@r_masseater/h56m`](libs/h56m), the scanner, and [`@r_masseater/h56m-rules`](libs/h56m-rules), the rules of Betterleaks. Their READMEs say how to use them.
 
 ## License
 
-[AGPL-3.0](LICENSE) for the repository. Each package carries its own `LICENSE` and the notices of the upstream data it ships.
+[AGPL-3.0](LICENSE) for the repository. Each published package carries its own `LICENSE` and the notices of the upstream data it ships.

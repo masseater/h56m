@@ -16,7 +16,8 @@ import {
 import { parse } from "smol-toml";
 import { expect } from "vite-plus/test";
 
-import type { EngineConfig } from "#/native.ts";
+import type { EngineConfig, EngineRule } from "#/native.ts";
+import { CONFIDENCES } from "#/rule.ts";
 
 import { detectorOf } from "./detector.ts";
 import type { Detector } from "./detector.ts";
@@ -250,6 +251,17 @@ const ConfigSchema = Schema.Struct({
 
 type Config = typeof ConfigSchema.Type;
 
+const isConfidence = Schema.is(Schema.Literals(CONFIDENCES));
+
+const ruleWith =
+  (prefilter: string) =>
+  ({ confidence, ...rule }: Config["rules"][number]): EngineRule => {
+    if (isConfidence(confidence)) {
+      return { ...rule, prefilter, confidence };
+    }
+    return { ...rule, prefilter };
+  };
+
 const decodedConfigs = (
   configs: Readonly<Record<string, string>>,
 ): Effect.Effect<ReadonlyMap<string, Config>, Schema.SchemaError> =>
@@ -263,12 +275,19 @@ const decodedConfigs = (
   ).pipe(Effect.map((entries) => new Map(entries)));
 
 const configOf = (configs: ReadonlyMap<string, Config>, scan: Scan): EngineConfig => {
-  const config = Option.getOrElse(Option.fromNullishOr(configs.get(scan.config)), (): Config => ({
-    prefilter: "",
-    filter: "",
-    rules: [],
-  }));
-  return { ...config, maxDecodeDepth: scan.maxDecodeDepth };
+  const { prefilter, filter, rules } = Option.getOrElse(
+    Option.fromNullishOr(configs.get(scan.config)),
+    (): Config => ({
+      prefilter: "",
+      filter: "",
+      rules: [],
+    }),
+  );
+  return {
+    filter,
+    rules: pipe(rules, Arr.map(ruleWith(prefilter))),
+    maxDecodeDepth: scan.maxDecodeDepth,
+  };
 };
 
 const detectorKey = (scan: Scan): string => `${scan.config} ${String(scan.maxDecodeDepth)}`;

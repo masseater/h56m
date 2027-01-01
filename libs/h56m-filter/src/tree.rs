@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use aho_corasick::AhoCorasick;
 
+use crate::fact::Fact;
+use crate::function::{Each, Function};
 use crate::op::Op;
 use crate::shared::Shared;
 use crate::value::Value;
@@ -10,8 +12,8 @@ use h56m_pattern::Matcher;
 #[derive(Debug)]
 pub enum Expr {
     Constant(Value),
-    Finding(String),
-    Attribute(String),
+    Finding(Fact),
+    Path,
     Name(String),
     Item,
     List(Vec<Self>),
@@ -27,8 +29,8 @@ pub enum Expr {
     Binary(Op, Box<Self>, Box<Self>),
     Choice(Box<Self>, Box<Self>, Box<Self>),
     Let(String, Box<Self>, Box<Self>),
-    Closure(Box<Self>),
-    Call(String, Vec<Self>),
+    Each(Each, Box<Self>, Box<Self>),
+    Call(Function, Vec<Self>),
     MatchesAny(Box<Self>, Arc<Shared<Matcher>>),
     ContainsAny(Box<Self>, Arc<Shared<AhoCorasick>>),
     FindMatch(Box<Self>, Arc<Shared<Matcher>>),

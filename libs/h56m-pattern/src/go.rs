@@ -2,7 +2,7 @@ use anyhow::{Result, bail};
 
 pub type Letters = &'static [(char, char)];
 
-pub const CLASSES: [(&str, Letters); 14] = [
+const CLASSES: [(&str, Letters); 14] = [
     ("alnum", &[('0', '9'), ('A', 'Z'), ('a', 'z')]),
     ("alpha", &[('A', 'Z'), ('a', 'z')]),
     ("ascii", &[('\0', '\x7f')]),
@@ -312,7 +312,7 @@ mod tests {
 
     #[test]
     fn an_unknown_flag_before_the_flag_of_comments_keeps_its_own_refusal() {
-        let refusal = crate::read("(?rx)a").unwrap_err();
+        let refusal = crate::Matcher::read("(?rx)a").unwrap_err();
         assert!(format!("{refusal:#}").contains("unrecognized flag"));
     }
 

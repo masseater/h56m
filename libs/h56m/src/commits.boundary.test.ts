@@ -2,7 +2,6 @@ import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { layer } from "@effect/vitest";
 import { assertTrue, deepStrictEqual } from "@effect/vitest/utils";
 import { run } from "@r_masseater/node-repo/process";
-import type { mergeOutcomes, installAll } from "@r_masseater/vpa";
 import {
   Array as Arr,
   Effect,
@@ -19,12 +18,9 @@ import { definePlugin, defineRule, nativePlugin } from "./index.ts";
 import { linter } from "./linter.ts";
 import { IDENTITY, LEAK, TOKEN } from "./repository.test.fixture.ts";
 import type { Files, FixtureServices } from "./repository.test.fixture.ts";
+import type { Outcome, ToolError } from "./tool.ts";
 
 type H56mSettings = (typeof linter)["settings"]["Type"];
-
-type Outcome = ReturnType<typeof mergeOutcomes>;
-
-type ToolError = Effect.Error<typeof installAll>;
 
 /** @hime5 h56m.test.commits.timeout */
 const TIMEOUT = 600_000;

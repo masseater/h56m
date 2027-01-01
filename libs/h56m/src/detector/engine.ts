@@ -9,20 +9,8 @@ export interface Chosen {
   readonly rule: H56mRule;
 }
 
-/** @hime5 h56m.engine.none */
-const NONE = 0;
-
-/** @hime5 h56m.engine.rule-defaults */
-const RULE_DEFAULTS = {
-  regex: "",
-  path: "",
-  keywords: [],
-  filter: "",
-  skipReport: false,
-  specificity: NONE,
-  valueGroup: NONE,
-  confidence: "",
-} as const;
+/** @hime5 h56m.engine.first */
+const FIRST = 0;
 
 /** @hime5 h56m.engine.rule-keys */
 const RULE_KEYS = [
@@ -37,26 +25,20 @@ const RULE_KEYS = [
   "confidence",
 ] as const;
 
-/** @hime5 h56m.engine.component-defaults */
-const COMPONENT_DEFAULTS = { within: "", optional: false } as const;
-
 /** @hime5 h56m.engine.ids-of */
 type IdsOf = (rule: H56mRule) => readonly string[];
 
 const componentsOf =
   (idsOf: IdsOf) =>
-  (component: Component): readonly EngineComponent[] => {
-    const { within, optional } = { ...COMPONENT_DEFAULTS, ...component };
-    return pipe(
-      idsOf(component.rule),
-      Arr.map((id, index) => ({ id, within, optional: optional || index > NONE })),
+  ({ rule, optional = false, ...rest }: Component): readonly EngineComponent[] =>
+    pipe(
+      idsOf(rule),
+      Arr.map((id, index) => ({ ...rest, id, optional: optional || index > FIRST })),
     );
-  };
 
 const engineRuleOf =
   (idsOf: IdsOf) =>
   ({ id, rule }: Chosen): EngineRule => ({
-    ...RULE_DEFAULTS,
     ...Struct.pick(rule, RULE_KEYS),
     id,
     description: rule.meta.description,

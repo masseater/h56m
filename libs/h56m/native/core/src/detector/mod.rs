@@ -1,3 +1,4 @@
+mod changes;
 mod codec;
 mod config;
 mod excerpt;
@@ -15,12 +16,13 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context as _, Result, ensure};
+use h56m_filter::Confidence;
 use h56m_text::{Columns, Lines};
 use rayon::prelude::*;
 use serde_json::Value;
 use tracing::{Span, info_span};
 
-use crate::finding::{Confidence, Finding, digest_of};
+use crate::finding::{Finding, digest_of};
 use config::Config;
 use excerpt::Excerpts;
 use hits::Hit;
@@ -57,18 +59,10 @@ pub struct Detector {
 }
 
 #[derive(Clone, Copy)]
-pub struct Part<'a> {
-    pub path: &'a str,
-    pub text: &'a [u8],
-    pub file: &'a [u8],
-}
-
-fn confidence_of(level: &str) -> Confidence {
-    match level {
-        "high" => Confidence::High,
-        "low" => Confidence::Low,
-        _ => Confidence::Medium,
-    }
+struct Part<'a> {
+    path: &'a str,
+    text: &'a [u8],
+    file: &'a [u8],
 }
 
 fn is_digest(value: &str) -> bool {
@@ -119,11 +113,11 @@ impl Detector {
             return None;
         }
         let (before_start, before_end) = columns.before(hit.start, hit.end);
-        let confidence = hit.level.as_deref().unwrap_or(&rule.config.confidence);
+        let confidence = hit.confidence.or(rule.config.confidence);
         Some(Finding {
             rule: rule.config.id.clone(),
             description: rule.config.description.clone(),
-            confidence: confidence_of(confidence),
+            confidence: confidence.unwrap_or(Confidence::Medium),
             path: part.path.to_owned(),
             line: hit.start_line,
             column: before_start + 1,
@@ -145,7 +139,7 @@ impl Detector {
         })
     }
 
-    pub fn scan_part(&self, part: Part<'_>) -> Result<Vec<Finding>> {
+    fn scan_part(&self, part: Part<'_>) -> Result<Vec<Finding>> {
         let text = lossy::decoded(part.text);
         let mut hits = self.scanner.scan(part.path, &text)?;
         if hits.is_empty() {
@@ -202,22 +196,34 @@ impl Detector {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
     use std::sync::{Arc, Mutex};
 
     use base64::Engine as _;
     use serde_json::{Value, json};
 
     use super::{BYTE_ORDER_MARK, Compiled, Detector, HELD};
-    use crate::finding::{Confidence, Finding, digest_of};
+    use crate::finding::{Finding, digest_of};
+    use h56m_filter::Confidence;
 
     const TOKEN: &str = concat!("ghp", "_4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T");
-    const PRESET: &str = include_str!("../../tests/fixtures/preset.toml");
-    const PRESET_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/preset.toml");
     const NONE: [&str; 0] = [];
 
     fn defaults() -> Value {
-        toml::from_str(PRESET).unwrap()
+        json!({ "rules": [
+            {
+                "id": "github-pat",
+                "description": "Uncovered a GitHub Personal Access Token",
+                "regex": "ghp_[0-9a-zA-Z]{36}",
+                "keywords": ["ghp_"]
+            },
+            {
+                "id": "generic-username",
+                "description": "A username next to other secrets",
+                "regex": "username:\\s*\"([^\"]+)\"",
+                "keywords": ["username"],
+                "skipReport": true
+            }
+        ] })
     }
 
     fn extended(key: &str, value: Value) -> Value {
@@ -242,9 +248,9 @@ mod tests {
     }
 
     #[test]
-    fn reports_a_preset_rule_with_its_metadata() {
+    fn reports_a_rule_with_its_metadata() {
         let found = found(
-            &detector(&json!({ "extend": { "path": PRESET_FILE } })),
+            &detector(&defaults()),
             "a.ts",
             &format!("token = \"{TOKEN}\"\n"),
         );
@@ -419,35 +425,6 @@ mod tests {
     }
 
     #[test]
-    fn adds_configured_rules_next_to_the_defaults() {
-        let config = json!({
-            "extend": { "path": PRESET_FILE },
-            "rules": [{ "id": "watashi-token", "regex": "\\b(wt_[A-Za-z0-9]{20})\\b", "keywords": ["wt_"] }]
-        });
-        let text = format!("x = wt_abcdefghij0123456789\ny = \"{TOKEN}\"\n");
-        assert_eq!(
-            rules(&detector(&config), &text),
-            ["watashi-token", "github-pat"]
-        );
-    }
-
-    #[test]
-    fn uses_only_configured_rules_without_the_defaults() {
-        let config = json!({ "rules": [{ "id": "only", "regex": "\\b(only_[0-9]{8})\\b", "keywords": ["only_"] }] });
-        let text = format!("only_12345678 \"{TOKEN}\"\n");
-        assert_eq!(rules(&detector(&config), &text), ["only"]);
-    }
-
-    #[test]
-    fn disabled_rules_stop_reporting() {
-        let config = json!({ "extend": { "path": PRESET_FILE, "disabledRules": ["github-pat"] } });
-        assert_eq!(
-            rules(&detector(&config), &format!("t = \"{TOKEN}\"\n")),
-            NONE
-        );
-    }
-
-    #[test]
     fn the_global_filter_sees_the_line_and_the_path() {
         let filter = "matchesAny(finding.line, [`PUBLIC_FIXTURE`]) || matchesAny(attributes[\"path\"], [`^fixtures/`])";
         let config = extended("filter", json!(filter));
@@ -543,8 +520,11 @@ mod tests {
     #[test]
     fn a_prefilter_that_fails_skips_nothing() {
         let detector = detector(&json!({
-            "prefilter": "split(attributes.path, \"/\")[1] == \"vendor\"",
-            "rules": [{ "id": "only", "regex": "\\b(only_[0-9]{8})\\b" }]
+            "rules": [{
+                "id": "only",
+                "regex": "\\b(only_[0-9]{8})\\b",
+                "prefilter": "split(attributes.path, \"/\")[1] == \"vendor\""
+            }]
         }));
         let ids = |path: &str| found(&detector, path, "only_12345678\n").len();
         assert_eq!(
@@ -633,23 +613,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_changed_preset_file_again() {
-        let directory = tempfile::tempdir().unwrap();
-        let preset = directory.path().join("preset.toml");
-        let config = json!({ "extend": { "path": preset } });
-        for (regex, expected) in [("one", ["1:1"]), ("two", ["1:5"]), ("one", ["1:1"])] {
-            fs::write(
-                &preset,
-                format!("[[rules]]\nid = \"a\"\nregex = \"{regex}\"\n"),
-            )
-            .unwrap();
-            let found = found(&detector(&config), "a.ts", "one two\n").into_iter();
-            let places = found.map(|found| format!("{}:{}", found.line, found.column));
-            assert_eq!(places.collect::<Vec<_>>(), expected);
-        }
-    }
-
-    #[test]
     fn scans_what_it_reads_in_the_order_of_the_paths() {
         let detector = detector(&json!({ "rules": [{ "id": "a", "regex": "key" }] }));
         let paths = ["b", "missing", "a"].map(str::to_owned);
@@ -684,22 +647,13 @@ mod tests {
     }
 
     #[test]
-    fn has_no_rules_of_its_own() {
-        let built_in = json!({ "extend": { "useDefault": true } });
-        assert!(Detector::new(&built_in, []).is_err());
-        let custom = json!({ "rules": [{ "id": "only", "regex": "\\b(only_[0-9]{8})\\b" }] });
-        assert_eq!(
-            rules(&detector(&custom), &format!("t = \"{TOKEN}\"\n")),
-            NONE
-        );
-    }
-
-    #[test]
     fn rejects_an_invalid_config() {
         let bad_regex = json!({ "rules": [{ "id": "bad", "regex": "(" }] });
         assert!(Detector::new(&bad_regex, []).is_err());
         let unknown = extended("unknownKey", json!(true));
         assert!(Detector::new(&unknown, []).is_err());
+        let level = json!({ "rules": [{ "id": "a", "regex": "a", "confidence": "hihg" }] });
+        assert!(Detector::new(&level, []).is_err());
     }
 
     #[test]

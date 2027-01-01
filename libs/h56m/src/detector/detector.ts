@@ -42,25 +42,25 @@ export interface Detector extends TextDetector {
 const scannerOf = (detector: NativeDetector): Detector => ({
   scanText: (scan) =>
     askNative({
-      name: "h56m.text",
+      name: "h56m.scan_text",
       files: ONE_FILE,
       call: () => detector.scan(scan),
       answer: FindingsSchema,
-    }).pipe(Effect.withSpan("h56m.scan_text")),
+    }),
   scanFiles: (scan) =>
     askNative({
-      name: "h56m.files",
+      name: "h56m.scan_files",
       files: Arr.length(scan.paths),
       call: () => detector.scanFiles(scan),
       answer: FindingsSchema,
-    }).pipe(Effect.withSpan("h56m.scan_files")),
+    }),
   scanChanges: ({ changes, paths }) =>
     askNative({
-      name: "h56m.changes",
+      name: "h56m.scan_changes",
       files: Arr.length(paths),
       call: () => detector.scanChanges(changes, { paths }),
       answer: FindingsSchema,
-    }).pipe(Effect.withSpan("h56m.scan_changes")),
+    }),
 });
 
 export const detectorOf = ({
@@ -68,7 +68,7 @@ export const detectorOf = ({
   ...config
 }: EngineConfig): Effect.Effect<Detector, H56mError> =>
   callNative({
-    name: "h56m",
+    name: "h56m.detector",
     call: (addon) => new addon.SecretDetector({ config, ignored: ignoredSecrets }),
   }).pipe(Effect.map(scannerOf));
 

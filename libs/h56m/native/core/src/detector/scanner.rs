@@ -1,16 +1,12 @@
 use std::borrow::Cow;
-use std::cell::OnceCell;
 
 use anyhow::Result;
-use h56m_filter::Value;
 use h56m_search::{Place as _, Text};
 
 use super::codec;
 use super::config::Config;
-use super::facts::NoFacts;
 use super::hits::Hit;
 use super::judge::{Judge, Place};
-use super::owners::Owners;
 use super::rules::{Rule, Rules};
 
 pub struct Scanner {
@@ -30,40 +26,13 @@ impl Scanner {
         &self.rules.all[hit.rule]
     }
 
-    fn skipped(&self, path: &str, place: &Value) -> Vec<bool> {
-        let answers = self.rules.prefilters.answers(&NoFacts, place);
-        answers
-            .map(|answer| {
-                answer.skips.unwrap_or_else(|error| {
-                    tracing::warn!(path, %error, "prefilter evaluation failed");
-                    false
-                })
-            })
-            .collect()
-    }
-
     pub fn scan(&self, path: &str, raw: &[u8]) -> Result<Vec<Hit>> {
-        let value = Value::text(path);
         let rules = &self.rules;
-        let place = Place {
-            path,
-            rules: &rules.all,
-            skipped: self.skipped(path, &value),
-        };
-        if rules.prefilter.is_some_and(|index| place.skipped[index])
-            || (0..rules.all.len()).all(|rule| place.skips(rule))
-        {
+        let place = Place::new(rules, path);
+        if (0..rules.all.len()).all(|rule| place.skips(rule)) {
             return Ok(Vec::new());
         }
-        let mut judge = Judge {
-            rules,
-            place: &place,
-            path: value,
-            raw,
-            lines: OnceCell::new(),
-            hits: Vec::new(),
-            owners: Owners::default(),
-        };
+        let mut judge = Judge::new(&place, raw);
         let mut bytes = Cow::Borrowed(raw);
         let mut decodings = Vec::new();
         loop {

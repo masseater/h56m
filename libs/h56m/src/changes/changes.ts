@@ -55,20 +55,17 @@ const readerOf = (handle: NativeChanges): Changes => ({
       files: Arr.length(paths),
       call: () => handle.texts({ paths }),
       answer: Schema.Array(ChangedTextSchema),
-    }).pipe(Effect.withSpan("h56m.texts")),
+    }),
   messages: askNative({
     name: "h56m.messages",
     call: () => handle.messages(),
     answer: Schema.Array(MessageSchema),
-  }).pipe(Effect.withSpan("h56m.messages")),
+  }),
 });
 
 /** @internal */
 export const changesOf = ({ root, source }: GitScan): Effect.Effect<Changes, H56mError> =>
   callNative({
-    name: "h56m.git",
+    name: "h56m.changes",
     call: (addon) => new addon.GitChanges({ root, source }),
-  }).pipe(
-    Effect.map(readerOf),
-    Effect.withSpan("h56m.changes", { attributes: { "h56m.source": source.type } }),
-  );
+  }).pipe(Effect.map(readerOf), Effect.annotateSpans("h56m.source", source.type));

@@ -8,4 +8,4 @@ mod syntax;
 
 pub use groups::Groups;
 pub use matcher::Matcher;
-pub use syntax::read;
+pub use reader::FOLDED;

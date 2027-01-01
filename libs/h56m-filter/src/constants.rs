@@ -1,6 +1,7 @@
 use aho_corasick::AhoCorasick;
 use anyhow::{Result, anyhow, ensure};
 
+use crate::function::Function;
 use crate::op::Op;
 use crate::shared::{Interned, intern};
 use crate::tree::Expr;
@@ -131,10 +132,12 @@ impl Constants {
                 self.names.pop();
                 Expr::Let(name, value, body?)
             }
-            Expr::Closure(body) => Expr::Closure(self.boxed(*body)?),
-            Expr::Call(name, args) => {
+            Expr::Each(each, list, body) => {
+                Expr::Each(each, self.boxed(*list)?, self.boxed(*body)?)
+            }
+            Expr::Call(function, args) => {
                 let args = self.each(args)?;
-                self.call(name, args)
+                self.call(function, args)
             }
             expr => expr,
         })
@@ -166,17 +169,17 @@ impl Constants {
         Ok(Expr::Binary(op, Box::new(left), Box::new(right)))
     }
 
-    fn call(&mut self, name: String, mut args: Vec<Expr>) -> Expr {
+    fn call(&mut self, function: Function, mut args: Vec<Expr>) -> Expr {
         let last = args.get(1).filter(|_| args.len() == 2);
         let Some(sources) = last.and_then(|last| self.sources(last)) else {
-            return Expr::Call(name, args);
+            return Expr::Call(function, args);
         };
         let mut target = || Box::new(args.swap_remove(0));
-        match name.as_str() {
-            "matchesAny" => Expr::MatchesAny(target(), intern(&mut self.patterns, sources)),
-            "findMatch" => Expr::FindMatch(target(), intern(&mut self.patterns, sources)),
-            "containsAny" => Expr::ContainsAny(target(), intern(&mut self.terms, sources)),
-            _ => Expr::Call(name, args),
+        match function {
+            Function::MatchesAny => Expr::MatchesAny(target(), intern(&mut self.patterns, sources)),
+            Function::FindMatch => Expr::FindMatch(target(), intern(&mut self.patterns, sources)),
+            Function::ContainsAny => Expr::ContainsAny(target(), intern(&mut self.terms, sources)),
+            _ => Expr::Call(function, args),
         }
     }
 }

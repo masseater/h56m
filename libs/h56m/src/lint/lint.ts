@@ -1,27 +1,20 @@
 import { toolFailed } from "@r_masseater/vpa";
-import type { defineLinter } from "@r_masseater/vpa-lintframe";
 import { isNativeRule } from "@r_masseater/vpa-lintframe/addon";
 import { Array as Arr, Boolean as Bool, Effect, Record as Rec, pipe } from "effect";
 
 import { detectorFor } from "#/detector/index.ts";
 import type { Chosen, Finding as Secret } from "#/detector/index.ts";
-import type { H56mRule } from "#/rule.ts";
-import type { Own, OwnSchema } from "#/settings.ts";
+import type { Own } from "#/settings.ts";
 import type { Finding, ToolError, ToolServices } from "#/tool.ts";
 
 import { inCommit } from "./commit.ts";
-import type { NativeChecks, Place } from "./place.ts";
-
-type FrameLint = Parameters<typeof defineLinter<H56mRule, typeof OwnSchema.fields>>[0]["lint"];
+import type { FrameLint, Linted, NativeChecks, Place } from "./place.ts";
 
 type LintCall = Parameters<FrameLint>[0];
 
 type LintGroup = LintCall["groups"][number];
 
 type Active = LintGroup["rules"][number];
-
-/** @hime5 h56m.lint.linted */
-type Linted = Effect.Success<ReturnType<FrameLint>>;
 
 const dataRuleOf = ({ id, rule }: Active): readonly Chosen[] => {
   if (isNativeRule(rule)) {

@@ -4,6 +4,7 @@ use crate::go::{Letters, SPACES, count, letters, named};
 
 const KELVIN: char = '\u{212a}';
 const LONG_S: char = '\u{17f}';
+pub const FOLDED: [char; 2] = [LONG_S, KELVIN];
 const DEEPEST: usize = 40;
 
 type Ranges = Vec<ClassUnicodeRange>;

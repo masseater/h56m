@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use h56m_filter::{Constants, Filters, Sources};
+use h56m_filter::{Filters, Sources};
 use h56m_pattern::Matcher;
 use h56m_search::{Search, Wanted};
 
@@ -103,9 +103,7 @@ impl Rule {
 pub struct Rules {
     pub all: Vec<Rule>,
     pub least_specific: i64,
-    pub prefilter: Option<usize>,
     pub filter: Option<usize>,
-    pub prefilters: Filters,
     pub filters: Filters,
     pub search: Search,
 }
@@ -115,21 +113,17 @@ impl Rules {
         let mut read: Vec<(&Arc<RuleConfig>, Patterns)> =
             config.rules.iter().zip(patterns).collect();
         read.sort_by_key(|(rule, _)| std::cmp::Reverse(rule.specificity));
-        let mut filters = Sources::filters();
-        let mut prefilters = Sources::prefilters();
+        let mut sources = Sources::default();
         let own: Vec<(Option<usize>, Option<usize>)> = read
             .iter()
             .map(|(rule, _)| {
-                let filter = filters.add(&rule.filter, &format!("filter of {}", rule.id));
+                let filter = sources.add_filter(&rule.filter, &format!("filter of {}", rule.id));
                 let what = format!("prefilter of {}", rule.id);
-                (filter, prefilters.add(&rule.prefilter, &what))
+                (filter, sources.add_prefilter(&rule.prefilter, &what))
             })
             .collect();
-        let prefilter = prefilters.add(&config.prefilter, "prefilter");
-        let filter = filters.add(&config.filter, "global filter");
-        let mut constants = Constants::default();
-        let filters = filters.compiled(&mut constants)?;
-        let prefilters = prefilters.compiled(&mut constants)?;
+        let filter = sources.add_filter(&config.filter, "global filter");
+        let filters = sources.compiled()?;
         let places = read.iter().enumerate();
         let index: HashMap<&str, usize> = places
             .map(|(place, (rule, _))| (rule.id.as_str(), place))
@@ -148,7 +142,7 @@ impl Rules {
                 });
                 Ok(Rule {
                     config: Arc::clone(config),
-                    path: patterns.path.map(Matcher::of),
+                    path: patterns.path,
                     filter,
                     prefilter,
                     components: components_of(config, &index)?,
@@ -158,9 +152,7 @@ impl Rules {
         Ok(Self {
             all,
             least_specific: rules.map(|rule| rule.specificity).min().unwrap_or(0),
-            prefilter,
             filter,
-            prefilters,
             filters,
             search: Search::new(wanted)?,
         })

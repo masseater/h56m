@@ -1,14 +1,8 @@
 use std::fmt::Write;
 use std::sync::Arc;
 
+use h56m_filter::Confidence;
 use sha2::{Digest, Sha256};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Confidence {
-    Low,
-    Medium,
-    High,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {

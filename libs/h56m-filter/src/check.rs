@@ -1,124 +1,16 @@
 use anyhow::{Context, Result, bail, ensure};
 
+use crate::confidence::Confidence;
+use crate::function::{Each, Function, Signature};
 use crate::kind::{Kind, Want};
 use crate::op::Op;
-use crate::parse::{ATTRIBUTES, FINDING};
+use crate::parse::{ATTRIBUTES, FINDING, UNSUPPORTED};
 use crate::tree::Expr;
-use crate::value::{Value, confidence};
-use h56m_pattern as pattern;
-
-const FACTS: [(&str, Kind); 14] = [
-    ("secret", Kind::Text),
-    ("match", Kind::Text),
-    ("line", Kind::Text),
-    ("rule_id", Kind::Text),
-    ("description", Kind::Text),
-    ("confidence", Kind::Text),
-    ("context", Kind::Text),
-    ("fragment_raw", Kind::Text),
-    ("entropy", Kind::Text),
-    ("captures", Kind::Captures),
-    ("match_start_idx", Kind::Int),
-    ("match_end_idx", Kind::Int),
-    ("match_line_start_idx", Kind::Int),
-    ("match_line_end_idx", Kind::Int),
-];
-const PATHS: [(&str, Kind); 1] = [("path", Kind::Text)];
-const CLOSURES: [&str; 4] = ["all", "any", "filter", "map"];
-const EXTREMES: [&str; 2] = ["max", "min"];
-const FILTER_ONLY: [&str; 6] = [
-    "entropy",
-    "failsTokenEfficiency",
-    "findMatch",
-    "intersects",
-    "setConfidence",
-    "tokenRatio",
-];
-const UNSUPPORTED: [&str; 54] = [
-    "abs",
-    "bitand",
-    "bitnand",
-    "bitnot",
-    "bitor",
-    "bitshl",
-    "bitshr",
-    "bitushr",
-    "bitxor",
-    "ceil",
-    "concat",
-    "count",
-    "crypto",
-    "date",
-    "duration",
-    "find",
-    "findIndex",
-    "findLast",
-    "findLastIndex",
-    "first",
-    "flatten",
-    "float",
-    "floor",
-    "fromJSON",
-    "fromPairs",
-    "get",
-    "groupBy",
-    "hasPrefix",
-    "hasSuffix",
-    "indexOf",
-    "keys",
-    "last",
-    "lastIndexOf",
-    "mean",
-    "median",
-    "none",
-    "now",
-    "one",
-    "reduce",
-    "reverse",
-    "round",
-    "sort",
-    "sortBy",
-    "splitAfter",
-    "sum",
-    "take",
-    "timezone",
-    "toBase64",
-    "toJSON",
-    "toPairs",
-    "trimPrefix",
-    "trimSuffix",
-    "type",
-    "uniq",
-];
-
-fn signature(name: &str) -> Option<(&'static [Want], usize, Kind)> {
-    Some(match name {
-        "entropy" | "tokenRatio" => (&[Want::Text], 1, Kind::Float),
-        "failsTokenEfficiency" => (&[Want::Text], 1, Kind::Bool),
-        "matchesAny" | "containsAny" | "startsWithAny" | "intersects" => {
-            (&[Want::TextOrWords, Want::Words], 2, Kind::Bool)
-        }
-        "findMatch" => (&[Want::Text, Want::Text], 2, Kind::Text),
-        "setConfidence" | "lower" | "upper" | "trim" | "fromBase64" => {
-            (&[Want::Text], 1, Kind::Text)
-        }
-        "len" => (&[Want::Sized], 1, Kind::Int),
-        "int" => (&[Want::NumberOrText], 1, Kind::Int),
-        "string" => (&[Want::Single], 1, Kind::Text),
-        "replace" => (
-            &[Want::Text, Want::Text, Want::Text, Want::Int],
-            3,
-            Kind::Text,
-        ),
-        "split" => (&[Want::Text, Want::Text], 2, Kind::list(Kind::Text)),
-        "join" => (&[Want::Words, Want::Text], 1, Kind::Text),
-        "repeat" => (&[Want::Text, Want::Int], 2, Kind::Text),
-        _ => return None,
-    })
-}
+use crate::value::Value;
+use h56m_pattern::Matcher;
 
 fn is_function(name: &str) -> bool {
-    signature(name).is_some() || CLOSURES.contains(&name) || EXTREMES.contains(&name)
+    Function::named(name).is_some() || Each::named(name).is_some()
 }
 
 fn literal(expr: &Expr) -> Option<&str> {
@@ -135,29 +27,29 @@ fn literals(expr: &Expr) -> Vec<&str> {
     }
 }
 
-fn check_literals(name: &str, last: &Expr) -> Result<()> {
-    for written in literals(last) {
-        match name {
-            "matchesAny" | "findMatch" | "matches" => {
-                pattern::read(written).with_context(|| format!("invalid regex {written:?}"))?;
-            }
-            "containsAny" => ensure!(!written.is_empty(), "containsAny cannot look for \"\""),
-            "setConfidence" => {
-                confidence(written.as_bytes())
-                    .with_context(|| format!("invalid confidence {written:?}"))?;
-            }
-            _ => {}
-        }
+fn check_patterns(expr: &Expr) -> Result<()> {
+    for written in literals(expr) {
+        Matcher::read(written).with_context(|| format!("invalid regex {written:?}"))?;
     }
     Ok(())
 }
 
-fn listed(input: &str, known: &[(&str, Kind)], name: &str) -> Result<Kind> {
-    let found = known.iter().find(|(known, _)| *known == name);
-    found.map(|(_, kind)| kind.clone()).with_context(|| {
-        let names: Vec<&str> = known.iter().map(|(name, _)| *name).collect();
-        format!("{input} has no {name:?}, only {}", names.join(", "))
-    })
+fn check_literals(function: Function, last: &Expr) -> Result<()> {
+    match function {
+        Function::MatchesAny | Function::FindMatch => check_patterns(last)?,
+        Function::ContainsAny => ensure!(
+            !literals(last).contains(&""),
+            "containsAny cannot look for \"\""
+        ),
+        Function::SetConfidence => {
+            for written in literals(last) {
+                Confidence::named(written.as_bytes())
+                    .with_context(|| format!("invalid confidence {written:?}"))?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn alike(one: &Kind, other: &Kind) -> bool {
@@ -196,8 +88,7 @@ impl Checker {
             Expr::Finding(_) if self.prefilter => {
                 bail!("a prefilter has no {FINDING}, only {ATTRIBUTES}")
             }
-            Expr::Finding(name) => listed(FINDING, &FACTS, name)?,
-            Expr::Attribute(name) => listed(ATTRIBUTES, &PATHS, name)?,
+            Expr::Finding(fact) => fact.kind(),
             Expr::Name(name) => self.named(name)?,
             Expr::Item => self
                 .items
@@ -229,10 +120,10 @@ impl Checker {
                 paired("? :", self.kind(one)?, self.kind(other)?)?
             }
             Expr::Let(name, value, body) => self.binding(name, value, body)?,
-            Expr::Closure(_) => bail!("a closure only stands in {}", CLOSURES.join(", ")),
-            Expr::Call(name, args) => self.call(name, args)?,
+            Expr::Each(each, list, body) => self.each(*each, list, body)?,
+            Expr::Call(function, args) => self.call(*function, args)?,
             Expr::MatchesAny(..) | Expr::ContainsAny(..) => Kind::Bool,
-            Expr::FindMatch(..) => Kind::Text,
+            Expr::Path | Expr::FindMatch(..) => Kind::Text,
         })
     }
 
@@ -310,7 +201,9 @@ impl Checker {
                 both(Want::NumberOrText).map(|_| Kind::Bool)?
             }
             Op::Contains | Op::StartsWith | Op::EndsWith | Op::Matches => {
-                check_literals(sign, right)?;
+                if op == Op::Matches {
+                    check_patterns(right)?;
+                }
                 both(Want::Text).map(|_| Kind::Bool)?
             }
             Op::Equal | Op::Unequal => self.equality(sign, left, right)?,
@@ -371,16 +264,14 @@ impl Checker {
         body
     }
 
-    fn closure(&mut self, name: &str, args: &[Expr]) -> Result<Kind> {
-        let [list, Expr::Closure(body)] = args else {
-            bail!("{name} takes a list and a closure, like {name}(list, {{# != \"\"}})");
-        };
+    fn each(&mut self, each: Each, list: &Expr, body: &Expr) -> Result<Kind> {
+        let name = each.name();
         let kind = self.kind(list)?;
         let Kind::List(item) = kind.clone() else {
             bail!("{name} takes a list, not {kind}");
         };
         self.items.push(*item);
-        let body = if name == "map" {
+        let body = if each == Each::Map {
             self.list(std::slice::from_ref(body)).and_then(|kind| {
                 ensure!(kind != Kind::list(Kind::Nil), "map cannot give only nil");
                 Ok(kind)
@@ -390,45 +281,41 @@ impl Checker {
         };
         self.items.pop();
         let body = body?;
-        Ok(if name == "filter" { kind } else { body })
+        Ok(if each == Each::Filter { kind } else { body })
     }
 
-    fn call(&mut self, name: &str, args: &[Expr]) -> Result<Kind> {
+    fn call(&mut self, function: Function, args: &[Expr]) -> Result<Kind> {
+        let name = function.name();
         ensure!(
-            !self.prefilter || !FILTER_ONLY.contains(&name),
+            !self.prefilter || function.is_for_prefilters(),
             "a prefilter cannot call {name}"
         );
-        if CLOSURES.contains(&name) {
-            return self.closure(name, args);
-        }
-        if EXTREMES.contains(&name) {
-            let [one, other] = args else {
-                bail!("{name} takes 2 values, not {}", args.len());
-            };
-            let one = self.takes(one, Want::Number, name)?;
-            return paired(name, one, self.takes(other, Want::Number, name)?);
-        }
-        let Some((wanted, least, gives)) = signature(name) else {
-            ensure!(!UNSUPPORTED.contains(&name), "{name} is not supported");
-            bail!("unknown function {name}");
-        };
+        let Signature {
+            takes,
+            least,
+            gives,
+        } = function.signature();
         let given = args.len();
         ensure!(
-            (least..=wanted.len()).contains(&given),
+            (least..=takes.len()).contains(&given),
             "{name} takes {} values, not {given}",
-            if least < wanted.len() {
-                format!("{least} or {}", wanted.len())
+            if least < takes.len() {
+                format!("{least} or {}", takes.len())
             } else {
                 least.to_string()
             }
         );
-        for (arg, want) in args.iter().zip(wanted) {
-            self.takes(arg, *want, name)?;
+        let mut same = Kind::Nothing;
+        for (arg, want) in args.iter().zip(takes) {
+            let kind = self.takes(arg, *want, name)?;
+            if gives.is_none() {
+                same = paired(name, same, kind)?;
+            }
         }
         if let Some(last) = args.last() {
-            check_literals(name, last)?;
+            check_literals(function, last)?;
         }
-        Ok(gives)
+        Ok(gives.unwrap_or(same))
     }
 }
 
@@ -533,7 +420,7 @@ mod tests {
         ("map([\"a\"], {nil}) == nil", "map cannot give only nil"),
         (
             "len({\"a\"}) == 1",
-            "a closure only stands in all, any, filter, map",
+            "{ only opens the closure of any, all, filter or map",
         ),
         ("# == \"a\"", "# only stands in a closure"),
         (
@@ -573,7 +460,8 @@ mod tests {
     ];
 
     fn mistake(source: &str) -> String {
-        format!("{:#}", check_filter(&parse(source).unwrap()).unwrap_err())
+        let checked = parse(source).and_then(|program| check_filter(&program));
+        format!("{:#}", checked.unwrap_err())
     }
 
     #[test]
