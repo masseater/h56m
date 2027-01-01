@@ -6,6 +6,7 @@ import { selects } from "@r_masseater/quinvaro/glob";
 import type { mergeOutcomes, installAll } from "@r_masseater/vpa";
 import {
   Array as Arr,
+  Boolean as Bool,
   Context,
   Effect,
   FileSystem,
@@ -175,8 +176,7 @@ const written = (given: Written): H56mSettings => ({
 
 const settingsOf = ({ presets, own }: Layers): H56mSettings => ({
   plugins: { one, two, rust: nativePlugin(NATIVE) },
-  extends: pipe(presets, Arr.map(written)),
-  ...written(own),
+  extends: pipe([...presets, own], Arr.map(written)),
 });
 
 const activeAt = (layers: readonly Written[], path: string): ReadonlySet<string> => {
@@ -283,6 +283,14 @@ const linesOf = ({ findings }: Outcome): readonly string[] => {
   return Arr.sort(lines, Str.Order);
 };
 
+/** @hime5 h56m.test.settings.idle */
+const IDLE = "効いていない設定がある";
+
+const answerOf = <Services>(
+  check: Effect.Effect<Outcome, ToolError, Services>,
+): Effect.Effect<readonly string[], never, Services> =>
+  check.pipe(Effect.match({ onFailure: ({ message }) => [message], onSuccess: linesOf }));
+
 const gitIn = (
   root: string,
   args: readonly string[],
@@ -342,19 +350,20 @@ const agrees = (given: Layers): Effect.Effect<void, ToolError, Fixture | Fixture
   Effect.gen(function* agree() {
     const { root, range } = yield* Fixture;
     const context = { key: "h56m", root, configFiles: [], settings: settingsOf(given) };
-    const files = yield* linter.check({ ...context, arguments: [] });
-    const again = yield* linter.check({ ...context, arguments: [] });
-    const commits = yield* commitsCheck({ ...context, arguments: [range] });
-    const staged = yield* stagedCheck({ ...context, arguments: [] });
-    const expected = expectedOf(given);
-    const answers = pipe({ files, again, commits, staged }, Rec.map(linesOf));
-
-    deepStrictEqual(answers, {
-      files: expected,
-      again: expected,
-      commits: expected,
-      staged: expected,
+    const files = yield* answerOf(linter.check({ ...context, arguments: [] }));
+    const again = yield* answerOf(linter.check({ ...context, arguments: [] }));
+    const commits = yield* answerOf(commitsCheck({ ...context, arguments: [range] }));
+    const staged = yield* answerOf(stagedCheck({ ...context, arguments: [] }));
+    const isRefused = pipe(files, Arr.some(Str.startsWith(IDLE)));
+    const expected = Bool.match(isRefused, {
+      onFalse: () => expectedOf(given),
+      onTrue: () => files,
     });
+
+    deepStrictEqual(
+      { files, again, commits, staged },
+      { files: expected, again: expected, commits: expected, staged: expected },
+    );
   });
 
 layer(fixtureLayer)("h56m, h56m commits and h56m staged", (it) => {

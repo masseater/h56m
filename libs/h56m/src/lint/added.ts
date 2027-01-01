@@ -41,8 +41,13 @@ const checkCommit =
     const files = pipe(texts, Arr.map(Struct.pick(["path", "text"])));
     const isAdded = addsTo(texts);
     return checkNative({ root, files, read: {} })(rules).pipe(
-      Effect.map(Arr.filter(isAdded)),
-      Effect.map(Arr.map((finding) => ({ finding, commit }))),
+      Effect.map(({ findings }) =>
+        pipe(
+          findings,
+          Arr.filter(isAdded),
+          Arr.map((finding) => ({ finding, commit })),
+        ),
+      ),
     );
   };
 
@@ -71,7 +76,7 @@ const addedIn = (root: string, changes: Changes): Place => ({
     return changes.texts(paths).pipe(
       Effect.mapBoth({ onFailure: toolFailed("h56m"), onSuccess: commitsOf }),
       Effect.flatMap((commits) => Effect.forEach(commits, check, { concurrency: 1 })),
-      Effect.map(oncePerPlace),
+      Effect.map((found) => ({ findings: oncePerPlace(found) })),
     );
   },
 });

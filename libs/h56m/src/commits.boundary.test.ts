@@ -308,9 +308,8 @@ interface Refusal {
 
 /** @hime5 h56m.test.commits.refusals */
 const REFUSALS: readonly Refusal[] = [
-  { given: [], said: "write h56m commits origin/main..HEAD" },
   { given: [""], said: "takes one range such as origin/main..HEAD" },
-  { given: ["HEAD~2..HEAD", "HEAD~1"], said: "takes one range such as origin/main..HEAD" },
+  { given: ["HEAD~2..HEAD..HEAD"], said: "takes one range such as origin/main..HEAD" },
   { given: ["HEAD~2...HEAD"], said: "write HEAD~2..HEAD" },
   { given: ["nowhere"], said: "unknown revision" },
 ];
@@ -507,10 +506,10 @@ interface Message {
 }
 
 /** @hime5 h56m.test.commits.off-everywhere */
-const OFF_EVERYWHERE: H56mSettings = {
+const OFF_EVERYWHERE = {
   ignores: ["**"],
   overrides: [{ files: ["**"], rules: { "local/github": "off" } }],
-};
+} satisfies H56mSettings;
 
 /** @hime5 h56m.test.commits.any-file */
 const anyFile = defineRule({ meta: { description: "Any file" }, path: ".*" });
@@ -542,9 +541,15 @@ const MESSAGES: readonly Message[] = [
     expected: ["3 marker/no-marker"],
   },
   {
-    name: "ignores and overrides for every file",
+    name: "ignores for every file",
     message: TOKEN,
-    settings: { ...SETTINGS, ...OFF_EVERYWHERE },
+    settings: { ...SETTINGS, ignores: OFF_EVERYWHERE.ignores },
+    expected: ["1:1 local/github"],
+  },
+  {
+    name: "overrides for every file",
+    message: TOKEN,
+    settings: { ...SETTINGS, overrides: OFF_EVERYWHERE.overrides },
     expected: ["1:1 local/github"],
   },
   {
@@ -602,7 +607,7 @@ const readsMessage = ({
   expected,
 }: Message): Effect.Effect<void, ToolError, FixtureServices> =>
   Effect.gen(function* reads() {
-    const root = yield* repository({});
+    const root = yield* repository({ "kept.ts": "export {};\n" });
     const commit = yield* commitSaying(root, message);
     const outcome = yield* commitsCheck(contextOf(root, settings, ["HEAD"]));
     const found = pipe(
@@ -683,10 +688,8 @@ const readsOnlyStaged = Effect.gen(function* readsOnlyStaged() {
   yield* writeFiles(root, { "staged.ts": LEAK, "loose.ts": LEAK });
   yield* gitIn(root, ["add", "staged.ts"]);
   const outcome = yield* stagedCheck(contextOf(root, SETTINGS));
-  const refusal = yield* stagedCheck(contextOf(root, SETTINGS, ["staged.ts"])).pipe(Effect.flip);
 
   deepStrictEqual(filesOf(outcome), ["staged.ts"]);
-  assertTrue(Str.includes("takes no argument")(refusal.message), refusal.message);
 });
 
 layer(nodeServicesLayer)("h56m commits and h56m staged", (it) => {

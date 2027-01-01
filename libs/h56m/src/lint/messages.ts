@@ -1,5 +1,5 @@
 import { checkNative } from "@r_masseater/vpa-lintframe/addon";
-import { Array as Arr, Effect, Struct } from "effect";
+import { Array as Arr, Effect, Struct, pipe } from "effect";
 
 import type { Message } from "#/changes/index.ts";
 
@@ -28,13 +28,16 @@ const messagesIn = (root: string, messages: readonly Message[]): Place => ({
       messages,
       (message) =>
         checkNative({ root, files: [{ path: NO_PATH, text: message.text }], read: {} })(rules).pipe(
-          Effect.map(Arr.filter(({ file }) => file === NO_PATH)),
-          Effect.map(
-            Arr.map((finding) => ({ ...Struct.omit(finding, ["fix"]), file: placeOf(message) })),
+          Effect.map(({ findings }) =>
+            pipe(
+              findings,
+              Arr.filter(({ file }) => file === NO_PATH),
+              Arr.map((finding) => ({ ...Struct.omit(finding, ["fix"]), file: placeOf(message) })),
+            ),
           ),
         ),
       { concurrency: 1 },
-    ).pipe(Effect.map(Arr.flatten)),
+    ).pipe(Effect.map((found) => ({ findings: Arr.flatten(found) }))),
 });
 
 /** @internal */
