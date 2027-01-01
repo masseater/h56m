@@ -468,7 +468,7 @@ mod tests {
     use std::range::Range;
 
     use fastrand::Rng;
-    use regex::bytes::Regex;
+    use regex::Regex;
 
     use super::{CHUNK, Matcher, Plan, Search, Text, Wanted, behind};
 
@@ -505,6 +505,12 @@ mod tests {
         "[ \n]{0,2}[xy]*",
         "(?m:$)",
     ];
+    const CLASSES: [&str; 10] = [
+        "[<=]", "[a-z]", "[0-9]", "[xy1]", "[sk]", "[^\n]", "[\n ]", "[é=]", "(?s:.)", "[<-?]",
+    ];
+    const COUNTS: [&str; 9] = [
+        "?", "*", "+", "{2}", "{0,2}", "{1,3}", "{2,}", "{0,9}", "{1}",
+    ];
     const PARTS: [&str; 24] = [
         "key", "token", "sk", "KEY", "s", "k", "\u{17f}", "\u{212a}", "\n", "\n", " ", " ", "=",
         "=", "1", "12", "x", "y", ".", "<", "a", "a\nb", "é", "abc",
@@ -528,7 +534,24 @@ mod tests {
         format!("{flag}(?:{})", branches.join("|"))
     }
 
-    fn plain(regex: &Regex, text: &[u8]) -> Vec<Range<usize>> {
+    fn piece(random: &mut Rng, words: &[&str], depth: usize) -> String {
+        let count = 1 + random.usize(..3);
+        let kind = random.usize(..if depth == 0 { 3 } else { 6 });
+        let mut inner = |between: &str| {
+            let pieces = (0..count).map(|_| piece(random, words, depth - 1));
+            format!("(?:{})", pieces.collect::<Vec<_>>().join(between))
+        };
+        match kind {
+            0 => format!("(?:{})", words.join("|")),
+            1 => random.choice(PARTS).unwrap().replace('.', r"\."),
+            2 => (*random.choice(CLASSES).unwrap()).to_owned(),
+            3 => inner("|"),
+            4 => inner(""),
+            _ => format!("{}{}", inner(""), random.choice(COUNTS).unwrap()),
+        }
+    }
+
+    fn plain(regex: &Regex, text: &str) -> Vec<Range<usize>> {
         let found = regex.find_iter(text);
         found.map(|one| one.range().into()).collect()
     }
@@ -572,9 +595,14 @@ mod tests {
     fn a_rule_finds_what_its_regex_finds_in_the_whole_text() {
         let mut random = Rng::with_seed(17);
         let mut kinds = [0; 4];
-        for _ in 0..1_500 {
+        for round in 0..3_000 {
             let words = WORDS[random.usize(..WORDS.len())];
-            let pattern = pattern(&mut random, words);
+            let pattern = if round % 2 == 0 {
+                pattern(&mut random, words)
+            } else {
+                let flag = random.choice(["", "(?i)"]).unwrap();
+                format!("{flag}{}", piece(&mut random, words, 3))
+            };
             let regex = Regex::new(&pattern).unwrap();
             let alone = Alone::new(&pattern, words);
             for _ in 0..12 {
@@ -582,7 +610,7 @@ mod tests {
                 let text = joined(&mut random, count);
                 let lowered = text.to_ascii_lowercase();
                 let expected = if words.iter().any(|word| lowered.contains(word)) {
-                    plain(&regex, text.as_bytes())
+                    plain(&regex, &text)
                 } else {
                     Vec::new()
                 };
@@ -603,7 +631,7 @@ mod tests {
             ("AKIA[0-9]", "AKIA", "AKIA1"),
         ] {
             let alone = Alone::new(pattern, &[word]);
-            let expected = plain(&Regex::new(pattern).unwrap(), text.as_bytes());
+            let expected = plain(&Regex::new(pattern).unwrap(), text);
             assert_eq!(expected.len(), 1, "{pattern}");
             assert_eq!(alone.found(text), expected, "{pattern}");
             let far = format!("{}{text}", "é".repeat(CHUNK / 2 - 1));
@@ -637,7 +665,7 @@ mod tests {
             let alone = Alone::new(pattern, words);
             for text in text {
                 let found = alone.found(text);
-                let whole = plain(&Regex::new(pattern).unwrap(), text.as_bytes());
+                let whole = plain(&Regex::new(pattern).unwrap(), text);
                 assert_eq!(found, whole, "{text}");
                 assert_eq!(found[0].start, start, "{text}");
             }
@@ -658,7 +686,7 @@ mod tests {
             for place in CHUNK - 12..CHUNK + 3 {
                 let rest = "\n".repeat(CHUNK + 100);
                 let text = format!("{}xkey =1 12<zq3 \u{17f}k{rest}", "\n".repeat(place));
-                let expected = plain(&regex, text.as_bytes());
+                let expected = plain(&regex, &text);
                 assert_eq!(expected.len(), 1, "{pattern}");
                 assert_eq!(alone.found(&text), expected, "{pattern} {place}");
             }

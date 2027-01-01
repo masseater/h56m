@@ -593,3 +593,5 @@
 {"filter":"nil == (len(finding.secret) > 5 ? nil : [\"a\"])","secret":"ab","captures":null,"answer":"false"}
 {"filter":"finding.captures == nil","secret":"ab","captures":null,"answer":"true"}
 {"filter":"finding.captures != nil","secret":"ab","captures":null,"answer":"false"}
+{"filter":"split(finding.secret, \"-\")?.[0] == \"a\"","secret":"a-b","captures":null,"answer":"true"}
+{"filter":"split(finding.secret, \"-\")?.[0] == nil","secret":"a-b","captures":null,"answer":"false"}

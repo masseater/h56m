@@ -314,7 +314,7 @@ mod tests {
     use super::{check_filter, check_prefilter};
     use crate::parse::parse;
 
-    const MISTAKES: [(&str, &str); 33] = [
+    const MISTAKES: [(&str, &str); 38] = [
         ("entropi(finding.secret) < 3", "unknown function entropi"),
         (
             "matchesAny(findings.secret, [\"a\"])",
@@ -355,6 +355,20 @@ mod tests {
         (
             "finding.secret == 3",
             "== takes two values of one kind, not a text and a whole number",
+        ),
+        (
+            "finding.captures == \"\"",
+            "== takes two values of one kind, not the captures and a text",
+        ),
+        (
+            "(true ? finding.captures : nil) == nil",
+            "? : takes two values of one kind, not the captures and nil",
+        ),
+        ("lower(nil) == \"\"", "lower takes a text, not nil"),
+        ("[] + 1 == 1", "not an empty list"),
+        (
+            "lower(finding.secret == \"\") == \"\"",
+            "lower takes a text, not true or false",
         ),
         (
             "[1, 2] == [1.0, 2.0]",

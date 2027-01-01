@@ -563,6 +563,7 @@ mod tests {
             vec!["a"; 20_000].join(" && "),
             vec!["a"; 20_000].join(" or "),
             format!("[{}]", vec!["a"; 20_000].join(", ")),
+            format!("[{}]", vec!["-a"; 20_000].join(", ")),
             nested("(", ")", DEEPEST - 1),
             vec!["a"; DEEPEST].join(" + "),
         ] {
