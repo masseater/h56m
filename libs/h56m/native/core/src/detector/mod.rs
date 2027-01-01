@@ -21,7 +21,7 @@ use rayon::prelude::*;
 use serde_json::Value;
 use tracing::info_span;
 
-use crate::finding::{Finding, digest_of};
+use crate::finding::Finding;
 use config::Config;
 use excerpt::{Excerpts, Secrets};
 use hits::Hit;
@@ -57,7 +57,6 @@ pub struct Detector {
 
 struct Source<'a> {
     path: &'a str,
-    file: &'a [u8],
     commit: Option<String>,
 }
 
@@ -86,11 +85,6 @@ impl Detector {
         hit: &Hit,
     ) -> Finding {
         let rule = self.scanner.rule(hit);
-        let digest = digest_of(if rule.reads_text() {
-            &hit.secret
-        } else {
-            source.file
-        });
         let (before_start, before_end) = columns.before(hit.start, hit.end);
         let confidence = hit.confidence.or(rule.config.confidence);
         Finding {
@@ -103,7 +97,6 @@ impl Detector {
             end_line: hit.end_line + above,
             end_column: before_end,
             excerpt: excerpts.of(hit),
-            digest,
             secret: String::from_utf8_lossy(&hit.secret).into_owned(),
             commit: source.commit.clone(),
             encoded: hit.encoded,
@@ -111,11 +104,7 @@ impl Detector {
     }
 
     pub fn scan(&self, path: &str, text: &[u8]) -> Result<Vec<Finding>> {
-        let source = Source {
-            path,
-            file: text,
-            commit: None,
-        };
+        let source = Source { path, commit: None };
         self.scan_blocks(&source, [(text, 0)])
     }
 
@@ -184,7 +173,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{BYTE_ORDER_MARK, Compiled, Detector, HELD};
-    use crate::finding::{Finding, digest_of};
+    use crate::finding::Finding;
     use h56m_filter::Confidence;
 
     const TOKEN: &str = concat!("ghp", "_4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T");
@@ -241,7 +230,6 @@ mod tests {
         assert_eq!(finding.rule, "github-pat");
         assert_eq!(finding.path, "a.ts");
         assert_eq!(finding.secret, TOKEN);
-        assert_eq!(finding.digest, digest_of(TOKEN.as_bytes()));
         assert_eq!(finding.confidence, Confidence::Medium);
         assert!(!finding.encoded);
         assert!(finding.description.contains("GitHub"));
@@ -467,6 +455,15 @@ mod tests {
                 "let kind = finding.captures; kind[\"a\"] == \"b\"",
             ),
             ("entropy", "finding.entropy == \"0\""),
+            (
+                "fragment_raw",
+                "finding.fragment_raw[finding.match_start_idx:finding.match_end_idx] == \"known\"",
+            ),
+            (
+                "match_start_idx",
+                "finding.line[finding.match_start_idx - finding.match_line_start_idx:] == \"known\"",
+            ),
+            ("context", "finding.context contains \"known\""),
         ] {
             let refusal = Detector::new(&extended("filter", json!(source))).err();
             assert_eq!(

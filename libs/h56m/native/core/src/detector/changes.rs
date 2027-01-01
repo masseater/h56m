@@ -6,41 +6,53 @@ use h56m_git::{Addition, Changes};
 use super::{Detector, Source};
 use crate::finding::Finding;
 
+type Found = (Finding, Option<String>);
+
+fn place((finding, version): &Found) -> impl Ord {
+    let Finding {
+        path,
+        line,
+        column,
+        rule,
+        secret,
+        ..
+    } = finding;
+    (path, line, column, rule, secret, version)
+}
+
 impl Detector {
-    fn scan_addition(&self, addition: &Addition<'_>) -> Result<Vec<Finding>> {
+    fn scan_addition(&self, addition: &Addition<'_>) -> Result<Vec<Found>> {
         let source = Source {
             path: addition.path(),
-            file: addition.file(),
             commit: addition.commit(),
         };
-        self.scan_blocks(&source, addition.blocks())
+        let findings = self.scan_blocks(&source, addition.blocks())?;
+        let found = findings.into_iter().map(|finding| {
+            let version = finding.secret.is_empty().then(|| addition.blob());
+            (finding, version)
+        });
+        Ok(found.collect())
     }
 
     pub fn scan_changes(&self, changes: &Changes, paths: &HashSet<&str>) -> Result<Vec<Finding>> {
         let found = changes.each(paths, |addition| self.scan_addition(addition))?;
         let mut seen = HashSet::new();
-        let mut findings: Vec<Finding> = found.into_iter().flatten().collect();
-        findings.retain(|finding| {
+        let mut found: Vec<Found> = found.into_iter().flatten().collect();
+        found.retain(|(finding, version)| {
             seen.insert((
                 finding.path.clone(),
                 finding.rule.clone(),
-                finding.digest.clone(),
+                finding.secret.clone(),
+                version.clone(),
             ))
         });
-        findings.sort_by(|left, right| {
-            let position = |finding: &Finding| (finding.line, finding.column);
-            left.path
-                .cmp(&right.path)
-                .then_with(|| position(left).cmp(&position(right)))
-                .then_with(|| (&left.rule, &left.digest).cmp(&(&right.rule, &right.digest)))
-        });
-        Ok(findings)
+        found.sort_by(|left, right| place(left).cmp(&place(right)));
+        Ok(found.into_iter().map(|(finding, _)| finding).collect())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
     use std::path::Path;
     use std::process::Command;
 
@@ -48,7 +60,7 @@ mod tests {
     use serde_json::json;
 
     use crate::Detector;
-    use crate::finding::{Finding, digest_of};
+    use crate::finding::Finding;
 
     const TOKEN: &str = concat!("ghp", "_4Fq8sLm2Zt9Wn6Rb1Yc3Xv7Hk5Pd0Ja8Qe2T");
     const NONE: [&str; 0] = [];
@@ -130,28 +142,18 @@ mod tests {
     }
 
     #[test]
-    fn a_file_found_by_its_name_has_the_digest_of_each_version() {
+    fn a_file_found_by_its_name_is_reported_once_for_each_version() {
         let keys = json!({ "rules": [{ "id": "key-file", "path": "\\.key$" }] });
         let (directory, base) = repository();
         let root = directory.path();
         let first = "one\ntwo\nthree\n";
         let second = "1\ntwo\n3\n";
-        commit(root, "a.key", first);
-        commit(root, "a.key", second);
+        let commits = [first, second].map(|text| commit(root, "a.key", text));
         let detector = Detector::new(&keys).unwrap();
         let found = scanned(&detector, root, &history(Some(base)));
-        let digests: BTreeSet<&str> = found
-            .iter()
-            .map(|finding| finding.digest.as_str())
-            .collect();
-        assert_eq!(found.len(), 2);
-        assert_eq!(
-            digests,
-            BTreeSet::from([
-                digest_of(first.as_bytes()).as_str(),
-                digest_of(second.as_bytes()).as_str()
-            ])
-        );
+        let mut reported: Vec<String> = found.into_iter().filter_map(|one| one.commit).collect();
+        reported.sort_by_key(|commit| commits.iter().position(|made| made == commit));
+        assert_eq!(reported, commits);
     }
 
     #[test]

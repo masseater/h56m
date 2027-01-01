@@ -87,7 +87,8 @@ impl<'a> Unique<'a> {
 
 fn refuse_value(part: &mut Expr) -> Result<()> {
     match part {
-        Expr::Finding(fact @ (Fact::Secret | Fact::Match | Fact::Captures | Fact::Entropy)) => {
+        Expr::Finding(Fact::Line | Fact::RuleId | Fact::Description | Fact::Confidence) => Ok(()),
+        Expr::Finding(fact) => {
             bail!(
                 "the global filter cannot read finding.{}, decide by the path, the line or the \
                  rule, and write the form of a value that is no secret in the filter of its rule",
