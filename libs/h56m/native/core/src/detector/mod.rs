@@ -718,6 +718,25 @@ mod tests {
     }
 
     #[test]
+    fn a_component_that_decoding_removes_keeps_its_place() {
+        let encoded = base64::engine::general_purpose::STANDARD.encode("near123456789012");
+        let config = json!({ "rules": [
+            {
+                "id": "pair", "regex": "pair", "specificity": 2, "components": [
+                    { "id": "near", "within": "80C" },
+                    { "id": "written", "within": "80C", "optional": true }
+                ]
+            },
+            { "id": "near", "regex": "near[0-9]{12}|side", "specificity": 1, "skipReport": true },
+            { "id": "written", "regex": "bmVh[0-9A-Za-z]+", "specificity": 1 },
+            { "id": "generic", "regex": "[0-9A-Za-z]{20,}" }
+        ] });
+        let detector = detector(&config);
+        let text = format!("pair side {encoded}");
+        assert_eq!(rules(&detector, &text), ["pair"]);
+    }
+
+    #[test]
     fn a_distance_of_the_largest_number_reaches_the_whole_text() {
         for within in ["18446744073709551615C", "18446744073709551615L"] {
             let config = json!({ "rules": [

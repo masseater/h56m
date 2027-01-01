@@ -85,7 +85,7 @@ impl<'a> Judge<'a> {
     }
 
     fn keep(&mut self, id: usize, rule: &Rule, mut hits: Vec<Hit>, earlier: usize) {
-        let mut is_replaced = false;
+        claim(&mut self.owners, self.rules, &hits);
         if !rule.components.is_empty() && earlier > 0 {
             let place_of = |hit: &Hit| (hit.start, hit.end, Arc::clone(&hit.secret));
             let known = self.hits[..earlier].iter().enumerate().rev();
@@ -96,22 +96,12 @@ impl<'a> Judge<'a> {
             hits.retain_mut(|hit| {
                 let same = known.get(&place_of(hit));
                 if let Some(at) = same {
-                    self.hits[*at].components = std::mem::take(&mut hit.components);
-                    is_replaced = true;
+                    self.hits[*at].components.append(&mut hit.components);
                 }
                 same.is_none()
             });
         }
-        if is_replaced {
-            self.hits.append(&mut hits);
-            self.owners = Owners::default();
-            for hits in self.hits.chunk_by(|one, other| one.rule == other.rule) {
-                claim(&mut self.owners, self.rules, hits);
-            }
-        } else {
-            claim(&mut self.owners, self.rules, &hits);
-            self.hits.append(&mut hits);
-        }
+        self.hits.append(&mut hits);
     }
 
     pub fn reported(self) -> Vec<Hit> {
