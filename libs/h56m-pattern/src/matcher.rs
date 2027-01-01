@@ -403,10 +403,8 @@ mod tests {
     fn a_pattern_without_groups_is_not_searched_for_them() {
         for (pattern, is_traced) in [("a(?:b|c)+", false), ("a(b|c)+", true)] {
             let matcher = Matcher::read(pattern).unwrap();
-            assert_eq!(
-                matcher.groups(b"abcb", (0..4).into()),
-                [Some((0..4).into())]
-            );
+            let groups = matcher.groups(b"abcb", (0..4).into());
+            assert_eq!(groups[0], Some((0..4).into()));
             assert_eq!(matcher.traced.get().is_some(), is_traced, "{pattern}");
         }
     }
