@@ -11,8 +11,8 @@ publish = false
 anyhow.workspace = true
 regex-automata = { workspace = true, features = [
   "hybrid",
+  "meta",
   "nfa-backtrack",
-  "nfa-pikevm",
   "nfa-thompson",
   "perf-inline",
   "std",

@@ -2,13 +2,13 @@ use std::range::Range;
 use std::sync::OnceLock;
 
 use anyhow::{Result, anyhow};
-use regex_automata::PatternID;
-use regex_automata::nfa::thompson::WhichCaptures;
+use regex_automata::meta::Regex;
+use regex_automata::{Anchored, Input, PatternID};
 use regex_syntax::hir::Hir;
 
 use crate::automaton::Automaton;
-use crate::compiler::{Limits, compile};
-use crate::groups::{Groups, Tracer};
+use crate::compiler::Limits;
+use crate::groups::Groups;
 use crate::syntax;
 
 const LIMITS: Limits = Limits {
@@ -17,7 +17,7 @@ const LIMITS: Limits = Limits {
 };
 
 type Lazy<T> = OnceLock<Option<T>>;
-type Traced = OnceLock<Result<Tracer, String>>;
+type Traced = OnceLock<Result<Regex, String>>;
 
 impl std::fmt::Debug for Matcher {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -88,7 +88,7 @@ impl Matcher {
         self.tail.get_or_init(build).as_ref()
     }
 
-    fn traced(&self) -> Result<&Tracer, &String> {
+    fn traced(&self) -> Result<&Regex, &String> {
         let build = || traced(&self.hir, self.limits).map_err(|error| format!("{error:#}"));
         self.traced.get_or_init(build).as_ref()
     }
@@ -96,7 +96,7 @@ impl Matcher {
     pub fn names(&self) -> impl Iterator<Item = Option<&str>> {
         self.traced()
             .into_iter()
-            .flat_map(|tracer| tracer.nfa().group_info().pattern_names(PatternID::ZERO))
+            .flat_map(|regex| regex.group_info().pattern_names(PatternID::ZERO))
     }
 
     pub fn is_match(&self, text: &[u8]) -> bool {
@@ -162,17 +162,25 @@ impl Matcher {
 
     pub fn groups(&self, text: &[u8], whole: Range<usize>) -> Groups {
         let has_groups = self.group_count() > 0;
-        let tracer = has_groups.then(|| self.traced().ok()).flatten();
-        tracer.map_or_else(
-            || Groups::without_parts(whole),
-            |tracer| tracer.trace(text, whole),
-        )
+        let Some(regex) = has_groups.then(|| self.traced().ok()).flatten() else {
+            return Groups::without_parts(whole);
+        };
+        let input = Input::new(text)
+            .range(whole.start..whole.end)
+            .anchored(Anchored::Yes);
+        let mut slots = vec![None; regex.group_info().slot_len()];
+        regex.search_slots(&input, &mut slots);
+        Groups::of(slots)
     }
 }
 
-fn traced(hir: &Hir, limits: Limits) -> Result<Tracer> {
+fn traced(hir: &Hir, limits: Limits) -> Result<Regex> {
+    let config = Regex::config()
+        .auto_prefilter(false)
+        .hybrid(false)
+        .nfa_size_limit(Some(limits.nfa));
     let hir = syntax::compact(hir, true);
-    Tracer::new(compile(&hir, false, WhichCaptures::All, limits)?)
+    Ok(Regex::builder().configure(config).build_from_hir(&hir)?)
 }
 
 #[cfg(test)]

@@ -98,7 +98,7 @@ impl Checker {
                 paired("? :", self.kind(one)?, self.kind(other)?)?
             }
             Expr::Let(name, value, body) => self.binding(name, value, body)?,
-            Expr::Each(each, list, body) => self.each(*each, list, body)?,
+            Expr::Each(each, _, list, body) => self.each(*each, list, body)?,
             Expr::Filtered(..)
             | Expr::First(..)
             | Expr::Counted(..)

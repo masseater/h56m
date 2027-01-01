@@ -139,7 +139,7 @@ impl<'e> Machine<'e, '_> {
                 self.names.pop();
                 body
             }
-            Expr::Each(each, list, body) => match each {
+            Expr::Each(each, _, list, body) => match each {
                 Each::All => self.decided(list, body, false)?,
                 Each::Any => self.decided(list, body, true)?,
                 Each::Filter => self.filtered(list, body, None)?,

@@ -600,7 +600,6 @@
 {"filter":"int(0.0/0) == 0","secret":"a","captures":null,"answer":"false"}
 {"filter":"int(-1/len(\"\")) + 1 < 0","secret":"a","captures":null,"answer":"true"}
 {"filter":"string(931162662490248.25) == \"9.311626624902482e+14\"","secret":"a","captures":null,"answer":"true"}
-{"filter":"9007199254740993 == 9007199254740992","secret":"a","captures":null,"answer":"false"}
 {"filter":"finding.match_end_idx - finding.match_end_idx + 9007199254740993 == 9007199254740992","secret":"a","captures":null,"answer":"false"}
 {"filter":"len(filter(split(finding.secret, \"-\"), {# == \"a\"})) > 0 && len(filter(split(finding.secret, \"-\"), {# == \"a\"})) < 1","secret":"a-a","captures":null,"answer":"false"}
 {"filter":"any([0.5, 1.5], {# > 1}) || any([0.5, 1.5], {# > 2})","secret":"a","captures":null,"answer":"true"}

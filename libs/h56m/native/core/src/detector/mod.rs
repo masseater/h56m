@@ -157,7 +157,7 @@ impl Detector {
             |secret: &[u8]| !self.ignored.is_empty() && self.ignored.contains(&digest_of(secret));
         let scanned = blocks.into_iter().filter_map(|(text, above)| {
             let text = lossy::decoded(text);
-            let mut hits = self.scanner.scan(source.path, &text, is_ignored);
+            let mut hits = self.scanner.scan(source.path, &text, &is_ignored);
             hits.sort_by_key(|hit| (hit.start, hit.end));
             (!hits.is_empty()).then_some((text, above, hits))
         });
@@ -775,8 +775,21 @@ mod tests {
         let one = |rule: &str| vec![(rule.to_owned(), "**** *****".to_owned())];
         assert_eq!(found(&[]), one("pair"));
         assert_eq!(found(&["id_a"]), one("key"));
-        assert_eq!(found(&["key_b"]), one("pair"));
+        assert_eq!(found(&["key_b"]), []);
         assert_eq!(found(&["id_a", "key_b"]), []);
+    }
+
+    #[test]
+    fn an_ignored_secret_does_not_hide_a_weaker_one_in_it() {
+        let config = json!({ "rules": [
+            { "id": "url", "regex": "postgres://\\S+", "specificity": 1 },
+            { "id": "password", "regex": "://[a-z]+:([^@]+)@" }
+        ] });
+        let url = "postgres://app:hunter2hunter2@db.example/main";
+        let text = format!("u = {url}");
+        assert_eq!(rules(&detector(&config), &text), ["url"]);
+        let ignoring = Detector::new(&config, [digest_of(url.as_bytes())]).unwrap();
+        assert_eq!(rules(&ignoring, &text), ["password"]);
     }
 
     #[test]

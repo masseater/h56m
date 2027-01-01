@@ -178,7 +178,12 @@ pub fn decimal(number: f64) -> String {
     let shortest = format!("{number:e}");
     let (digits, _) = shortest.split_once('e').unwrap_or_default();
     let places = digits.split_once('.').map_or(0, |(_, after)| after.len());
-    let scientific = format!("{number:.places$e}");
+    let closest = format!("{number:.places$e}");
+    let scientific = if closest.parse() == Ok(number) {
+        closest
+    } else {
+        shortest
+    };
     let (digits, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
     match exponent.parse::<i32>() {
         Ok(exponent) if !(-4..6).contains(&exponent) => {
@@ -279,6 +284,7 @@ mod tests {
             (1_234_567.0, "1.234567e+06"),
             (1e21, "1e+21"),
             (1.5e-5, "1.5e-05"),
+            (1.0 / 16_777_216.0, "5.960464477539063e-08"),
             (0.0001, "0.0001"),
             (-1.25e100, "-1.25e+100"),
             (f64::NAN, "NaN"),

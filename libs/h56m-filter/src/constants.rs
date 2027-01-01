@@ -56,6 +56,13 @@ fn list(items: Vec<Expr>) -> Expr {
     }
 }
 
+fn computed(value: Value) -> Result<Expr> {
+    let is_negative_zero =
+        matches!(value, Value::Float(number) if number == 0.0 && number.is_sign_negative());
+    ensure!(!is_negative_zero, "-0.0 is not supported, write 0.0");
+    Ok(Expr::Constant(value))
+}
+
 fn conditions(mut parts: Vec<Expr>, decided: bool, join: fn(Vec<Expr>) -> Expr) -> Expr {
     let is = |part: &Expr, wanted: bool| matches!(part, Expr::Constant(Value::Bool(found)) if *found == wanted);
     if parts.iter().any(|part| is(part, decided)) {
@@ -104,18 +111,18 @@ impl Constants {
                 value => Expr::Not(Box::new(value)),
             },
             Expr::Negate(value) => match *value {
-                Expr::Constant(value) => Expr::Constant(value.negated()?),
+                Expr::Constant(value) => computed(value.negated()?)?,
                 value => Expr::Negate(Box::new(value)),
             },
             Expr::All(parts) => conditions(parts, false, Expr::All),
             Expr::Any(parts) => conditions(parts, true, Expr::Any),
             Expr::Binary(op, left, right) => self.binary(op, *left, *right)?,
-            Expr::Each(Each::Filter, list, body) => match *list {
-                Expr::Each(Each::Filter, list, first) => {
+            Expr::Each(Each::Filter, written, list, body) => match *list {
+                Expr::Each(Each::Filter, _, list, first) => {
                     let both = conditions(vec![*first, *body], false, Expr::All);
-                    Expr::Each(Each::Filter, list, Box::new(both))
+                    Expr::Each(Each::Filter, written, list, Box::new(both))
                 }
-                list => Expr::Each(Each::Filter, Box::new(list), body),
+                list => Expr::Each(Each::Filter, written, Box::new(list), body),
             },
             Expr::Call(function, args) => self.call(function, args)?,
             expr => expr,
@@ -137,7 +144,7 @@ impl Constants {
                 _ => None,
             };
             if let Some(known) = known {
-                return Ok(Expr::Constant(known));
+                return computed(known);
             }
         }
         if op == Op::Matches
@@ -212,6 +219,15 @@ mod tests {
             panic!("{source}");
         };
         assert!(matches!(*inner, Expr::Binary(..)));
+    }
+
+    #[test]
+    fn refuses_a_negative_zero_which_betterleaks_takes_for_the_zero_before_it() {
+        for source in ["string(-0.0) == string(0.0)", "1 / (0.0 * -1) > 0"] {
+            let folded = Constants::default().fold(&mut parse(source).unwrap());
+            let refusal = folded.unwrap_err().to_string();
+            assert_eq!(refusal, "-0.0 is not supported, write 0.0", "{source}");
+        }
     }
 
     #[test]
