@@ -227,6 +227,10 @@ mod tests {
                 assert_eq!(found, matcher.starts_forward(bytes, 0, bytes.len()));
                 found.retain(|at| text.is_char_boundary(*at));
                 assert_eq!(found, starts, "{pattern} {text:?}");
+                let apart = official
+                    .find_iter(bytes)
+                    .map(|found| (found.start(), found.end()));
+                assert_eq!(matcher.matches(bytes, &starts), apart.collect::<Vec<_>>());
                 assert_eq!(matcher.is_match(bytes), official.is_match(bytes));
             }
         }
@@ -342,6 +346,14 @@ mod tests {
     }
 
     #[test]
+    fn matches_never_overlap() {
+        let matcher = Matcher::from_pattern("aa?|b*").unwrap();
+        assert_eq!(matcher.matches(b"aaa", &[0, 1, 2]), [(0, 2), (2, 3)]);
+        assert_eq!(matcher.matches(b"aaa", &[1]), [(1, 3)]);
+        assert_eq!(matcher.matches(b"cbb", &[0, 1, 2]), [(0, 0), (1, 3)]);
+    }
+
+    #[test]
     fn a_match_never_begins_inside_a_character() {
         let matcher = Matcher::from_pattern(r"\B").unwrap();
         assert!(!matcher.is_match("aéa".as_bytes()));
@@ -365,6 +377,15 @@ mod tests {
             assert_eq!(matcher.groups(b"abcb", 0, 4).get(0), Some((0, 4)));
             assert_eq!(matcher.traced.get().is_some(), is_traced, "{pattern}");
         }
+    }
+
+    #[test]
+    fn groups_are_found_without_trying_every_way_to_match() {
+        let matcher = Matcher::from_pattern("((?:a|aa)+)x|(a+)y").unwrap();
+        let text = format!("{}y", "a".repeat(400));
+        let groups = matcher.groups(text.as_bytes(), 0, text.len());
+        assert_eq!(groups.get(1), None);
+        assert_eq!(groups.get(2), Some((0, 400)));
     }
 
     #[test]

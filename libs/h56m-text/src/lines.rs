@@ -108,7 +108,7 @@ impl<'a> Columns<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Columns, Lines};
+    use super::{Columns, Lines, line_end, line_start, lines_after, lines_before};
     use fastrand::Rng;
 
     #[test]
@@ -133,6 +133,35 @@ mod tests {
                 let expected = [start, end].map(|at| line_of(at).encode_utf16().count());
                 assert_eq!(<[usize; 2]>::from(columns.before(start, end)), expected);
                 assert_eq!(lines.number(end), text[..end].matches('\n').count() + 1);
+            }
+        }
+    }
+
+    #[test]
+    fn reaches_the_edges_of_the_lines_around_a_place() {
+        let mut random = Rng::with_seed(7);
+        for _ in 0..500 {
+            let text: String = (0..random.usize(..20))
+                .map(|_| *random.choice(&["a", "bc", "\n"]).unwrap())
+                .collect();
+            let (bytes, mut end) = (text.as_bytes(), 0);
+            let edges = |line: &str| {
+                let start = end;
+                end += line.len() + 1;
+                (start, end - 1)
+            };
+            let lines: Vec<(usize, usize)> = text.split('\n').map(edges).collect();
+            for at in 0..=text.len() {
+                let line = text[..at].matches('\n').count();
+                assert_eq!((line_start(bytes, at), line_end(bytes, at)), lines[line]);
+                for (away, count) in (0..4).zip(0..) {
+                    let last = (line + away).min(lines.len() - 1);
+                    assert_eq!(
+                        lines_before(bytes, at, count),
+                        lines[line.saturating_sub(away)].0
+                    );
+                    assert_eq!(lines_after(bytes, at, count), lines[last].1);
+                }
             }
         }
     }
