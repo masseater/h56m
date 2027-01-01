@@ -7,10 +7,10 @@ import { expect } from "vite-plus/test";
 
 import { H56mError } from "#/errors.ts";
 import { TOKEN } from "#/repository.test.fixture.ts";
+import type { Secret } from "#/secret.ts";
 
 import type { Chosen } from "./engine.ts";
 import { chosenIn, makeDetector } from "./index.ts";
-import type { Finding } from "./index.ts";
 
 /** @hime5 h56m.test.detector.watashi */
 const WATASHI = "wt_abcdefghij0123456789";
@@ -44,16 +44,16 @@ const ASSIGNED = `const t = "${TOKEN}";\n`;
 /** @hime5 h56m.test.detector.both */
 const BOTH = `${TOKEN}\n${WATASHI}\n`;
 
-const rulesOf = Arr.map(({ rule }: Finding) => rule);
+const rulesOf = Arr.map(({ rule }: Secret) => rule);
 
-const pathsOf = Arr.map(({ path }: Finding) => path);
+const pathsOf = Arr.map(({ path }: Secret) => path);
 
-const scanned = (text: string): Effect.Effect<readonly Finding[], H56mError> =>
+const scanned = (text: string): Effect.Effect<readonly Secret[], H56mError> =>
   makeDetector({ rules: PRESET }).pipe(
     Effect.flatMap((detector) => detector.scanText({ path: "a.ts", text })),
   );
 
-const onlyFinding = (text: string): Effect.Effect<Finding> =>
+const onlyFinding = (text: string): Effect.Effect<Secret> =>
   scanned(text).pipe(Effect.map(Arr.head), Effect.flatMap(Effect.fromOption), Effect.orDie);
 
 /** @hime5 h56m.test.detector.uses-upstream-rules */

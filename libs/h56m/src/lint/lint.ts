@@ -3,7 +3,8 @@ import { isNativeRule } from "@r_masseater/vpa-lintframe/addon";
 import { Array as Arr, Boolean as Bool, Effect, Record as Rec, pipe } from "effect";
 
 import { detectorFor } from "#/detector/index.ts";
-import type { Chosen, Finding as Secret } from "#/detector/index.ts";
+import type { Chosen } from "#/detector/index.ts";
+import type { Secret } from "#/secret.ts";
 import type { Own } from "#/settings.ts";
 import type { Finding, ToolError, ToolServices } from "#/tool.ts";
 

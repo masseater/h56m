@@ -1,11 +1,8 @@
 import type { defineLinter } from "@r_masseater/vpa-lintframe";
 
+import type { Secret } from "#/secret.ts";
+
 type RuleMeta = Parameters<ReturnType<typeof defineLinter>["defineRule"]>[0];
-
-/** @hime5 h56m.rule.confidences */
-export const CONFIDENCES = ["low", "medium", "high"] as const;
-
-export type Confidence = (typeof CONFIDENCES)[number];
 
 /** @hime5 h56m.rule.component */
 export interface Component {
@@ -24,6 +21,6 @@ export interface H56mRule extends RuleMeta {
   readonly skipReport?: boolean;
   readonly filter?: string;
   readonly prefilter?: string;
-  readonly confidence?: Confidence;
+  readonly confidence?: Secret["confidence"];
   readonly components?: readonly Component[];
 }

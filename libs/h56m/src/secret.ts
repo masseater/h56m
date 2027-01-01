@@ -1,12 +1,10 @@
 import { Schema } from "effect";
 
-import { CONFIDENCES } from "#/rule.ts";
-
-/** @hime5 h56m.finding.finding-schema */
-export const FindingSchema = Schema.Struct({
+/** @hime5 h56m.secret.secret-schema */
+export const SecretSchema = Schema.Struct({
   rule: Schema.String,
   description: Schema.String,
-  confidence: Schema.Literals(CONFIDENCES),
+  confidence: Schema.Literals(["low", "medium", "high"]),
   path: Schema.String,
   line: Schema.Int,
   column: Schema.Int,
@@ -18,4 +16,4 @@ export const FindingSchema = Schema.Struct({
   encoded: Schema.Boolean,
 });
 
-export type Finding = typeof FindingSchema.Type;
+export type Secret = typeof SecretSchema.Type;
