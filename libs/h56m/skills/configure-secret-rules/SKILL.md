@@ -1,11 +1,11 @@
 ---
 name: configure-secret-rules
-description: Use when deciding what the @r_masseater/h56m secret scanner reports, in the h56m key of vite.config.ts. Covers turning on the Betterleaks rules with recommended() of @r_masseater/h56m-rules, turning off one of them, adding a rule for an in-house token format as a plugin, excluding test fixtures or other paths, silencing one known value by its digest, and reading the failure that an unknown rule id causes. For writing code that runs a scan, use scan-for-secrets.
+description: Use when deciding what the @r_masseater/h56m secret scanner reports, in the h56m key of vite.config.ts. Covers turning on the Betterleaks rules with recommended() of @r_masseater/h56m-rules, turning off one of them, adding a rule for an in-house token format as a plugin, excluding test fixtures or other paths, settling a finding that is no leak, and reading the failure that an unknown rule id causes. For writing code that runs a scan, use scan-for-secrets.
 ---
 
 # configure-secret-rules
 
-The `h56m` key takes the five words of every vpa linter: `extends`, `plugins`, `rules`, `overrides` and `ignores`, and two settings of its own, `filter` and `ignoredSecrets`. h56m has no rules and none is on by default: a rule reports only after a function such as `recommended()` is in `extends`, or the rule is listed in `rules` as `"error"`. Run with no rule on, `h56m` fails with `有効なルールが 0 個`.
+The `h56m` key takes the five words of every vpa linter: `extends`, `plugins`, `rules`, `overrides` and `ignores`, and one setting of its own, `filter`. h56m has no rules and none is on by default: a rule reports only after a function such as `recommended()` is in `extends`, or the rule is listed in `rules` as `"error"`. Run with no rule on, `h56m` fails with `有効なルールが 0 個`.
 
 ## Setup
 
@@ -31,9 +31,8 @@ export default defineConfig({
 - Report a token format the rules do not know: a rule in your own plugin, turned on in `rules`.
 - Drop findings in some paths or on some lines: `filter`.
 - Skip files altogether: `ignores`.
-- Drop one known value wherever it appears: `ignoredSecrets: ["<digest>"]`.
 
-Prefer the narrowest setting that removes the false positive. Turning off a rule to hide fixtures also hides real leaks of that kind everywhere else.
+A setting here is the last resort: read [Settle a finding](#settle-a-finding) first. Prefer the narrowest one. Turning off a rule to hide fixtures also hides real leaks of that kind everywhere else.
 
 ### Add a rule for an in-house token
 
@@ -105,28 +104,22 @@ export default defineConfig({
 });
 ```
 
-`filter` is a Betterleaks expression evaluated for each finding; when it is true, the finding is dropped. It sees `attributes["path"]` (empty for the message of a commit), `finding["secret"]`, `finding.line` (the whole line), `finding["match"]` (the text the regex matched), `finding["rule_id"]` and `finding["captures"]["name"]` for named groups. Regular expressions go between backticks inside the expression. Useful functions are `matchesAny(text, [patterns])`, `containsAny(text, [words])`, `startsWithAny(text, [prefixes])`, `entropy(text)` and `len(value)`, combined with `||`, `&&` and `!`.
+`filter` is a Betterleaks expression evaluated for each finding; when it is true, the finding is dropped. It sees `attributes["path"]` (empty for the message of a commit), `finding.line` (the whole line) and `finding["rule_id"]`. The `filter` of a rule, which drops only the findings of that rule, sees also `finding["secret"]`, `finding["match"]` (the text the regex matched), `finding["entropy"]` and `finding["captures"]["name"]` for named groups. The `filter` of the key cannot read these: it decides by the place of a value, not by the value. Regular expressions go between backticks inside the expression. Useful functions are `matchesAny(text, [patterns])`, `containsAny(text, [words])`, `startsWithAny(text, [prefixes])`, `entropy(text)` and `len(value)`, combined with `||`, `&&` and `!`.
 
 h56m gives the answer Betterleaks gives, or refuses the expression when it loads the rules. It refuses what it does not support (`|`, `..`, `^`, `not in`, maps, `hasPrefix` and other functions), a comparison of a text with a number, and a value that can be missing, and the message names what to write, such as `x ?? y to give a value for nil`. A group that matched nothing is `""`. When an expression fails on one finding, such as `split(finding["secret"], "-")[3] == "x"` on a secret with fewer parts, the finding stays and a warning is logged.
 
 The `filter` of the Betterleaks rules is part of each of their rules, so yours adds to it: it can drop more findings and never brings back one that they drop. To skip whole paths, `ignores` is cheaper than a filter.
 
-### Ignore one known value
+### Settle a finding
 
-Copy the `sha256:` value that `h56m` prints in the message of the finding into `ignoredSecrets`:
+Find out first what the value is, then change what caused the finding:
 
-```ts
-export default defineConfig({
-  h56m: {
-    extends: [recommended()],
-    ignoredSecrets: ["87eade6498cc0be3207bf8dbb25e298cf66c568e42fc08e699c36d32faf58791"],
-  },
-});
-```
+- A real secret: revoke it where it was issued, then take it out of the file. Rewrite the commit when only a commit or its message holds it.
+- A sample in a test or a document: build it from parts, such as `["ghp", "4Fq8…"].join("_")`, or write a sample that does not have the form of a key, such as `<token>`.
+- A public value of a fixed form, such as an id that a service shows to everyone: a `filter` on the line, with the name that stands next to the value.
+- A value that the rule should never take for a secret: change the rule. For a rule of your plugin, write the form in the `filter` of that rule, such as `entropy(finding["secret"]) < 3.5`. A rule of `@r_masseater/h56m-rules` is changed in [its repository](https://github.com/masseater/h56m), so that every repository gets the fix.
 
-The digest is the lowercase SHA-256 hex of the secret value, or of the content of the file when a rule with `path` alone reports it, so the config holds no secret and the value is ignored in every file and commit. Write its 64 digits without `sha256:`; anything else is refused. Never put the secret itself in the config.
-
-A comment such as `gitleaks:allow` next to the value has no effect.
+There is no way to list a value to skip, and a comment such as `gitleaks:allow` next to it has no effect. Both would let a real key through without a word.
 
 ## Common Mistakes
 
@@ -207,7 +200,7 @@ The settings are done when:
 
 1. `h56m` runs without an unknown rule id or a bad regex. A rule that the engine cannot compile fails with its message, such as `invalid regex "("`.
 2. A file that holds a token the Betterleaks rules know, in a path you did not exclude, is still reported.
-3. Each sample you meant to report (your own token format) is reported, and each sample you meant to silence (a fixture path, an ignored digest) is not.
+3. Each sample you meant to report (your own token format) is reported, and each sample you meant to silence (a fixture path, a public value on a line) is not.
 
 To run such scans from code, read <skill:@r_masseater/h56m#scan-for-secrets>. To see which Betterleaks rule ids exist, read <skill:@r_masseater/h56m-rules#enable-betterleaks-rules>.
 
@@ -217,4 +210,4 @@ To run such scans from code, read <skill:@r_masseater/h56m#scan-for-secrets>. To
 - [the settings of the key](../../src/settings.ts)
 - [how data rules reach the engine](../../src/detector/engine.ts)
 - [loading and checking the rules](../../native/core/src/detector/config.rs)
-- [ignored digests](../../native/core/src/detector/mod.rs)
+- [the filters of the rules and of the key](../../native/core/src/detector/rules.rs)

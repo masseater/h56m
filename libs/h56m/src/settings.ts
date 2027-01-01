@@ -6,7 +6,6 @@ import type { H56mRule } from "#/rule.ts";
 /** @hime5 h56m.settings.own-schema */
 export const OwnSchema = Schema.Struct({
   filter: Schema.optionalKey(Schema.String),
-  ignoredSecrets: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
 
 export type Own = typeof OwnSchema.Type;

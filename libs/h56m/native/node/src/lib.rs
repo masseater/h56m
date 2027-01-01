@@ -29,7 +29,6 @@ fn each<T: Into<U>, U, E: Display>(all: std::result::Result<Vec<T>, E>) -> Resul
 #[napi(object)]
 pub struct DetectorInput {
     pub config: Value,
-    pub ignored: Vec<String>,
 }
 
 #[napi(object)]
@@ -61,7 +60,6 @@ pub struct Finding<'env> {
     pub commit: Option<String>,
     pub confidence: &'static str,
     pub description: String,
-    pub digest: String,
     pub encoded: bool,
     pub end_column: u32,
     pub end_line: u32,
@@ -79,7 +77,6 @@ impl<'env> Finding<'env> {
             commit: found.commit,
             confidence: found.confidence.name(),
             description: found.description,
-            digest: found.digest,
             encoded: found.encoded,
             end_column: number(found.end_column),
             end_line: number(found.end_line),
@@ -197,9 +194,9 @@ pub struct SecretDetector {
 impl SecretDetector {
     #[napi(constructor)]
     pub fn new(input: DetectorInput) -> Result<Self> {
-        let DetectorInput { config, ignored } = input;
+        let DetectorInput { config } = input;
         Ok(Self {
-            detector: Detector::new(&config, ignored).map_err(failed)?,
+            detector: Detector::new(&config).map_err(failed)?,
         })
     }
 

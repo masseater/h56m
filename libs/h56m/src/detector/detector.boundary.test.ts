@@ -72,7 +72,6 @@ const usesUpstreamRules = Effect.gen(function* usesUpstreamRules() {
   });
   expect(Redacted.value(finding.secret)).toBe(TOKEN);
   expect(finding).not.toHaveProperty("commit");
-  expect(finding.digest).toMatch(/^[0-9a-f]{64}$/u);
 });
 
 const jsonOf = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -119,15 +118,6 @@ const dropsUpstreamRules = Effect.gen(function* dropsUpstreamRules() {
   const found = yield* detector.scanText({ path: "chat.md", text: BOTH });
 
   expect(rulesOf(found)).toStrictEqual(["watashi-token"]);
-});
-
-/** @hime5 h56m.test.detector.skips-ignored-digests */
-const skipsIgnoredDigests = Effect.gen(function* skipsIgnoredDigests() {
-  const { digest } = yield* onlyFinding(ASSIGNED);
-  const detector = yield* makeDetector({ rules: PRESET, ignoredSecrets: [digest] });
-  const found = yield* detector.scanText({ path: "a.ts", text: ASSIGNED });
-
-  expect(found).toStrictEqual([]);
 });
 
 /** @hime5 h56m.test.detector.filters-by-path */
@@ -215,8 +205,6 @@ layer(nodeServicesLayer)("scanning text", (it) => {
   it.effect("scans with every rule it is given", () => addsConfiguredRules);
 
   it.effect("has only the rules it is given", () => dropsUpstreamRules);
-
-  it.effect("skips ignored digests", () => skipsIgnoredDigests);
 
   it.effect("filters by path", () => filtersByPath);
 });

@@ -4,16 +4,7 @@ import { assertTrue, deepStrictEqual } from "@effect/vitest/utils";
 import { run } from "@r_masseater/node-repo/process";
 import { lintFiles, testRepository } from "@r_masseater/vpa-lintframe/testing";
 import { checkTool } from "@r_masseater/vpa/run";
-import {
-  Array as Arr,
-  Effect,
-  FileSystem,
-  Option,
-  Path,
-  String as Str,
-  Struct,
-  pipe,
-} from "effect";
+import { Array as Arr, Effect, FileSystem, Path, String as Str, Struct, pipe } from "effect";
 
 import { definePlugin, defineRule, h56m, nativePlugin } from "./index.ts";
 import { IDENTITY, LEAK, TOKEN } from "./repository.test.fixture.ts";
@@ -143,26 +134,15 @@ const skipsLinksAndRemovedFiles = Effect.gen(function* skipsLinksAndRemovedFiles
   deepStrictEqual(filesOf(findings), ["fixtures/b.ts", "src/a.ts", "src/marker.ts"]);
 });
 
-const digestOf = (findings: Findings): string =>
-  pipe(
-    Arr.head(findings),
-    Option.map(({ message }) => message),
-    Option.flatMap((message) => Arr.last(Str.split(message, "sha256:"))),
-    Option.getOrElse(() => ""),
-  );
-
-/** @hime5 h56m.test.linter.filters-and-ignores-digests */
-const filtersAndIgnoresDigests = Effect.gen(function* filtersAndIgnoresDigests() {
+/** @hime5 h56m.test.linter.filters-by-path */
+const filtersByPath = Effect.gen(function* filtersByPath() {
   const { lint } = yield* testRepository(h56m(), FILES);
   const filtered = yield* lint({
     ...SETTINGS,
     filter: 'matchesAny(attributes["path"], [`^fixtures/`])',
   });
-  const first = yield* lint(SETTINGS);
-  const known = yield* lint({ ...SETTINGS, ignoredSecrets: [digestOf(first)] });
 
   deepStrictEqual(filesOf(filtered), ["src/a.ts"]);
-  deepStrictEqual(known, []);
 });
 
 /** @hime5 h56m.test.linter.refuses-rules-it-does-not-know */
@@ -261,9 +241,7 @@ layer(nodeServicesLayer)("h56m linter", (it) => {
 
   it.effect("folds overrides and ignores", () => foldsOverridesAndIgnores.pipe(Effect.scoped));
 
-  it.effect("filters findings and ignores known digests", () =>
-    filtersAndIgnoresDigests.pipe(Effect.scoped),
-  );
+  it.effect("filters findings by path", () => filtersByPath.pipe(Effect.scoped));
 
   it.effect("runs a rule written in Rust next to the data rules", () =>
     runsRustRules.pipe(Effect.scoped),

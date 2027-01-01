@@ -89,7 +89,7 @@ mod tests {
     fn detector() -> Detector {
         let rule =
             json!({ "id": "github-pat", "regex": "ghp_[0-9a-zA-Z]{36}", "keywords": ["ghp_"] });
-        Detector::new(&json!({ "rules": [rule] }), []).unwrap()
+        Detector::new(&json!({ "rules": [rule] })).unwrap()
     }
 
     fn history(base: Option<String>) -> GitSource {
@@ -138,7 +138,7 @@ mod tests {
         let second = "1\ntwo\n3\n";
         commit(root, "a.key", first);
         commit(root, "a.key", second);
-        let detector = Detector::new(&keys, []).unwrap();
+        let detector = Detector::new(&keys).unwrap();
         let found = scanned(&detector, root, &history(Some(base)));
         let digests: BTreeSet<&str> = found
             .iter()
@@ -169,7 +169,7 @@ mod tests {
     #[test]
     fn the_excerpt_hides_a_secret_that_another_added_block_reveals() {
         let config = json!({ "rules": [{ "id": "word", "regex": "word=([a-z]+)" }] });
-        let detector = Detector::new(&config, []).unwrap();
+        let detector = Detector::new(&config).unwrap();
         let (directory, _) = repository();
         let root = directory.path();
         let base = commit(root, "a.txt", "keep\n");
@@ -184,14 +184,11 @@ mod tests {
 
     #[test]
     fn a_match_that_needs_an_unchanged_line_is_not_reported() {
-        let detector = Detector::new(
-            &json!({ "rules": [{
+        let detector = Detector::new(&json!({ "rules": [{
                 "id": "paired-key",
                 "regex": "key:\\n\"(\\w{12})\"",
                 "keywords": ["key"]
-            }] }),
-            [],
-        )
+            }] }))
         .unwrap();
         let (directory, _) = repository();
         let root = directory.path();
@@ -209,23 +206,20 @@ mod tests {
         fn assert_sync<T: Sync>() {}
         assert_sync::<Detector>();
 
-        let detector = Detector::new(
-            &json!({
-                "rules": [
-                    {
-                        "id": "zeta-rule",
-                        "regex": "(pair_[a-z0-9]{12}_ext)",
-                        "keywords": ["pair_"]
-                    },
-                    {
-                        "id": "alpha-rule",
-                        "regex": "(pair_[a-z0-9]{12})",
-                        "keywords": ["pair_"]
-                    }
-                ]
-            }),
-            [],
-        )
+        let detector = Detector::new(&json!({
+            "rules": [
+                {
+                    "id": "zeta-rule",
+                    "regex": "(pair_[a-z0-9]{12}_ext)",
+                    "keywords": ["pair_"]
+                },
+                {
+                    "id": "alpha-rule",
+                    "regex": "(pair_[a-z0-9]{12})",
+                    "keywords": ["pair_"]
+                }
+            ]
+        }))
         .unwrap();
         let (directory, _) = repository();
         let root = directory.path();

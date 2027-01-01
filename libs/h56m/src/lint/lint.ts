@@ -46,7 +46,7 @@ const findingOf = (secret: Secret): Finding => ({
   column: secret.column,
   ...lengthOf(secret),
   excerpt: secret.excerpt,
-  message: inCommit(`${secret.description} sha256:${secret.digest}`, secret.commit),
+  message: inCommit(secret.description, secret.commit),
 });
 
 const secretsIn =

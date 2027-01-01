@@ -15,7 +15,7 @@ mod value;
 
 use std::collections::HashMap;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 
 pub use confidence::Confidence;
@@ -85,6 +85,19 @@ impl<'a> Unique<'a> {
     }
 }
 
+fn refuse_value(part: &mut Expr) -> Result<()> {
+    match part {
+        Expr::Finding(fact @ (Fact::Secret | Fact::Match | Fact::Captures | Fact::Entropy)) => {
+            bail!(
+                "the global filter cannot read finding.{}, decide by the path, the line or the \
+                 rule, and write the form of a value that is no secret in the filter of its rule",
+                fact.name()
+            )
+        }
+        _ => Ok(()),
+    }
+}
+
 #[derive(Default)]
 pub struct Sources<'a> {
     filters: Unique<'a>,
@@ -94,6 +107,13 @@ pub struct Sources<'a> {
 impl<'a> Sources<'a> {
     pub fn add_filter(&mut self, source: &'a str, name: &str) -> Option<usize> {
         self.filters.add(source, name)
+    }
+
+    pub fn add_global_filter(&mut self, source: &'a str) -> Result<Option<usize>> {
+        if let Ok(mut program) = parse::parse(source) {
+            program.walk(&mut refuse_value)?;
+        }
+        Ok(self.add_filter(source, "global filter"))
     }
 
     pub fn add_prefilter(&mut self, source: &'a str, name: &str) -> Option<usize> {

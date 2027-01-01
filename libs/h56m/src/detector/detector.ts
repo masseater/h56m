@@ -63,13 +63,10 @@ const scannerOf = (detector: NativeDetector): Detector => ({
     }),
 });
 
-export const detectorOf = ({
-  ignoredSecrets = [],
-  ...config
-}: EngineConfig): Effect.Effect<Detector, H56mError> =>
+export const detectorOf = (config: EngineConfig): Effect.Effect<Detector, H56mError> =>
   callNative({
     name: "h56m.detector",
-    call: (addon) => new addon.SecretDetector({ config, ignored: ignoredSecrets }),
+    call: (addon) => new addon.SecretDetector({ config }),
   }).pipe(Effect.map(scannerOf));
 
 /** @hime5 h56m.detector.detector-config */

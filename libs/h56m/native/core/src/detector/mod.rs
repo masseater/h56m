@@ -10,12 +10,11 @@ mod owners;
 mod rules;
 mod scanner;
 
-use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result};
 use h56m_filter::Confidence;
 use h56m_text::{Columns, Lines};
 use rayon::prelude::*;
@@ -29,7 +28,6 @@ use hits::Hit;
 use scanner::Scanner;
 
 const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
-const DIGEST: usize = 64;
 const HELD: usize = 4;
 
 static COMPILED: Compiled = Compiled(Mutex::new(Vec::new()));
@@ -55,33 +53,12 @@ impl Compiled {
 
 pub struct Detector {
     scanner: Arc<Scanner>,
-    ignored: HashSet<String>,
 }
 
 struct Source<'a> {
     path: &'a str,
     file: &'a [u8],
     commit: Option<String>,
-}
-
-fn is_digest(value: &str) -> bool {
-    value.len() == DIGEST
-        && value
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-fn digests(ignored: impl IntoIterator<Item = String>) -> Result<HashSet<String>> {
-    let mut digests = HashSet::new();
-    for (index, value) in ignored.into_iter().enumerate() {
-        ensure!(
-            is_digest(&value),
-            "ignoredSecrets[{index}] is not a digest, write the {DIGEST} lowercase hex digits that \
-             follow sha256: in the message of the finding"
-        );
-        digests.insert(value);
-    }
-    Ok(digests)
 }
 
 fn read_file(root: &Path, path: &str) -> Result<Option<Vec<u8>>> {
@@ -94,10 +71,9 @@ fn read_file(root: &Path, path: &str) -> Result<Option<Vec<u8>>> {
 }
 
 impl Detector {
-    pub fn new(config: &Value, ignored: impl IntoIterator<Item = String>) -> Result<Self> {
+    pub fn new(config: &Value) -> Result<Self> {
         Ok(Self {
             scanner: COMPILED.scanner(config)?,
-            ignored: digests(ignored)?,
         })
     }
 
@@ -108,19 +84,16 @@ impl Detector {
         columns: &mut Columns<'_>,
         excerpts: &mut Excerpts<'_>,
         hit: &Hit,
-    ) -> Option<Finding> {
+    ) -> Finding {
         let rule = self.scanner.rule(hit);
         let digest = digest_of(if rule.reads_text() {
             &hit.secret
         } else {
             source.file
         });
-        if self.ignored.contains(&digest) {
-            return None;
-        }
         let (before_start, before_end) = columns.before(hit.start, hit.end);
         let confidence = hit.confidence.or(rule.config.confidence);
-        Some(Finding {
+        Finding {
             rule: rule.config.id.clone(),
             description: rule.config.description.clone(),
             confidence: confidence.unwrap_or(Confidence::Medium),
@@ -134,7 +107,7 @@ impl Detector {
             secret: String::from_utf8_lossy(&hit.secret).into_owned(),
             commit: source.commit.clone(),
             encoded: hit.encoded,
-        })
+        }
     }
 
     pub fn scan(&self, path: &str, text: &[u8]) -> Result<Vec<Finding>> {
@@ -153,11 +126,9 @@ impl Detector {
     ) -> Result<Vec<Finding>> {
         let span = info_span!(parent: None, "h56m.scan", "code.file.path" = source.path);
         let _entered = span.entered();
-        let is_ignored =
-            |secret: &[u8]| !self.ignored.is_empty() && self.ignored.contains(&digest_of(secret));
         let scanned = blocks.into_iter().filter_map(|(text, above)| {
             let text = lossy::decoded(text);
-            let mut hits = self.scanner.scan(source.path, &text, &is_ignored);
+            let mut hits = self.scanner.scan(source.path, &text);
             hits.sort_by_key(|hit| (hit.start, hit.end));
             (!hits.is_empty()).then_some((text, above, hits))
         });
@@ -172,9 +143,8 @@ impl Detector {
             let mut columns = Columns::new(&lines);
             let mut excerpts = Excerpts::new(text, hits, &secrets);
             findings.extend(
-                hits.iter().filter_map(|hit| {
-                    self.finding(source, *above, &mut columns, &mut excerpts, hit)
-                }),
+                hits.iter()
+                    .map(|hit| self.finding(source, *above, &mut columns, &mut excerpts, hit)),
             );
         }
         Ok(findings)
@@ -245,7 +215,7 @@ mod tests {
     }
 
     fn detector(config: &Value) -> Detector {
-        Detector::new(config, []).unwrap()
+        Detector::new(config).unwrap()
     }
 
     fn found(detector: &Detector, path: &str, text: &str) -> Vec<Finding> {
@@ -334,13 +304,10 @@ mod tests {
         let config = json!({ "rules": [
             { "id": "id", "regex": "id_[a-z]+", "components": [{ "id": "key" }] },
             { "id": "key", "regex": "key_[a-z]+", "skipReport": true },
-            { "id": "known", "regex": "known_[a-z]+" },
         ] });
-        let ignored = [digest_of(b"known_a")];
-        let detector = Detector::new(&config, ignored).unwrap();
-        let found = found(&detector, "a.ts", "id_a key_b known_a c\n");
+        let found = found(&detector(&config), "a.ts", "id_a key_b c\n");
         assert_eq!(found.len(), 1);
-        assert_eq!(&*found[0].excerpt, "**** ***** ******* c");
+        assert_eq!(&*found[0].excerpt, "**** ***** c");
     }
 
     #[test]
@@ -419,12 +386,6 @@ mod tests {
     }
 
     #[test]
-    fn skips_secrets_whose_digest_is_ignored() {
-        let ignoring = Detector::new(&defaults(), [digest_of(TOKEN.as_bytes())]).unwrap();
-        assert_eq!(rules(&ignoring, &format!("token = \"{TOKEN}\"\n")), NONE);
-    }
-
-    #[test]
     fn a_marker_on_the_line_of_a_secret_drops_nothing() {
         let detector = detector(&defaults());
         for text in [
@@ -481,7 +442,7 @@ mod tests {
                 "filter": global,
                 "rules": [{ "id": "only", "regex": "\\b(only_[0-9]{8})\\b", "filter": rule }]
             });
-            Detector::new(&config, [])
+            Detector::new(&config)
                 .err()
                 .map(|error| format!("{error:#}"))
         };
@@ -494,6 +455,29 @@ mod tests {
             filter("", "matchesAny(finding.secret, [`a`]").as_deref(),
             Some("invalid global filter: expected ,: unexpected the end")
         );
+    }
+
+    #[test]
+    fn the_global_filter_does_not_see_the_value_it_would_drop() {
+        for (fact, source) in [
+            ("secret", "finding.secret == \"known\""),
+            ("match", "any([1], {finding[\"match\"] contains \"known\"})"),
+            (
+                "captures",
+                "let kind = finding.captures; kind[\"a\"] == \"b\"",
+            ),
+            ("entropy", "finding.entropy == \"0\""),
+        ] {
+            let refusal = Detector::new(&extended("filter", json!(source))).err();
+            assert_eq!(
+                refusal.unwrap().to_string(),
+                format!(
+                    "the global filter cannot read finding.{fact}, decide by the path, the line or \
+                     the rule, and write the form of a value that is no secret in the filter of \
+                     its rule"
+                )
+            );
+        }
     }
 
     #[test]
@@ -661,11 +645,11 @@ mod tests {
     #[test]
     fn rejects_an_invalid_config() {
         let bad_regex = json!({ "rules": [{ "id": "bad", "regex": "(" }] });
-        assert!(Detector::new(&bad_regex, []).is_err());
+        assert!(Detector::new(&bad_regex).is_err());
         let unknown = extended("unknownKey", json!(true));
-        assert!(Detector::new(&unknown, []).is_err());
+        assert!(Detector::new(&unknown).is_err());
         let level = json!({ "rules": [{ "id": "a", "regex": "a", "confidence": "hihg" }] });
-        assert!(Detector::new(&level, []).is_err());
+        assert!(Detector::new(&level).is_err());
     }
 
     #[test]
@@ -758,62 +742,11 @@ mod tests {
     }
 
     #[test]
-    fn an_ignored_secret_does_not_hide_the_components_near_it() {
-        let config = json!({ "rules": [
-            { "id": "pair", "regex": "id_[a-z]+", "components": [{ "id": "key" }] },
-            { "id": "key", "regex": "key_[a-z]+" }
-        ] });
-        let found = |ignored: &[&str]| -> Vec<(String, String)> {
-            let ignored = ignored.iter().map(|secret| digest_of(secret.as_bytes()));
-            let detector = Detector::new(&config, ignored).unwrap();
-            let found = found(&detector, "a.ts", "id_a key_b");
-            let found = found.into_iter();
-            found
-                .map(|one| (one.rule, one.excerpt.to_string()))
-                .collect()
-        };
-        let one = |rule: &str| vec![(rule.to_owned(), "**** *****".to_owned())];
-        assert_eq!(found(&[]), one("pair"));
-        assert_eq!(found(&["id_a"]), one("key"));
-        assert_eq!(found(&["key_b"]), []);
-        assert_eq!(found(&["id_a", "key_b"]), []);
-    }
-
-    #[test]
-    fn an_ignored_secret_does_not_hide_a_weaker_one_in_it() {
-        let config = json!({ "rules": [
-            { "id": "url", "regex": "postgres://\\S+", "specificity": 1 },
-            { "id": "password", "regex": "://[a-z]+:([^@]+)@" }
-        ] });
-        let url = "postgres://app:hunter2hunter2@db.example/main";
-        let text = format!("u = {url}");
-        assert_eq!(rules(&detector(&config), &text), ["url"]);
-        let ignoring = Detector::new(&config, [digest_of(url.as_bytes())]).unwrap();
-        assert_eq!(rules(&ignoring, &text), ["password"]);
-    }
-
-    #[test]
     fn a_path_rule_reports_the_file_itself() {
         let config = json!({ "rules": [{ "id": "keystore", "path": "\\.p12$" }] });
         let detector = detector(&config);
         assert_eq!(found(&detector, "certs/a.p12", "x").len(), 1);
         assert_eq!(found(&detector, "certs/a.pem", "x").len(), 0);
-    }
-
-    #[test]
-    fn a_file_found_by_its_name_has_the_digest_of_its_content() {
-        let config = json!({ "rules": [{ "id": "keystore", "path": "\\.p12$" }] });
-        let known = digest_of(b"development");
-        let ignoring = Detector::new(&config, [known.clone()]).unwrap();
-        let digests = |detector: &Detector, text: &str| -> Vec<String> {
-            found(detector, "a.p12", text)
-                .into_iter()
-                .map(|finding| finding.digest)
-                .collect()
-        };
-        assert_eq!(digests(&detector(&config), "development"), [known]);
-        assert_eq!(digests(&ignoring, "development"), NONE);
-        assert_eq!(digests(&ignoring, "production"), [digest_of(b"production")]);
     }
 
     #[test]
@@ -848,36 +781,13 @@ mod tests {
     }
 
     #[test]
-    fn an_ignored_secret_is_a_digest() {
-        let config = json!({ "rules": [{ "id": "a", "regex": "a" }] });
-        let digest = "87eade6498cc0be3207bf8dbb25e298cf66c568e42fc08e699c36d32faf58791";
-        assert!(Detector::new(&config, [digest.to_owned()]).is_ok());
-        for wrong in [
-            format!("sha256:{digest}"),
-            digest.to_uppercase(),
-            digest[..12].to_owned(),
-            "hunter-2".to_owned(),
-            String::new(),
-        ] {
-            let ignored = [digest.to_owned(), wrong.clone()];
-            let refusal = Detector::new(&config, ignored).err().unwrap().to_string();
-            assert_eq!(
-                refusal,
-                "ignoredSecrets[1] is not a digest, write the 64 lowercase hex digits that follow \
-                 sha256: in the message of the finding",
-                "{wrong}"
-            );
-        }
-    }
-
-    #[test]
     fn rejects_duplicate_ids_and_unknown_components() {
         let duplicate =
             json!({ "rules": [{ "id": "a", "regex": "a" }, { "id": "a", "regex": "b" }] });
-        assert!(Detector::new(&duplicate, []).is_err());
+        assert!(Detector::new(&duplicate).is_err());
         let dangling =
             json!({ "rules": [{ "id": "a", "regex": "a", "components": [{ "id": "b" }] }] });
-        assert!(Detector::new(&dangling, []).is_err());
+        assert!(Detector::new(&dangling).is_err());
     }
 
     #[test]
@@ -897,14 +807,14 @@ mod tests {
                 component,
                 { "id": "c", "regex": "c" }
             ] });
-            let refusal = Detector::new(&config, []).err().unwrap();
+            let refusal = Detector::new(&config).err().unwrap();
             assert_eq!(refusal.to_string(), expected);
         }
     }
 
     fn refusal(rule: &Value) -> Option<String> {
         let key = json!({ "id": "key", "regex": "\\bkey_[a-z0-9]{8}\\b", "skipReport": true });
-        Detector::new(&json!({ "rules": [rule, key] }), [])
+        Detector::new(&json!({ "rules": [rule, key] }))
             .err()
             .map(|error| format!("{error:#}"))
     }
