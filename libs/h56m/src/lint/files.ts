@@ -12,38 +12,35 @@ interface ReadFile {
   readonly text: string;
 }
 
-const isRegularFile = (file: string): Effect.Effect<boolean, never, FileSystem.FileSystem> =>
+const isRegularFile = (
+  file: string,
+): Effect.Effect<boolean, PlatformError.PlatformError, FileSystem.FileSystem> =>
   FileSystem.FileSystem.pipe(
     Effect.flatMap((fs) => fs.lstat(file)),
     Effect.map(({ type }) => type === "File"),
-    Effect.orElseSucceed(() => false),
+    Effect.catchReasons("PlatformError", {
+      NotFound: () => Effect.succeed(false),
+      BadResource: () => Effect.succeed(false),
+    }),
   );
 
-const readIn =
-  (root: string) =>
-  (
-    path: string,
-  ): Effect.Effect<
-    readonly ReadFile[],
-    PlatformError.PlatformError,
-    FileSystem.FileSystem | Path.Path
-  > =>
-    Effect.gen(function* read() {
-      const fs = yield* FileSystem.FileSystem;
-      const join = yield* Path.Path;
-      const file = join.join(root, path);
-      const regular = yield* isRegularFile(file);
-      if (!regular) {
-        return [];
-      }
-      const bytes = yield* fs.readFile(file);
-      return [{ path, text: new TextDecoder().decode(bytes) }];
-    });
+const readIn = Effect.fnUntraced(function* readIn(root: string, path: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const join = yield* Path.Path;
+  const file = join.join(root, path);
+  const regular = yield* isRegularFile(file);
+  if (!regular) {
+    return [];
+  }
+  const bytes = yield* fs.readFile(file);
+  const read: ReadFile = { path, text: new TextDecoder().decode(bytes) };
+  return [read];
+});
 
 const filesIn = (root: string): Place => ({
   secrets: (detector, paths) => detector.scanFiles({ root, paths }),
   native: (rules, paths) =>
-    Effect.forEach(paths, readIn(root), { concurrency: 1 }).pipe(
+    Effect.forEach(paths, (path) => readIn(root, path), { concurrency: 1 }).pipe(
       Effect.map(Arr.flatten),
       Effect.flatMap((files) => checkNative({ root, files, read: {} })(rules)),
     ),

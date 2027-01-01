@@ -7,47 +7,9 @@ on:
 
 permissions: {}
 
-env:
-  TAKUMI_GUARD_TOKEN: ${{ secrets.TAKUMI_GUARD_TOKEN }}
-  VP_REMOTE_CACHE: read-write
-
 jobs:
-  cache:
-    name: cache
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
-      id-token: write
-    concurrency:
-      group: cache-${{ github.ref }}
-    env:
-      OTEL_TRACES_EXPORTER: otlp
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://127.0.0.1:4318
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: masseater/ecosystems/.github/shared-actions/setup@871cbc05e65bc248de8800eec8799fe749677195
-        with:
-          cache: "true"
-          toolchain: native
-      - uses: masseater/ecosystems/.github/shared-actions/verify@871cbc05e65bc248de8800eec8799fe749677195
-        timeout-minutes: 60
-        with:
-          full-history: "true"
-          save-caches: "true"
-          shard: "0"
-          shards: "1"
-      - if: always()
-        uses: masseater/ecosystems/.github/shared-actions/telemetry-files@871cbc05e65bc248de8800eec8799fe749677195
-        with:
-          suffix: ""
-
   caches:
-    needs: [cache]
-    if: always() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     permissions:
       actions: write
       contents: read
@@ -56,7 +18,7 @@ jobs:
       TAKUMI_GUARD_TOKEN: ${{ secrets.TAKUMI_GUARD_TOKEN }}
 
   finished:
-    needs: [cache, caches]
+    needs: [caches]
     if: always()
     permissions:
       actions: read
