@@ -1,10 +1,9 @@
 import { checksFailed } from "@r_masseater/vpa";
-import type { installAll } from "@r_masseater/vpa";
 import { Array as Arr, Effect, Option, String as Str } from "effect";
 
-import type { GitSource } from "#/finding.ts";
+import type { ToolError } from "#/tool.ts";
 
-type ToolError = Effect.Error<typeof installAll>;
+import type { GitSource } from "./changes.ts";
 
 /** @hime5 h56m.range.head */
 const HEAD = "HEAD";

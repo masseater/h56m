@@ -6,11 +6,11 @@ import { Array as Arr, Effect, Record as Rec, Redacted, Schema, String as Str, p
 import { expect } from "vite-plus/test";
 
 import { H56mError } from "#/errors.ts";
-import type { Finding } from "#/finding.ts";
+import { TOKEN } from "#/repository.test.fixture.ts";
 
-import { chosenIn, makeDetector } from "./detector-entry.ts";
 import type { Chosen } from "./engine.ts";
-import { TOKEN } from "./repository.test.fixture.ts";
+import { chosenIn, makeDetector } from "./index.ts";
+import type { Finding } from "./index.ts";
 
 /** @hime5 h56m.test.detector.watashi */
 const WATASHI = "wt_abcdefghij0123456789";

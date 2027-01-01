@@ -1,7 +1,6 @@
 import { defineLinter } from "@r_masseater/vpa-lintframe";
 
-import { filesIn } from "#/files.ts";
-import { lintAt } from "#/lint.ts";
+import { lintFiles } from "#/lint/index.ts";
 import type { H56mRule } from "#/rule.ts";
 import { OwnSchema } from "#/settings.ts";
 
@@ -14,5 +13,5 @@ export const linter: ReturnType<typeof defineLinter<H56mRule, typeof OwnSchema.f
     files: ["**"],
     scope: "file",
     settings: OwnSchema,
-    lint: (call) => lintAt(filesIn(call.root))(call),
+    lint: lintFiles,
   });

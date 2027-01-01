@@ -2,8 +2,10 @@ import type { defineLinter } from "@r_masseater/vpa-lintframe";
 
 type RuleMeta = Parameters<ReturnType<typeof defineLinter>["defineRule"]>[0];
 
-/** @hime5 h56m.rule.confidence */
-export type Confidence = "low" | "medium" | "high";
+/** @hime5 h56m.rule.confidences */
+export const CONFIDENCES = ["low", "medium", "high"] as const;
+
+export type Confidence = (typeof CONFIDENCES)[number];
 
 /** @hime5 h56m.rule.component */
 export interface Component {

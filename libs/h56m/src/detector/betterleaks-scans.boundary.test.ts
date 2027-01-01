@@ -16,11 +16,11 @@ import {
 import { parse } from "smol-toml";
 import { expect } from "vite-plus/test";
 
-import type { EngineConfig } from "#/engine.ts";
-import type { Finding } from "#/finding.ts";
+import type { EngineConfig } from "#/native.ts";
 
 import { detectorOf } from "./detector.ts";
 import type { Detector } from "./detector.ts";
+import type { Finding } from "./finding.ts";
 
 /** @hime5 h56m.test.betterleaks-scans.fixture */
 const FIXTURE = "fixtures/betterleaks-scans.json.gz";

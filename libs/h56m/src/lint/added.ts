@@ -1,17 +1,14 @@
 import { toolFailed } from "@r_masseater/vpa";
-import type { mergeOutcomes, installAll } from "@r_masseater/vpa";
 import { checkNative } from "@r_masseater/vpa-lintframe/addon";
 import { Array as Arr, Effect, Number as Num, Option, Record as Rec, Struct, pipe } from "effect";
 
-import { textsOf } from "#/changes.ts";
-import type { ChangedText } from "#/changes.ts";
-import { inCommit } from "#/lint.ts";
-import type { NativeChecks, Place } from "#/lint.ts";
-import type { NativeChanges } from "#/native.ts";
+import type { ChangedText, Changes } from "#/changes/index.ts";
+import type { Finding, ToolError } from "#/tool.ts";
 
-type Finding = ReturnType<typeof mergeOutcomes>["findings"][number];
-
-type ToolError = Effect.Error<typeof installAll>;
+import { inCommit } from "./commit.ts";
+import { lintAt } from "./lint.ts";
+import type { Lint } from "./lint.ts";
+import type { NativeChecks, Place } from "./place.ts";
 
 /** @hime5 h56m.added.commit */
 type Commit = Arr.NonEmptyReadonlyArray<ChangedText>;
@@ -67,15 +64,17 @@ const reported = ([{ finding, commit }]: Arr.NonEmptyReadonlyArray<Added>): Find
 const oncePerPlace = (found: readonly (readonly Added[])[]): readonly Finding[] =>
   pipe(found, Arr.flatten, Arr.groupBy(keyOf), Rec.values, Arr.map(reported));
 
-/** @internal */
-export const addedIn = (root: string, changes: NativeChanges): Place => ({
-  secrets: (detector, paths) => detector.scanChanges({ changes, paths }),
+const addedIn = (root: string, changes: Changes): Place => ({
+  secrets: (detector, paths) => detector.scanChanges({ changes: changes.handle, paths }),
   native: (rules, paths): ReturnType<Place["native"]> => {
     const check = checkCommit(root, rules);
-    return textsOf(changes, paths).pipe(
+    return changes.texts(paths).pipe(
       Effect.mapBoth({ onFailure: toolFailed("h56m"), onSuccess: commitsOf }),
       Effect.flatMap((commits) => Effect.forEach(commits, check, { concurrency: 1 })),
       Effect.map(oncePerPlace),
     );
   },
 });
+
+/** @internal */
+export const lintAdded = (root: string, changes: Changes): Lint => lintAt(addedIn(root, changes));

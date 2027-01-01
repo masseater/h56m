@@ -1,25 +1,16 @@
 import { toolFailed } from "@r_masseater/vpa";
-import type { mergeOutcomes, installAll, defineTool } from "@r_masseater/vpa";
 import type { defineLinter } from "@r_masseater/vpa-lintframe";
 import { isNativeRule } from "@r_masseater/vpa-lintframe/addon";
-import type { checkNative } from "@r_masseater/vpa-lintframe/addon";
-import { Array as Arr, Boolean as Bool, Effect, Option, String as Str, pipe } from "effect";
+import { Array as Arr, Boolean as Bool, Effect, pipe } from "effect";
 
-import { detectorOf } from "#/detector.ts";
-import type { Detector } from "#/detector.ts";
-import { engineRulesOf } from "#/engine.ts";
-import type { H56mError } from "#/errors.ts";
-import type { Finding as Secret } from "#/finding.ts";
+import { detectorFor } from "#/detector/index.ts";
+import type { Finding as Secret } from "#/detector/index.ts";
 import type { H56mRule } from "#/rule.ts";
 import type { Own, OwnSchema } from "#/settings.ts";
+import type { Finding, ToolError, ToolServices } from "#/tool.ts";
 
-type Finding = ReturnType<typeof mergeOutcomes>["findings"][number];
-
-type ToolError = Effect.Error<typeof installAll>;
-
-type ToolServices = Effect.Services<
-  ReturnType<NonNullable<Parameters<typeof defineTool>[0]["check"]>>
->;
+import { inCommit } from "./commit.ts";
+import type { NativeChecks, Place } from "./place.ts";
 
 type LintCall = Parameters<
   Parameters<typeof defineLinter<H56mRule, typeof OwnSchema.fields>>[0]["lint"]
@@ -31,42 +22,10 @@ type Active = LintGroup["rules"][number];
 
 type ActiveRule<Given> = Omit<Active, "rule"> & Readonly<{ rule: Given }>;
 
-/** @internal */
-export type NativeChecks = Parameters<ReturnType<typeof checkNative>>[0];
-
-/**
- * @hime5 h56m.lint.place
- * @internal
- */
-export interface Place {
-  readonly secrets: (
-    detector: Detector,
-    paths: readonly string[],
-  ) => Effect.Effect<readonly Secret[], H56mError>;
-  readonly native: (
-    rules: NativeChecks,
-    paths: readonly string[],
-  ) => Effect.Effect<readonly Finding[], ToolError, ToolServices>;
-}
-
-/** @hime5 h56m.lint.short-commit */
-const SHORT_COMMIT = 12;
-
 const isDataRule = (active: Active): active is ActiveRule<H56mRule> => !isNativeRule(active.rule);
 
 const isNativeActive = (active: Active): active is NativeChecks[number] =>
   isNativeRule(active.rule);
-
-/** @internal */
-export const shortCommit: (commit: string) => string = Str.takeLeft(SHORT_COMMIT);
-
-/** @internal */
-export const inCommit = (message: string, commit: string | undefined): string =>
-  pipe(
-    Option.fromNullishOr(commit),
-    Option.map((id) => `${message} (commit ${shortCommit(id)})`),
-    Option.getOrElse(() => message),
-  );
 
 /** @hime5 h56m.lint.end-column */
 const END_COLUMN = 1;
@@ -93,8 +52,8 @@ const lintGroup =
     const secrets = Arr.match(pipe(rules, Arr.filter(isDataRule)), {
       onEmpty: () => Effect.succeed<readonly Finding[]>([]),
       onNonEmpty: (chosen) =>
-        detectorOf({
-          rules: engineRulesOf(chosen),
+        detectorFor({
+          rules: chosen,
           filter: settings.filter ?? "",
           ignoredSecrets: settings.ignoredSecrets ?? [],
         }).pipe(
@@ -109,10 +68,16 @@ const lintGroup =
     return Effect.all([secrets, native], { concurrency: 1 }).pipe(Effect.map(Arr.flatten));
   };
 
+/**
+ * @hime5 h56m.lint.lint
+ * @internal
+ */
+export type Lint = (call: LintCall) => Effect.Effect<readonly Finding[], ToolError, ToolServices>;
+
 /** @internal */
 export const lintAt =
-  (place: Place) =>
-  ({ groups, settings }: LintCall): Effect.Effect<readonly Finding[], ToolError, ToolServices> =>
+  (place: Place): Lint =>
+  ({ groups, settings }) =>
     Effect.forEach(groups, lintGroup(place, settings), { concurrency: 1 }).pipe(
       Effect.map(Arr.flatten),
     );

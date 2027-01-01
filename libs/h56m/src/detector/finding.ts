@@ -1,10 +1,12 @@
 import { Schema } from "effect";
 
+import { CONFIDENCES } from "#/rule.ts";
+
 /** @hime5 h56m.finding.finding-schema */
 export const FindingSchema = Schema.Struct({
   rule: Schema.String,
   description: Schema.String,
-  confidence: Schema.Literals(["low", "medium", "high"]),
+  confidence: Schema.Literals(CONFIDENCES),
   path: Schema.String,
   line: Schema.Int,
   column: Schema.Int,
@@ -18,8 +20,3 @@ export const FindingSchema = Schema.Struct({
 });
 
 export type Finding = typeof FindingSchema.Type;
-
-/** @hime5 h56m.finding.git-source */
-export type GitSource =
-  | { readonly type: "history"; readonly base?: string; readonly head: string }
-  | { readonly type: "staged" };
