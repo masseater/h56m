@@ -28,7 +28,7 @@ const program = makeDetector({ rules: chosenIn("betterleaks", betterleaks()) }).
 
 const findings = await Effect.runPromise(program);
 // [{ rule: "betterleaks/github-pat", path: "src/config.ts", line: 1, column: 12, endLine: 1,
-//    endColumn: 51, confidence: "high", secret: <redacted>, digest: "87eade64…", encoded: false,
+//    endColumn: 51, confidence: "high", secret: <redacted>, encoded: false,
 //    excerpt: 'const t = "****************************************";' }]
 ```
 
@@ -103,10 +103,10 @@ console.error(`${finding.path}:${finding.line} ${Redacted.value(finding.secret)}
 Right:
 
 ```ts
-console.error(`${finding.path}:${finding.line} ${finding.rule} sha256:${finding.digest}`);
+console.error(`${finding.path}:${finding.line} ${finding.rule} ${finding.excerpt}`);
 ```
 
-`secret` is a `Redacted` of Effect, so a finding that is logged or turned into JSON shows `<redacted>`. `Redacted.value(finding.secret)` takes the value out for a program that compares it or cuts it from the text. Printed to a terminal or a CI log, the scan leaks what it was meant to stop. `digest` is the lowercase SHA-256 hex of the secret, enough to identify it and the value `ignoredSecrets` takes.
+`secret` is a `Redacted` of Effect, so a finding that is logged or turned into JSON shows `<redacted>`. `Redacted.value(finding.secret)` takes the value out for a program that compares it or cuts it from the text. Printed to a terminal or a CI log, the scan leaks what it was meant to stop. `excerpt` has the values hidden, and the place is enough to find them.
 
 ### HIGH: Running `h56m commits` in a shallow clone
 
@@ -126,7 +126,7 @@ The task is done when:
 2. Your code reports a failure of the scan as a failure.
 3. Nothing your code prints or saves holds the value of a finding.
 
-To tune which rules run, ignore a known value or exclude paths, read <skill:@r_masseater/h56m#configure-secret-rules>.
+To tune which rules run, exclude paths or settle a finding that is no leak, read <skill:@r_masseater/h56m#configure-secret-rules>.
 
 ## 出典
 

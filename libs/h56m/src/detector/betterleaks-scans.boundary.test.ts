@@ -253,13 +253,22 @@ type Config = typeof ConfigSchema.Type;
 
 const isConfidence = Schema.is(Schema.Literals(CONFIDENCES));
 
+const joinedFilter = (shared: string, own: string): string =>
+  pipe(
+    [shared, own],
+    Arr.filter((filter) => Str.isNonEmpty(Str.trim(filter))),
+    Arr.map((filter) => `(\n${filter}\n)`),
+    Arr.join(" || "),
+  );
+
 const ruleWith =
-  (prefilter: string) =>
+  ({ prefilter, filter }: Config) =>
   ({ confidence, ...rule }: Config["rules"][number]): EngineRule => {
+    const filtered = { ...rule, prefilter, filter: joinedFilter(filter, rule.filter) };
     if (isConfidence(confidence)) {
-      return { ...rule, prefilter, confidence };
+      return { ...filtered, confidence };
     }
-    return { ...rule, prefilter };
+    return filtered;
   };
 
 const decodedConfigs = (
@@ -275,17 +284,13 @@ const decodedConfigs = (
   ).pipe(Effect.map((entries) => new Map(entries)));
 
 const configOf = (configs: ReadonlyMap<string, Config>, scan: Scan): EngineConfig => {
-  const { prefilter, filter, rules } = Option.getOrElse(
-    Option.fromNullishOr(configs.get(scan.config)),
-    (): Config => ({
-      prefilter: "",
-      filter: "",
-      rules: [],
-    }),
-  );
+  const config = Option.getOrElse(Option.fromNullishOr(configs.get(scan.config)), (): Config => ({
+    prefilter: "",
+    filter: "",
+    rules: [],
+  }));
   return {
-    filter,
-    rules: pipe(rules, Arr.map(ruleWith(prefilter))),
+    rules: pipe(config.rules, Arr.map(ruleWith(config))),
     maxDecodeDepth: scan.maxDecodeDepth,
   };
 };

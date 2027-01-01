@@ -37,14 +37,8 @@ const NATIVE = new URL("../test-plugin/Cargo.toml", import.meta.url).href;
 /** @hime5 h56m.test.commits.known-token */
 const KNOWN = Arr.join(["ghp", "7Hk5Pd0Ja8Qe2T4Fq8sLm2Zt9Wn6Rb1Yc3Xv"], "_");
 
-/** @hime5 h56m.test.commits.known-digest */
-const KNOWN_DIGEST = "7029d9104f77b220d8703720d5c0d5b0ef81d4d4fcb7439127dd824d6ed94f96";
-
 /** @hime5 h56m.test.commits.marker */
 const MARKER = Arr.join(["h56m-test", "secret-x"], "-");
-
-/** @hime5 h56m.test.commits.development-digest */
-const DEVELOPMENT_DIGEST = "d96f27d161869833b949a8c4c01fb600598175ab18eaa3c482210e29d782572c";
 
 /** @hime5 h56m.test.commits.files */
 const FILES: Files = {
@@ -117,17 +111,16 @@ interface Case {
 /** @hime5 h56m.test.commits.cases */
 const CASES: readonly Case[] = [
   {
-    name: "the filter and the ignored secrets of a preset",
+    name: "the filter of a preset",
     settings: {
       extends: [
         {
           ...SETTINGS,
           filter: 'attributes["path"] startsWith "fixtures/"',
-          ignoredSecrets: [KNOWN_DIGEST],
         },
       ],
     },
-    expected: ["src/a.ts:1 local/github"],
+    expected: ["src/a.ts:1 local/github", "src/known.ts:1 local/github"],
   },
   {
     name: "a rule that is off for some files and would hide another rule there",
@@ -170,13 +163,12 @@ const CASES: readonly Case[] = [
     expected: ["src/a.ts:1 again/github", "src/a.ts:1 local/github"],
   },
   {
-    name: "a key file found by its name next to an ignored one",
+    name: "key files found by their names",
     settings: {
       plugins: { local },
       rules: { "local/key-file": "error" },
-      ignoredSecrets: [DEVELOPMENT_DIGEST],
     },
-    expected: ["certs/production.pfx:1 local/key-file"],
+    expected: ["certs/development.p12:1 local/key-file", "certs/production.pfx:1 local/key-file"],
   },
   {
     name: "a rule written in Rust",
@@ -571,12 +563,6 @@ const MESSAGES: readonly Message[] = [
       plugins: { local: definePlugin({ rules: { "any-file": anyFile } }) },
       rules: { "local/any-file": "error" },
     },
-    expected: [],
-  },
-  {
-    name: "an ignored secret",
-    message: KNOWN,
-    settings: { ...SETTINGS, ignoredSecrets: [KNOWN_DIGEST] },
     expected: [],
   },
   {

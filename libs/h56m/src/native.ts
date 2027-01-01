@@ -21,13 +21,11 @@ export interface EngineConfig {
   readonly rules: readonly EngineRule[];
   readonly filter?: string;
   readonly maxDecodeDepth?: number;
-  readonly ignoredSecrets?: readonly string[];
 }
 
 /** @hime5 h56m.native.detector-input */
 interface DetectorInput {
-  readonly config: Omit<EngineConfig, "ignoredSecrets">;
-  readonly ignored: readonly string[];
+  readonly config: EngineConfig;
 }
 
 /** @hime5 h56m.native.text-input */

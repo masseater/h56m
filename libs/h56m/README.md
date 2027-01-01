@@ -8,7 +8,7 @@ A secret scanner for a [Vite+](https://viteplus.dev) repository that finds leake
 
 - **Rule**: a pattern for one kind of secret. The scanner has none, so they come from plugins or your own.
 - **Finding**: a secret in a file that Git does not ignore, in a line that a commit adds or in the message of a commit.
-- **Ignored secret**: a value the repository has accepted, listed under `ignoredSecrets`.
+- **Filter**: an expression that drops the findings of some paths or lines. No setting takes a list of values to skip: a real secret is revoked and removed, and a rule that takes something else for a secret is changed.
 
 ## Usage
 
@@ -31,7 +31,7 @@ export default defineConfig({
 });
 ```
 
-The key takes `extends`, `plugins`, `rules`, `overrides` and `ignores` like every vpa linter, plus `filter` and `ignoredSecrets`. A run with no rule on fails, because a scanner without rules reports nothing.
+The key takes `extends`, `plugins`, `rules`, `overrides` and `ignores` like every vpa linter, plus `filter`. A run with no rule on fails, because a scanner without rules reports nothing.
 
 ```sh
 vp run h56m

@@ -14,7 +14,6 @@ export const FindingSchema = Schema.Struct({
   endColumn: Schema.Int,
   excerpt: Schema.String,
   secret: Schema.RedactedFromValue(Schema.String),
-  digest: Schema.String,
   commit: Schema.optionalKey(Schema.String),
   encoded: Schema.Boolean,
 });

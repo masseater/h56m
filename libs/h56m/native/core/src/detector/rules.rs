@@ -119,7 +119,7 @@ impl Rules {
                 (filter, sources.add_prefilter(&rule.prefilter, &what))
             })
             .collect();
-        let filter = sources.add_filter(&config.filter, "global filter");
+        let filter = sources.add_global_filter(&config.filter)?;
         let filters = sources.compiled()?;
         let places = read.iter().enumerate();
         let index: HashMap<&str, usize> = places

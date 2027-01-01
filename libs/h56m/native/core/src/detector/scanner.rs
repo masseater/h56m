@@ -26,13 +26,13 @@ impl Scanner {
         &self.rules.all[hit.rule]
     }
 
-    pub fn scan(&self, path: &str, raw: &[u8], is_ignored: &dyn Fn(&[u8]) -> bool) -> Vec<Hit> {
+    pub fn scan(&self, path: &str, raw: &[u8]) -> Vec<Hit> {
         let rules = &self.rules;
         let target = Target::new(rules, path);
         if (0..rules.all.len()).all(|rule| target.is_skipped(rule)) {
             return Vec::new();
         }
-        let mut judge = Judge::new(&target, raw, is_ignored);
+        let mut judge = Judge::new(&target, raw);
         let mut bytes = Cow::Borrowed(raw);
         let mut decodings = Vec::new();
         loop {

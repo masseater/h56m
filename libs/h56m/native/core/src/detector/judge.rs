@@ -66,23 +66,17 @@ pub struct Judge<'a> {
     rules: &'a Rules,
     target: &'a Target<'a>,
     raw: &'a [u8],
-    is_ignored: &'a dyn Fn(&[u8]) -> bool,
     lines: OnceCell<Lines<'a>>,
     hits: Vec<Hit>,
     owners: Owners,
 }
 
 impl<'a> Judge<'a> {
-    pub fn new(
-        target: &'a Target<'a>,
-        raw: &'a [u8],
-        is_ignored: &'a dyn Fn(&[u8]) -> bool,
-    ) -> Self {
+    pub fn new(target: &'a Target<'a>, raw: &'a [u8]) -> Self {
         Self {
             rules: target.rules,
             target,
             raw,
-            is_ignored,
             lines: OnceCell::new(),
             hits: Vec::new(),
             owners: Owners::default(),
@@ -139,7 +133,7 @@ impl<'a> Judge<'a> {
             owners,
             ..
         } = self;
-        let hidden: HashSet<_> = attached(hits.iter().filter(|hit| !hit.ignored))
+        let hidden: HashSet<_> = attached(&hits)
             .map(|hit| (hit.rule, hit.start, hit.end, &*hit.secret))
             .collect();
         let is_reported = |hit: &Hit| {
@@ -259,7 +253,6 @@ impl<'a> Judge<'a> {
         if skip {
             return None;
         }
-        hit.ignored = (self.is_ignored)(&hit.secret);
         hit.confidence = confidence;
         hit.start_line = self.lines().number(start);
         hit.end_line = self.lines().number(end.max(start));
@@ -293,10 +286,7 @@ impl<'a> Judge<'a> {
         let mut found = Vec::with_capacity(rule.components.len());
         for component in &rule.components {
             let hits = self.component(component.rule, level);
-            let decoded = hits
-                .iter()
-                .enumerate()
-                .filter(|(_, hit)| hit.decoded && !hit.ignored);
+            let decoded = hits.iter().enumerate().filter(|(_, hit)| hit.decoded);
             let decoded: Vec<usize> = decoded.map(|(at, _)| at).collect();
             found.push((component, hits, decoded));
         }
@@ -304,8 +294,7 @@ impl<'a> Judge<'a> {
             let mut is_new = level.decodings.is_empty() || primary.decoded;
             for (component, hits, decoded) in &found {
                 let range = within(self.raw.len(), primary, hits, component.window);
-                let is_missing = hits[range].iter().all(|hit| hit.ignored);
-                if is_missing && !component.is_optional {
+                if range.is_empty() && !component.is_optional {
                     return false;
                 }
                 let next = decoded.partition_point(|at| *at < range.start);
@@ -321,9 +310,7 @@ impl<'a> Judge<'a> {
 
 fn claim(owners: &mut Owners, rules: &Rules, id: usize, hits: &[Hit]) {
     let mut by_rule: Vec<(usize, Vec<&Hit>)> = Vec::new();
-    let known = || hits.iter().filter(|hit| !hit.ignored);
-    let near = attached(known()).filter(|hit| !hit.ignored);
-    for hit in known().chain(near) {
+    for hit in hits.iter().chain(attached(hits)) {
         match by_rule.iter_mut().find(|(rule, _)| *rule == hit.rule) {
             Some((_, hits)) => hits.push(hit),
             None => by_rule.push((hit.rule, vec![hit])),

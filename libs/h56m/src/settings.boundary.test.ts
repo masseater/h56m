@@ -46,14 +46,8 @@ const NATIVE = new URL("../test-plugin/Cargo.toml", import.meta.url).href;
 /** @hime5 h56m.test.settings.paths */
 const PATHS = ["docs/d.md", "fixtures/c.ts", "src/a.ts", "src/b.test.ts"];
 
-/** @hime5 h56m.test.settings.github-digest */
-const GITHUB_DIGEST = "87eade6498cc0be3207bf8dbb25e298cf66c568e42fc08e699c36d32faf58791";
-
 /** @hime5 h56m.test.settings.other-token */
 const OTHER = Arr.join(["abc", "7Hk5Pd0Ja8Qe2T4Fq8sLm2Zt9Wn6Rb1Yc3Xv"], "_");
-
-/** @hime5 h56m.test.settings.other-digest */
-const OTHER_DIGEST = "1d85d17bcb361991cf1aa169d8cacf330e16bf0e8e939c4af5996e2f359512d2";
 
 /** @hime5 h56m.test.settings.marker */
 const MARKER = Arr.join(["h56m-test", "secret-x"], "-");
@@ -67,8 +61,8 @@ const TEXT = Arr.join(
 /** @hime5 h56m.test.settings.by-path */
 const BY_PATH = 'attributes["path"] startsWith "fixtures/"';
 
-/** @hime5 h56m.test.settings.by-secret */
-const BY_SECRET = 'finding["secret"] startsWith "ghp_"';
+/** @hime5 h56m.test.settings.by-line */
+const BY_LINE = 'finding.line startsWith "ghp_"';
 
 /** @hime5 h56m.test.settings.github */
 const github = defineRule({
@@ -137,8 +131,7 @@ const LayerSchema = Schema.Struct({
     Schema.check(few),
   ),
   ignores: FilesSchema,
-  filter: Schema.Literals(["", BY_PATH, BY_SECRET]),
-  ignoredSecret: Schema.Literals(["", GITHUB_DIGEST, OTHER_DIGEST]),
+  filter: Schema.Literals(["", BY_PATH, BY_LINE]),
 });
 
 type Written = typeof LayerSchema.Type;
@@ -161,10 +154,6 @@ const written = (given: Written): H56mSettings => ({
   ),
   ignores: given.ignores,
   ...pipe({ filter: given.filter }, Rec.filter(Str.isNonEmpty)),
-  ...pipe(
-    { ignoredSecrets: pipe([given.ignoredSecret], Arr.filter(Str.isNonEmpty)) },
-    Rec.filter(Arr.isReadonlyArrayNonEmpty),
-  ),
 });
 
 const settingsOf = ({ presets, own }: Layers): H56mSettings => ({
@@ -224,17 +213,11 @@ const expectedAt =
         Arr.map((given) => given.filter),
       ),
     );
-    const ignored = lastOf(
-      pipe(
-        layers,
-        Arr.map(({ ignoredSecret }) => ignoredSecret),
-      ),
-    );
     const isFixture = Str.startsWith("fixtures/")(path);
     const isKept = filter !== BY_PATH || !isFixture;
     const byLine = [
-      when(isKept && filter !== BY_SECRET && ignored !== GITHUB_DIGEST, tokenRules(active)),
-      when(isKept && ignored !== OTHER_DIGEST, ["one/any", ...when(!isFixture, ["one/outside"])]),
+      when(isKept && filter !== BY_LINE, tokenRules(active)),
+      when(isKept, ["one/any", ...when(!isFixture, ["one/outside"])]),
       when(isKept, ["one/pair"]),
       when(isKept && !active.has("one/pair"), ["one/piece", "two/piece"]),
       ["rust/no-marker"],
