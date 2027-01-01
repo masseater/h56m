@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 h56m-core = { path = "../core" }
+h56m-git = { path = "../../../h56m-git" }
 mimalloc = { version = "=3.7.3", features = ["local_dynamic_tls"] }
 napi = { version = "=3.18.0", default-features = false, features = ["napi6", "serde-json"] }
 napi-derive = "=3.9.0"

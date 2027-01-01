@@ -1,8 +1,8 @@
 h56m third-party notices
 
-The matching engine in native/core ports the scanner, expression functions, search
+The matching engine ports the scanner, expression functions, search
 windows and decoders of Betterleaks, and embeds its word list
-(native/core/assets/words.txt.gz), which derives from wordfreq data.
+(libs/h56m-text/assets/words.txt.gz in the repository), which derives from wordfreq data.
 
 ===== Betterleaks (MIT) =====
 

@@ -4,15 +4,10 @@ mod excerpt;
 mod facts;
 mod hits;
 mod judge;
-mod keywords;
-mod lines;
-mod literals;
 mod lossy;
 mod owners;
-mod plan;
 mod rules;
 mod scanner;
-mod survey;
 
 use std::collections::HashSet;
 use std::fs;
@@ -20,6 +15,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context as _, Result, ensure};
+use h56m_text::{Columns, Lines};
 use rayon::prelude::*;
 use serde_json::Value;
 use tracing::{Span, info_span};
@@ -28,7 +24,6 @@ use crate::finding::{Confidence, Finding, digest_of};
 use config::Config;
 use excerpt::Excerpts;
 use hits::Hit;
-use lines::{Columns, Lines};
 use scanner::Scanner;
 
 const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
@@ -115,7 +110,7 @@ impl Detector {
 
     fn finding(&self, part: Part<'_>, columns: &mut Columns<'_>, hit: &Hit) -> Option<Finding> {
         let rule = self.scanner.rule(hit);
-        let digest = digest_of(if rule.regex.is_some() {
+        let digest = digest_of(if rule.reads_text() {
             &hit.secret
         } else {
             part.file

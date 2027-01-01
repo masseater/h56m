@@ -338,6 +338,12 @@ importers:
         specifier: catalog:stack
         version: 1.12.0(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1)
 
+  libs/h56m-filter: {}
+
+  libs/h56m-git: {}
+
+  libs/h56m-pattern: {}
+
   libs/h56m-rules:
     devDependencies:
       '@effect/platform-node':
@@ -379,6 +385,10 @@ importers:
       vite-plus:
         specifier: catalog:stack
         version: 1.12.0(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1)
+
+  libs/h56m-search: {}
+
+  libs/h56m-text: {}
 
 packages:
 

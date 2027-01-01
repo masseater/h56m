@@ -101,7 +101,7 @@ pub fn decoded(bytes: &[u8]) -> Cow<'_, [u8]> {
 #[cfg(test)]
 mod tests {
     use super::decoded;
-    use crate::random::Pcg;
+    use fastrand::Rng;
 
     #[test]
     fn replaces_what_the_standard_library_replaces() {
@@ -119,17 +119,17 @@ mod tests {
             b"\x80",
             b"\xff",
         ];
-        let mut random = Pcg(13);
+        let mut random = Rng::with_seed(13);
         for _ in 0..5_000 {
-            let bytes: Vec<u8> = (0..random.below(150))
-                .flat_map(|_| random.pick(&PARTS).iter().copied())
+            let bytes: Vec<u8> = (0..random.usize(..150))
+                .flat_map(|_| random.choice(PARTS).unwrap().iter().copied())
                 .collect();
             let expected = String::from_utf8_lossy(&bytes);
             assert_eq!(&*decoded(&bytes), expected.as_bytes(), "{bytes:?}");
         }
         for _ in 0..200 {
-            let bytes: Vec<u8> = (0..random.below(500))
-                .map(|_| random.below(256) as u8)
+            let bytes: Vec<u8> = (0..random.usize(..500))
+                .map(|_| random.usize(..256) as u8)
                 .collect();
             let expected = String::from_utf8_lossy(&bytes);
             assert_eq!(&*decoded(&bytes), expected.as_bytes(), "{bytes:?}");

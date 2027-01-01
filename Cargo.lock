@@ -1176,20 +1176,51 @@ dependencies = [
  "aho-corasick",
  "anyhow",
  "base64 0.23.1",
- "flate2",
- "foldhash",
- "gix",
+ "fastrand",
+ "h56m-filter",
+ "h56m-git",
+ "h56m-pattern",
+ "h56m-search",
+ "h56m-text",
  "memchr",
  "rayon",
- "regex",
- "regex-automata",
  "regex-syntax",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
- "tiktoken-rs",
  "toml",
+ "tracing",
+]
+
+[[package]]
+name = "h56m-filter"
+version = "0.0.0"
+dependencies = [
+ "aho-corasick",
+ "anyhow",
+ "fastrand",
+ "h56m-pattern",
+ "h56m-text",
+ "memchr",
+ "rayon",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "h56m-git"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "fastrand",
+ "foldhash",
+ "gix",
+ "memchr",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
  "tracing",
 ]
 
@@ -1198,6 +1229,7 @@ name = "h56m-node"
 version = "0.1.0"
 dependencies = [
  "h56m-core",
+ "h56m-git",
  "mimalloc",
  "napi",
  "napi-build",
@@ -1208,12 +1240,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "h56m-pattern"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "fastrand",
+ "regex",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
+name = "h56m-search"
+version = "0.0.0"
+dependencies = [
+ "aho-corasick",
+ "anyhow",
+ "fastrand",
+ "h56m-pattern",
+ "h56m-text",
+ "memchr",
+ "rayon",
+ "regex",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
 name = "h56m-test-plugin"
 version = "0.0.0"
 dependencies = [
  "mimalloc",
  "serde_json",
  "vpa-lintframe",
+]
+
+[[package]]
+name = "h56m-text"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "fastrand",
+ "flate2",
+ "memchr",
+ "regex-syntax",
+ "tiktoken-rs",
 ]
 
 [[package]]

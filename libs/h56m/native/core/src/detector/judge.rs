@@ -4,32 +4,43 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use anyhow::Result;
+use h56m_filter::{Facts, Value};
+use h56m_pattern::Groups;
+use h56m_search::{Matches, Place as _, Text};
+use h56m_text::{Lines, Range, line_end, line_start};
 
-use super::codec::{self, Range, Segment};
+use super::codec::{self, Segment};
 use super::facts::{Found, FoundPath, Graded};
 use super::hits::{Hit, Near, attached};
-use super::lines::{Lines, line_end, line_start};
 use super::owners::Owners;
-use super::rules::{Regex, Rule, Rules, Window};
-use super::survey::{Matches, Place, folded, matches_of};
-use crate::expr::{self, Facts, Scope, Value};
-use crate::pattern::Groups;
+use super::rules::{Rule, Rules, Window};
+
+pub struct Place<'a> {
+    pub path: &'a str,
+    pub rules: &'a [Rule],
+    pub skipped: Vec<bool>,
+}
+
+impl h56m_search::Place for Place<'_> {
+    fn skips(&self, rule: usize) -> bool {
+        let prefilter = self.rules[rule].prefilter;
+        prefilter.is_some_and(|index| self.skipped[index])
+    }
+
+    fn covers(&self, rule: usize) -> Result<bool> {
+        self.rules[rule].covers_path(self.path)
+    }
+}
 
 struct Level<'a> {
-    current: &'a [u8],
+    text: &'a Text<'a>,
     decodings: &'a [Vec<Segment>],
-    folded: OnceCell<Vec<usize>>,
     fragment: OnceCell<Value>,
 }
 
 impl Level<'_> {
     fn decoded_near(&self, range: Range) -> Option<Range> {
         codec::overlapping(self.decodings.last()?, range)
-    }
-
-    fn matches_of(&self, rule: &Rule, regex: &Regex) -> Result<Vec<Range>> {
-        let folded = self.folded.get_or_init(|| folded(self.current));
-        matches_of(rule, regex, self.current, folded)
     }
 }
 
@@ -50,21 +61,20 @@ impl<'a> Judge<'a> {
 
     pub fn judge(
         &mut self,
-        current: &[u8],
+        text: &Text<'_>,
         decodings: &[Vec<Segment>],
         matches: Vec<Matches>,
     ) -> Result<()> {
         let level = Level {
-            current,
+            text,
             decodings,
-            folded: OnceCell::new(),
             fragment: OnceCell::new(),
         };
         let earlier = self.hits.len();
         for Matches { rule: id, ranges } in matches {
             let rule = &self.rules.all[id];
-            if let Some(regex) = &rule.regex {
-                let hits = self.primary(id, rule, regex, &level, ranges)?;
+            if rule.reads_text() {
+                let hits = self.primary(id, rule, &level, ranges)?;
                 self.keep(id, rule, hits, earlier);
             } else if decodings.is_empty() {
                 let hit = self.named(id, rule)?;
@@ -117,7 +127,7 @@ impl<'a> Judge<'a> {
         let is_reported = |hit: &Hit| {
             let rule = &rules.all[hit.rule];
             let place = (hit.rule, hit.start, hit.end, &*hit.secret);
-            let is_beaten = rule.regex.is_some() && owners.beat(rule.config.specificity, hit);
+            let is_beaten = rule.reads_text() && owners.beat(rule.config.specificity, hit);
             !is_beaten && !hidden.contains(&place)
         };
         let reported: Vec<bool> = hits.iter().map(is_reported).collect();
@@ -133,12 +143,12 @@ impl<'a> Judge<'a> {
                 facts,
                 level: level.as_deref(),
             };
-            let scope = Scope::new(&finding, &self.path);
-            let skip = expr::evaluate(&self.rules.filters[index], &scope).unwrap_or_else(|error| {
+            let answer = self.rules.filters.answer(index, &finding, &self.path);
+            let skip = answer.skips.unwrap_or_else(|error| {
                 tracing::warn!(rule = %rule.config.id, %error, "filter evaluation failed");
                 false
             });
-            level = scope.confidence.take().or(level);
+            level = answer.confidence.or(level);
             if skip {
                 return (true, level);
             }
@@ -147,7 +157,7 @@ impl<'a> Judge<'a> {
     }
 
     fn named(&self, id: usize, rule: &Rule) -> Result<Option<Hit>> {
-        if !self.place.is_named_by(rule)? {
+        if self.place.path.is_empty() || !self.place.covers(id)? {
             return Ok(None);
         }
         let facts = FoundPath {
@@ -165,7 +175,6 @@ impl<'a> Judge<'a> {
         &self,
         id: usize,
         rule: &Rule,
-        regex: &Regex,
         level: &Level<'_>,
         mut ranges: Vec<Range>,
     ) -> Result<Vec<Hit>> {
@@ -178,8 +187,7 @@ impl<'a> Judge<'a> {
         }
         let hits = ranges.into_iter().filter_map(|range| {
             let is_beaten = |hit: &Hit| self.owners.beat(rule.config.specificity, hit);
-            self.hit(id, rule, regex, level, range, is_beaten)
-                .transpose()
+            self.hit(id, rule, level, range, is_beaten).transpose()
         });
         let hits = hits.collect::<Result<Vec<Hit>>>()?;
         if rule.components.is_empty() || hits.is_empty() {
@@ -192,18 +200,17 @@ impl<'a> Judge<'a> {
         &self,
         id: usize,
         rule: &Rule,
-        regex: &Regex,
         level: &Level<'_>,
         whole: Range,
         is_beaten: impl Fn(&Hit) -> bool,
     ) -> Result<Option<Hit>> {
-        let (raw, current) = (self.raw, level.current);
+        let (raw, current) = (self.raw, level.text.bytes());
         let near = level.decoded_near(whole);
         let inner = without_breaks(current, whole);
         let matched = if near.is_some() { whole } else { inner };
         let (original, encoded) = codec::to_original(level.decodings, matched);
         let (start, end) = (original.start.min(raw.len()), original.end.min(raw.len()));
-        let matcher = regex.matcher()?;
+        let matcher = self.rules.search.matcher(id)?;
         let groups = matcher.groups(current, whole.start, whole.end);
         let full = &current[inner.start..inner.end];
         let secret = Arc::from(secret_of(rule, &groups, current, full));
@@ -245,14 +252,14 @@ impl<'a> Judge<'a> {
 
     fn has_decoded_component(&self, rule: &Rule, level: &Level<'_>) -> Result<bool> {
         for component in &rule.components {
-            let rule = &self.rules.all[component.rule];
-            let Some(regex) = &rule.regex else {
-                continue;
-            };
-            if !self.place.skips(rule)
-                && rule.covers_path(self.place.path)?
-                && level
-                    .matches_of(rule, regex)?
+            let id = component.rule;
+            if self.rules.all[id].reads_text()
+                && !self.place.skips(id)
+                && self.place.covers(id)?
+                && self
+                    .rules
+                    .search
+                    .matches_of(id, level.text)?
                     .iter()
                     .any(|range| level.decoded_near(*range).is_some())
             {
@@ -264,22 +271,21 @@ impl<'a> Judge<'a> {
 
     fn component(&self, id: usize, level: &Level<'_>) -> Result<Rc<[Hit]>> {
         let rule = &self.rules.all[id];
-        if self.place.skips(rule) {
+        if self.place.skips(id) {
             return Ok(Rc::default());
         }
-        let Some(regex) = &rule.regex else {
+        if !rule.reads_text() {
             return Ok(self.named(id, rule)?.into_iter().collect());
-        };
-        if !rule.covers_path(self.place.path)? {
+        }
+        if !self.place.covers(id)? {
             return Ok(Rc::default());
         }
-        let hits = level
-            .matches_of(rule, regex)?
+        let hits = self
+            .rules
+            .search
+            .matches_of(id, level.text)?
             .into_iter()
-            .filter_map(|range| {
-                self.hit(id, rule, regex, level, range, |_| false)
-                    .transpose()
-            });
+            .filter_map(|range| self.hit(id, rule, level, range, |_| false).transpose());
         hits.collect()
     }
 
@@ -324,7 +330,7 @@ fn claim(owners: &mut Owners, rules: &Rules, hits: &[Hit]) {
     }
     for (rule, hits) in by_rule {
         let rule = &rules.all[rule];
-        if rule.regex.is_some() && rule.config.specificity > rules.least_specific {
+        if rule.reads_text() && rule.config.specificity > rules.least_specific {
             owners.add(rule.config.specificity, hits);
         }
     }
@@ -342,7 +348,7 @@ fn without_breaks(text: &[u8], range: Range) -> Range {
 }
 
 fn secret_of<'a>(rule: &Rule, groups: &Groups, current: &'a [u8], full: &'a [u8]) -> &'a [u8] {
-    let count = groups.len();
+    let count = groups.count();
     if count == 1 {
         return full;
     }

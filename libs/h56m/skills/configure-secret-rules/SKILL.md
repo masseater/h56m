@@ -218,4 +218,3 @@ To run such scans from code, read <skill:@r_masseater/h56m#scan-for-secrets>. To
 - [how data rules reach the engine](../../src/engine.ts)
 - [loading and checking the rules](../../native/core/src/detector/config.rs)
 - [ignored digests](../../native/core/src/detector/mod.rs)
-- [the filter expressions](../../native/core/src/expr/mod.rs) and [what they accept](../../native/core/src/expr/check.rs)

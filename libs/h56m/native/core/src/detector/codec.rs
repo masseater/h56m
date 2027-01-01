@@ -1,21 +1,4 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Range {
-    pub start: usize,
-    pub end: usize,
-}
-
-impl Range {
-    const fn overlaps(self, o: Self) -> bool {
-        o.start <= self.end && o.end >= self.start
-    }
-
-    fn merge(self, o: Self) -> Self {
-        Self {
-            start: self.start.min(o.start),
-            end: self.end.max(o.end),
-        }
-    }
-}
+use h56m_text::Range;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Segment {
@@ -402,7 +385,7 @@ pub fn current_line(near: Range, bytes: &[u8]) -> &[u8] {
 #[cfg(test)]
 mod tests {
     use super::{Range, decode, each_start, is_b64, to_original};
-    use crate::random::Pcg;
+    use fastrand::Rng;
 
     const SECRET: &str = concat!("sk", "_live_", "abcdefghijklmnop");
 
@@ -503,10 +486,10 @@ mod tests {
             "é",
             "abcdefghijklmno",
         ];
-        let mut random = Pcg(7);
+        let mut random = Rng::with_seed(7);
         for _ in 0..2_000 {
-            let text = (0..random.below(40))
-                .map(|_| random.pick(&PIECES))
+            let text = (0..random.usize(..40))
+                .map(|_| random.choice(PIECES).unwrap())
                 .collect::<String>();
             let bytes = text.as_bytes();
             let mut found = Vec::new();

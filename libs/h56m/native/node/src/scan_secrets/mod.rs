@@ -2,7 +2,8 @@ use std::fmt::Display;
 use std::path::Path;
 use std::sync::Arc;
 
-use h56m_core::{Changes, Confidence, Detector, GitSource};
+use h56m_core::{Confidence, Detector};
+use h56m_git::{Changes, GitSource};
 use napi::{Env, JsString, Result};
 use napi_derive::napi;
 use serde_json::Value;
@@ -120,8 +121,8 @@ pub struct ChangedText {
     pub text: String,
 }
 
-impl From<h56m_core::ChangedText> for ChangedText {
-    fn from(changed: h56m_core::ChangedText) -> Self {
+impl From<h56m_git::ChangedText> for ChangedText {
+    fn from(changed: h56m_git::ChangedText) -> Self {
         let added = changed.added.into_iter();
         Self {
             added: added
@@ -140,8 +141,8 @@ pub struct Message {
     pub text: String,
 }
 
-impl From<h56m_core::Message> for Message {
-    fn from(message: h56m_core::Message) -> Self {
+impl From<h56m_git::Message> for Message {
+    fn from(message: h56m_git::Message) -> Self {
         Self {
             commit: message.commit,
             text: message.text,

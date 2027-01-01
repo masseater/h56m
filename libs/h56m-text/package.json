@@ -1,0 +1,8 @@
+{
+  "name": "@r_masseater/h56m-text",
+  "version": "0.0.0",
+  "private": true,
+  "description": "What h56m measures in a text: its lines and columns, its entropy, its words and its tokens, with the string functions of Go.",
+  "license": "MIT",
+  "type": "module"
+}
