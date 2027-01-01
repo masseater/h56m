@@ -10,22 +10,13 @@ publish = false
 [dependencies]
 aho-corasick = "=1.1.5"
 anyhow = "=1.0.106"
-base64 = "=0.23.1"
-foldhash = "=0.2.0"
-gix = { version = "=0.91.0", default-features = false, features = [
-  "max-performance",
-  "revision",
-  "sha1",
-] }
+h56m-filter = { path = "../../../h56m-filter" }
+h56m-git = { path = "../../../h56m-git" }
+h56m-pattern = { path = "../../../h56m-pattern" }
+h56m-search = { path = "../../../h56m-search" }
+h56m-text = { path = "../../../h56m-text" }
 memchr = "=2.8.4"
 rayon = "=1.12.0"
-regex-automata = { version = "=0.4.19", default-features = false, features = [
-  "hybrid",
-  "nfa-thompson",
-  "perf-inline",
-  "std",
-  "syntax",
-] }
 regex-syntax = "=0.8.12"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.158"
@@ -34,13 +25,9 @@ toml = "=1.2.3"
 tracing = "=0.1.45"
 
 [dev-dependencies]
-regex = "=1.13.2"
+base64 = "=0.23.1"
+fastrand = "=2.5.0"
 tempfile = "=3.27.0"
-tiktoken-rs = "=0.12.2"
-
-[build-dependencies]
-flate2 = "=1.2.0"
-tiktoken-rs = "=0.12.2"
 
 [lints]
 workspace = true

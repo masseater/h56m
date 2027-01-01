@@ -4,11 +4,10 @@ use std::sync::Arc;
 
 use memchr::{memchr2, memrchr2};
 
-use super::codec::Range;
 use super::config::RuleConfig;
-use crate::expr::{Facts, Value};
-use crate::pattern::{Groups, Matcher};
-use crate::text;
+use h56m_filter::{Facts, Value};
+use h56m_pattern::{Groups, Matcher};
+use h56m_text::{Range, decimal, letter_entropy};
 
 pub struct Found<'a> {
     pub current: &'a [u8],
@@ -53,7 +52,7 @@ impl Facts for Found<'_> {
             }
             "entropy" => {
                 let letters = String::from_utf8_lossy(self.secret);
-                Value::text(text::decimal(text::letter_entropy(&letters)))
+                Value::text(decimal(letter_entropy(&letters)))
             }
             "match_line_start_idx" => {
                 Value::Int(memrchr2(b'\r', b'\n', &current[..start]).map_or(0, |n| n as i64 + 1))

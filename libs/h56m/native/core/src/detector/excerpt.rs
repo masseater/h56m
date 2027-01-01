@@ -6,7 +6,7 @@ use anyhow::Result;
 use memchr::memmem;
 
 use super::hits::Hit;
-use super::lines::{line_end, line_start};
+use h56m_text::{line_end, line_start};
 
 const MASK: &str = "*";
 

@@ -12,8 +12,6 @@ use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use crate::pattern;
-
 const MAX_EXTEND_DEPTH: usize = 2;
 const DEFAULT_DECODE_DEPTH: usize = 5;
 
@@ -191,7 +189,7 @@ fn resolve(mut raw: Raw, depth: usize) -> Result<Raw> {
 fn patterns_of(rule: &RuleConfig) -> Result<Patterns> {
     let read = |pattern: &str| {
         (!pattern.is_empty())
-            .then(|| pattern::read(pattern))
+            .then(|| h56m_pattern::read(pattern))
             .transpose()
             .with_context(|| format!("{}: invalid regex {pattern:?}", rule.id))
     };

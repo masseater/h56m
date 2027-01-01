@@ -1,0 +1,8 @@
+{
+  "name": "@r_masseater/h56m-pattern",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The regular expressions of h56m rules: reads the Go syntax that Betterleaks uses and matches it with lazy automata.",
+  "license": "MIT",
+  "type": "module"
+}

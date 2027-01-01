@@ -1,6 +1,15 @@
 [workspace]
 resolver = "3"
-members = ["libs/h56m/native/core", "libs/h56m/native/node", "libs/h56m/test-plugin"]
+members = [
+  "libs/h56m-filter",
+  "libs/h56m-git",
+  "libs/h56m-pattern",
+  "libs/h56m-search",
+  "libs/h56m-text",
+  "libs/h56m/native/core",
+  "libs/h56m/native/node",
+  "libs/h56m/test-plugin",
+]
 
 [workspace.package]
 edition = "2024"

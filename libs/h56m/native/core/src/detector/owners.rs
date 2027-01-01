@@ -140,25 +140,25 @@ mod tests {
 
     use super::{Owners, PER_SORTED, end_of};
     use crate::detector::hits::Hit;
-    use crate::random::Pcg;
+    use fastrand::Rng;
 
-    fn hits(random: &mut Pcg, ranges: usize) -> Vec<Hit> {
-        let count = random.below(12);
+    fn hits(random: &mut Rng, ranges: usize) -> Vec<Hit> {
+        let count = random.usize(..12);
         let hits = (0..count).map(|_| {
-            let start = random.below(ranges);
-            let length = random.below(40);
-            let secret = (0..length).map(|_| if random.below(4) == 0 { b'b' } else { b'a' });
-            Hit::found(0, secret.collect(), start, start + random.below(ranges))
+            let start = random.usize(..ranges);
+            let length = random.usize(..40);
+            let secret = (0..length).map(|_| if random.usize(..4) == 0 { b'b' } else { b'a' });
+            Hit::found(0, secret.collect(), start, start + random.usize(..ranges))
         });
         hits.collect()
     }
 
     #[test]
     fn a_hit_is_beaten_by_a_more_specific_one_around_it_that_holds_its_secret() {
-        let mut random = Pcg(5);
+        let mut random = Rng::with_seed(5);
         let mut beaten = 0;
         for round in 0..400 {
-            let ranges = 1 + random.below(6);
+            let ranges = 1 + random.usize(..6);
             let runs: Vec<_> = (0..3)
                 .map(|run| (run % 2, hits(&mut random, ranges)))
                 .collect();

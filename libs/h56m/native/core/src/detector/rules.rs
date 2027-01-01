@@ -1,13 +1,12 @@
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
-use anyhow::{Context as _, Result, anyhow};
-use rayon::prelude::*;
+use anyhow::{Context as _, Result};
+use h56m_filter::{Constants, Filters, Sources};
+use h56m_pattern::Matcher;
+use h56m_search::{Search, Wanted};
 
 use super::config::{Config, Patterns, RuleConfig};
-use super::plan::Plan;
-use crate::expr::{self, Constants, Expr};
-use crate::pattern::Matcher;
 
 #[derive(Debug, Clone, Copy)]
 pub enum Window {
@@ -79,21 +78,8 @@ fn components_of(rule: &RuleConfig, index: &HashMap<&str, usize>) -> Result<Vec<
         .collect()
 }
 
-pub struct Regex {
-    matcher: Matcher,
-    plan: OnceLock<Result<Plan, String>>,
-}
-
-impl Regex {
-    pub fn matcher(&self) -> Result<&Matcher> {
-        self.matcher.check()?;
-        Ok(&self.matcher)
-    }
-}
-
 pub struct Rule {
     pub config: Arc<RuleConfig>,
-    pub regex: Option<Regex>,
     path: Option<Matcher>,
     pub filter: Option<usize>,
     pub prefilter: Option<usize>,
@@ -101,13 +87,8 @@ pub struct Rule {
 }
 
 impl Rule {
-    pub fn plan<'a>(&self, regex: &'a Regex) -> Result<&'a Plan> {
-        let build = || {
-            Plan::new(regex.matcher.hir(), &self.config.keywords)
-                .map_err(|error| format!("{}: {error:#}", self.config.id))
-        };
-        let plan = regex.plan.get_or_init(build);
-        plan.as_ref().map_err(|error| anyhow!("{error}"))
+    pub fn reads_text(&self) -> bool {
+        !self.config.regex.is_empty()
     }
 
     pub fn covers_path(&self, path: &str) -> Result<bool> {
@@ -119,60 +100,14 @@ impl Rule {
     }
 }
 
-struct Programs<'a> {
-    check: fn(&Expr) -> Result<()>,
-    sources: Vec<(&'a str, String)>,
-    index: HashMap<&'a str, usize>,
-}
-
-impl<'a> Programs<'a> {
-    fn new(check: fn(&Expr) -> Result<()>) -> Self {
-        Self {
-            check,
-            sources: Vec::new(),
-            index: HashMap::new(),
-        }
-    }
-
-    fn add(&mut self, source: &'a str, what: &str) -> Option<usize> {
-        if source.trim().is_empty() {
-            return None;
-        }
-        Some(*self.index.entry(source).or_insert_with(|| {
-            self.sources.push((source, what.to_owned()));
-            self.sources.len() - 1
-        }))
-    }
-
-    fn compiled(self, constants: &mut Constants) -> Result<Vec<Expr>> {
-        let parsed: Vec<Result<Expr>> = self
-            .sources
-            .par_iter()
-            .map(|(source, what)| {
-                let program = expr::parse(source);
-                program
-                    .and_then(|program| (self.check)(&program).map(|()| program))
-                    .with_context(|| format!("invalid {what}"))
-            })
-            .collect();
-        parsed
-            .into_iter()
-            .zip(&self.sources)
-            .map(|(program, (_, what))| {
-                let program = constants.fold(program?);
-                program.with_context(|| format!("invalid {what}"))
-            })
-            .collect()
-    }
-}
-
 pub struct Rules {
     pub all: Vec<Rule>,
     pub least_specific: i64,
     pub prefilter: Option<usize>,
     pub filter: Option<usize>,
-    pub prefilters: Vec<Expr>,
-    pub filters: Vec<Expr>,
+    pub prefilters: Filters,
+    pub filters: Filters,
+    pub search: Search,
 }
 
 impl Rules {
@@ -180,8 +115,8 @@ impl Rules {
         let mut read: Vec<(&Arc<RuleConfig>, Patterns)> =
             config.rules.iter().zip(patterns).collect();
         read.sort_by_key(|(rule, _)| std::cmp::Reverse(rule.specificity));
-        let mut filters = Programs::new(expr::check_filter);
-        let mut prefilters = Programs::new(expr::check_prefilter);
+        let mut filters = Sources::filters();
+        let mut prefilters = Sources::prefilters();
         let own: Vec<(Option<usize>, Option<usize>)> = read
             .iter()
             .map(|(rule, _)| {
@@ -200,16 +135,19 @@ impl Rules {
             .map(|(place, (rule, _))| (rule.id.as_str(), place))
             .collect();
         let rules = config.rules.iter();
+        let mut wanted = Vec::with_capacity(read.len());
         let all = read
             .into_iter()
             .zip(own)
             .map(|((config, patterns), (filter, prefilter))| {
+                wanted.push(Wanted {
+                    id: config.id.clone(),
+                    keywords: config.keywords.clone(),
+                    regex: patterns.regex,
+                    is_reported: !config.skip_report,
+                });
                 Ok(Rule {
                     config: Arc::clone(config),
-                    regex: patterns.regex.map(|hir| Regex {
-                        matcher: Matcher::of(hir),
-                        plan: OnceLock::new(),
-                    }),
                     path: patterns.path.map(Matcher::of),
                     filter,
                     prefilter,
@@ -224,6 +162,7 @@ impl Rules {
             filter,
             prefilters,
             filters,
+            search: Search::new(wanted)?,
         })
     }
 }

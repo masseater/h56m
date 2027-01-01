@@ -1,0 +1,8 @@
+{
+  "name": "@r_masseater/h56m-filter",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The filter language of h56m rules: checks the expressions of Betterleaks when the rules load and answers them for a finding.",
+  "license": "MIT",
+  "type": "module"
+}

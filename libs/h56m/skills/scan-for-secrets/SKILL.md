@@ -134,4 +134,4 @@ To tune which rules run, ignore a known value or exclude paths, read <skill:@r_m
 - [what a finding holds](../../src/finding.ts)
 - [the tests of the detector](../../src/detector.boundary.test.ts)
 - [the commits and staged commands](../../src/commits.ts)
-- [how a range is read](../../src/range.ts) and [the commits of a range](../../native/core/src/scan_git/mod.rs)
+- [how a range is read](../../src/range.ts)

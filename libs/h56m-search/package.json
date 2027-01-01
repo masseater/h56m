@@ -1,0 +1,8 @@
+{
+  "name": "@r_masseater/h56m-search",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The search of h56m: finds where the regular expressions of many rules match in a text in one pass over their keywords.",
+  "license": "MIT",
+  "type": "module"
+}
