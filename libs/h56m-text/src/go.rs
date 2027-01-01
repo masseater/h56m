@@ -175,23 +175,22 @@ pub fn decimal(number: f64) -> String {
     if number.is_infinite() {
         return if number > 0.0 { "+Inf" } else { "-Inf" }.to_owned();
     }
-    let shortest = format!("{number:e}");
-    let (digits, _) = shortest.split_once('e').unwrap_or_default();
-    let places = digits.split_once('.').map_or(0, |(_, after)| after.len());
-    let closest = format!("{number:.places$e}");
-    let scientific = if closest.parse() == Ok(number) {
-        closest
-    } else {
-        shortest
+    let nearest = |rounded: String, shortest: String| {
+        let is_exact = rounded.parse() == Ok(number);
+        if is_exact { rounded } else { shortest }
     };
-    let (digits, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
-    match exponent.parse::<i32>() {
-        Ok(exponent) if !(-4..6).contains(&exponent) => {
-            let sign = if exponent < 0 { '-' } else { '+' };
-            format!("{digits}e{sign}{:02}", exponent.abs())
-        }
-        _ => number.to_string(),
+    let shortest = format!("{number:e}");
+    let (digits, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
+    let places = digits.split_once('.').map_or(0, |(_, after)| after.len());
+    let exponent = exponent.parse::<isize>().unwrap_or_default();
+    if (-4..6).contains(&exponent) {
+        let places = places.saturating_add_signed(-exponent);
+        return nearest(format!("{number:.places$}"), number.to_string());
     }
+    let scientific = nearest(format!("{number:.places$e}"), shortest);
+    let (digits, _) = scientific.split_once('e').unwrap_or((&scientific, ""));
+    let sign = if exponent < 0 { '-' } else { '+' };
+    format!("{digits}e{sign}{:02}", exponent.abs())
 }
 
 #[cfg(test)]
@@ -285,6 +284,9 @@ mod tests {
             (1e21, "1e+21"),
             (1.5e-5, "1.5e-05"),
             (1.0 / 16_777_216.0, "5.960464477539063e-08"),
+            (65536.0 + 1.0 / 4096.0, "65536.00024414062"),
+            (0.5 + 1.0 / 131_072.0, "0.5000076293945312"),
+            (123_456.0, "123456"),
             (0.0001, "0.0001"),
             (-1.25e100, "-1.25e+100"),
             (f64::NAN, "NaN"),

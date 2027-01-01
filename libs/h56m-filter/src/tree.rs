@@ -4,14 +4,12 @@ use aho_corasick::AhoCorasick;
 
 use crate::fact::Fact;
 use crate::function::{Each, Function};
+use crate::lex::Token;
 use crate::op::Op;
 use crate::shared::Shared;
 use crate::value::Value;
 use anyhow::Result;
 use h56m_pattern::Matcher;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Written(pub usize);
 
 #[derive(Debug, PartialEq)]
 pub enum Expr {
@@ -34,7 +32,7 @@ pub enum Expr {
     Binary(Op, Box<Self>, Box<Self>),
     Choice(Box<Self>, Box<Self>, Box<Self>),
     Let(String, Box<Self>, Box<Self>),
-    Each(Each, Written, Box<Self>, Box<Self>),
+    Each(Each, Vec<Token>, Box<Self>, Box<Self>),
     Filtered(Box<Self>, Box<Self>, Box<Self>),
     First(Box<Self>, Box<Self>, Option<Box<Self>>),
     Counted(Box<Self>, Box<Self>, usize),

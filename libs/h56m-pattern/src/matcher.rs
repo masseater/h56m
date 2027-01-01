@@ -7,8 +7,7 @@ use regex_automata::{Anchored, Input, PatternID};
 use regex_syntax::hir::Hir;
 
 use crate::automaton::Automaton;
-use crate::compiler::Limits;
-use crate::groups::Groups;
+use crate::compiler::{Limits, tracer};
 use crate::syntax;
 
 const LIMITS: Limits = Limits {
@@ -89,7 +88,10 @@ impl Matcher {
     }
 
     fn traced(&self) -> Result<&Regex, &String> {
-        let build = || traced(&self.hir, self.limits).map_err(|error| format!("{error:#}"));
+        let build = || {
+            let hir = syntax::compact(&self.hir, true);
+            tracer(&hir, self.limits).map_err(|error| format!("{error:#}"))
+        };
         self.traced.get_or_init(build).as_ref()
     }
 
@@ -160,27 +162,19 @@ impl Matcher {
         self.hir.properties().explicit_captures_len()
     }
 
-    pub fn groups(&self, text: &[u8], whole: Range<usize>) -> Groups {
+    pub fn groups(&self, text: &[u8], whole: Range<usize>) -> Vec<Option<Range<usize>>> {
         let has_groups = self.group_count() > 0;
         let Some(regex) = has_groups.then(|| self.traced().ok()).flatten() else {
-            return Groups::without_parts(whole);
+            return vec![Some(whole)];
         };
         let input = Input::new(text)
             .range(whole.start..whole.end)
             .anchored(Anchored::Yes);
-        let mut slots = vec![None; regex.group_info().slot_len()];
-        regex.search_slots(&input, &mut slots);
-        Groups::of(slots)
+        let mut captures = regex.create_captures();
+        regex.search_captures(&input, &mut captures);
+        let spans = captures.iter();
+        spans.map(|span| Some(span?.range().into())).collect()
     }
-}
-
-fn traced(hir: &Hir, limits: Limits) -> Result<Regex> {
-    let config = Regex::config()
-        .auto_prefilter(false)
-        .hybrid(false)
-        .nfa_size_limit(Some(limits.nfa));
-    let hir = syntax::compact(hir, true);
-    Ok(Regex::builder().configure(config).build_from_hir(&hir)?)
 }
 
 #[cfg(test)]
@@ -240,10 +234,10 @@ mod tests {
                     };
                     starts.push(start);
                     let groups = matcher.groups(bytes, (start..end).into());
-                    assert_eq!(groups.count(), found.len());
-                    for group in 0..groups.count() {
+                    assert_eq!(groups.len(), found.len());
+                    for (group, place) in groups.into_iter().enumerate() {
                         let expected = found.get(group).map(|part| part.range().into());
-                        assert_eq!(groups.get(group), expected, "{pattern} {text:?} {group}");
+                        assert_eq!(place, expected, "{pattern} {text:?} {group}");
                     }
                 }
                 let mut found = matcher.starts(bytes, whole);
@@ -410,8 +404,8 @@ mod tests {
         for (pattern, is_traced) in [("a(?:b|c)+", false), ("a(b|c)+", true)] {
             let matcher = Matcher::read(pattern).unwrap();
             assert_eq!(
-                matcher.groups(b"abcb", (0..4).into()).get(0),
-                Some((0..4).into())
+                matcher.groups(b"abcb", (0..4).into()),
+                [Some((0..4).into())]
             );
             assert_eq!(matcher.traced.get().is_some(), is_traced, "{pattern}");
         }
@@ -422,8 +416,8 @@ mod tests {
         let matcher = Matcher::read("((?:a|aa)+)x|(a+)y").unwrap();
         let text = format!("{}y", "a".repeat(400));
         let groups = matcher.groups(text.as_bytes(), (0..text.len()).into());
-        assert_eq!(groups.get(1), None);
-        assert_eq!(groups.get(2), Some((0..400).into()));
+        assert_eq!(groups[1], None);
+        assert_eq!(groups[2], Some((0..400).into()));
     }
 
     #[test]

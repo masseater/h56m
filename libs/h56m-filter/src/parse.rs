@@ -1,12 +1,10 @@
-use std::ops::Range;
-
 use anyhow::{Context as _, Error, Result, anyhow, bail, ensure};
 
 use crate::fact::Fact;
 use crate::function::{Each, Function};
 use crate::lex::{Token, tokens};
 use crate::op::Op;
-use crate::tree::{Expr, Written};
+use crate::tree::Expr;
 use crate::value::Value;
 
 pub const FINDING: &str = "finding";
@@ -205,7 +203,6 @@ struct Parser {
     tokens: Vec<Token>,
     at: usize,
     level: usize,
-    lists: Vec<Range<usize>>,
 }
 
 impl Parser {
@@ -455,7 +452,7 @@ impl Parser {
         ensure!(!self.sees(")"), shape());
         let start = self.at;
         let list = self.expression()?;
-        let written = self.written(start..self.at);
+        let written = self.tokens[start..self.at].to_vec();
         ensure!(self.eat(",") && self.eat("{"), shape());
         let body = self.expression()?;
         self.expect("}")?;
@@ -464,18 +461,6 @@ impl Parser {
         over([list, body], |[list, body]| {
             Expr::Each(each, written, list, body)
         })
-    }
-
-    fn written(&mut self, list: Range<usize>) -> Written {
-        let tokens = |list: &Range<usize>| &self.tokens[list.clone()];
-        let known = self
-            .lists
-            .iter()
-            .position(|known| tokens(known) == tokens(&list));
-        Written(known.unwrap_or_else(|| {
-            self.lists.push(list);
-            self.lists.len() - 1
-        }))
     }
 
     fn series(&mut self, close: &str) -> Result<Vec<Tree>> {
@@ -511,7 +496,6 @@ pub fn parse(source: &str) -> Result<Expr> {
         tokens: tokens(source)?,
         at: 0,
         level: 0,
-        lists: Vec::new(),
     };
     let tree = parser.expression()?;
     if parser.peek() == &Token::End {

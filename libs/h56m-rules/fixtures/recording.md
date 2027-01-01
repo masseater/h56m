@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"os"
 
-	"github.com/betterleaks/betterleaks/v2/config"
 	"github.com/betterleaks/betterleaks/v2/internal/rulebuilder"
 	_ "github.com/betterleaks/betterleaks/v2/rules"
 )
@@ -69,6 +68,4 @@ func main() {
 		panic(err)
 	}
 }
-
-var _ = config.RuleTest{}
 ```

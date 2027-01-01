@@ -606,3 +606,9 @@
 {"filter":"any(map(filter(split(finding.secret, \"-\"), {# != \"a\"}), {# + \"1\"}), {# == \"c\"}) || any(map(filter(split(finding.secret, \"-\"), {# != \"a\"}), {# + \"1\"}), {# == \"b1\"})","secret":"a-b","captures":null,"answer":"true"}
 {"filter":"any(filter([finding.secret], {matchesAny(#, [\"^a\", \"b$\"])}), {# == \"c\"}) || any(filter([finding.secret], {matchesAny(#, [\"^a\", \"b$\"])}), {int(#) > 0})","secret":"a-b","captures":null,"answer":"error"}
 {"filter":"any(filter([finding.secret], {matchesAny(#, [\"^a\"])}), {# == \"c\"}) || any(filter([finding.secret], {matchesAny(#, [\"^b\"])}), {# == \"b\"})","secret":"b","captures":null,"answer":"true"}
+{"filter":"any(split(finding.secret, \"-\"), {# == \"x\"}) || any(split(finding.match, \"-\"), {# == \"key=b\"})","secret":"b","captures":null,"answer":"true"}
+{"filter":"let left = [finding.secret]; let right = [finding.match]; any(left, {# == \"x\"}) || any(right, {# == \"key=b\"})","secret":"b","captures":null,"answer":"true"}
+{"filter":"any([lower(finding.secret)], {# == \"x\"}) || any([upper(finding.secret)], {# == \"B\"})","secret":"b","captures":null,"answer":"true"}
+{"filter":"any(filter([finding.secret], {containsAny(#, [\"a\"])}), {# == \"x\"}) || any(filter([finding.secret], {containsAny(#, [\"b\"])}), {# == \"b\"})","secret":"b","captures":null,"answer":"true"}
+{"filter":"any([\"a\"], {# == \"x\"}) || any([\"b\"], {# == \"b\"})","secret":"b","captures":null,"answer":"true"}
+{"filter":"any([9007199254740993], {# == 1}) || any([9007199254740992], {# == 9007199254740992})","secret":"b","captures":null,"answer":"true"}

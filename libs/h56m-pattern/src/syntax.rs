@@ -101,11 +101,10 @@ pub fn weight(hir: &Hir) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use regex_automata::nfa::thompson::WhichCaptures;
     use regex_syntax::Parser;
 
     use super::{compact, parse, read, tail, weight};
-    use crate::compiler::{Limits, compile};
+    use crate::compiler::{Limits, tracer};
     use crate::go::translated;
     use fastrand::Rng;
 
@@ -253,7 +252,7 @@ mod tests {
                 nfa: weight(&hir),
                 cache: 0,
             };
-            let built = compile(&compact(&hir, true), false, WhichCaptures::All, limits);
+            let built = tracer(&compact(&hir, true), limits);
             assert!(built.is_ok(), "{pattern}");
         }
     }
