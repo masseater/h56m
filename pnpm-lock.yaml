@@ -199,8 +199,8 @@ catalogs:
       specifier: 0.3.1
       version: 0.3.1
     '@r_masseater/msch':
-      specifier: 0.223.0
-      version: 0.223.0
+      specifier: 0.224.0
+      version: 0.224.0
     '@r_masseater/node-repo':
       specifier: 0.21.4
       version: 0.21.4
@@ -211,8 +211,8 @@ catalogs:
       specifier: 0.11.3
       version: 0.11.3
     '@r_masseater/vpa-lintframe':
-      specifier: 0.17.1
-      version: 0.17.1
+      specifier: 0.18.0
+      version: 0.18.0
     '@types/node':
       specifier: 26.6.12
       version: 26.6.12
@@ -264,7 +264,7 @@ importers:
         version: 0.81.1
       '@r_masseater/msch':
         specifier: 'catalog:'
-        version: 0.223.0(@effect/platform-node-shared@4.2.3(effect@4.2.3))(@effect/sql-sqlite-node@4.2.3(effect@4.2.3))(@effect/tsgo@0.81.1)(@eslint-community/regexpp@4.12.4)(@r_masseater/oxlint-typed-rules@0.20.7(effect@4.2.3)(tsrs@7.1.0))(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1))(effect@4.2.3)(eslint@10.17.0(jiti@2.7.0))(oxlint@1.99.0(vite-plus@1.12.0(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1)))(textlint@16.2.4)(tsrs@7.1.0)(typescript@7.1.2)(vite-plus@1.12.0(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1))(vitest@5.1.2)
+        version: 0.224.0(@effect/platform-node-shared@4.2.3(effect@4.2.3))(@effect/sql-sqlite-node@4.2.3(effect@4.2.3))(@effect/tsgo@0.81.1)(@eslint-community/regexpp@4.12.4)(@r_masseater/oxlint-typed-rules@0.20.7(effect@4.2.3)(tsrs@7.1.0))(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1))(effect@4.2.3)(eslint@10.17.0(jiti@2.7.0))(oxlint@1.99.0(vite-plus@1.12.0(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1)))(textlint@16.2.4)(tsrs@7.1.0)(typescript@7.1.2)(vite-plus@1.12.0(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1))(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.12
@@ -315,7 +315,7 @@ importers:
         version: 0.11.3(c7bd444d5440eaec7e8ce407e711126e)
       '@r_masseater/vpa-lintframe':
         specifier: 'catalog:'
-        version: 0.17.1(d2d39c763568ae1b75435c18a0df92fd)
+        version: 0.18.0(d2d39c763568ae1b75435c18a0df92fd)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.12
@@ -366,7 +366,7 @@ importers:
         version: 0.11.3(c7bd444d5440eaec7e8ce407e711126e)
       '@r_masseater/vpa-lintframe':
         specifier: 'catalog:'
-        version: 0.17.1(d2d39c763568ae1b75435c18a0df92fd)
+        version: 0.18.0(d2d39c763568ae1b75435c18a0df92fd)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.12
@@ -1344,8 +1344,8 @@ packages:
       tsrs: '>=7.1.0-beta.tsrs7'
       vite-plus: '>=1.10.0'
 
-  '@r_masseater/msch@0.223.0':
-    resolution: {integrity: sha512-qvjkslB1eKSmLYSWIn9L+uhp0t2d7IIEiy9vOPppVXvBoVbZO7wvc7GhgMlHeCARyxkMDjNnVGTtZY1KC+zBRg==}
+  '@r_masseater/msch@0.224.0':
+    resolution: {integrity: sha512-n/d974PwzFHlVF2Ua794EUMxj5UQTreb5VLTiAs3z0L0GcXaOwPVjt+joxlVeIjGaVutTYgJt23ub5RdH92P+w==}
     engines: {node: '>=26.13.1'}
     hasBin: true
     peerDependencies:
@@ -1578,8 +1578,8 @@ packages:
       vite: '*'
       vite-plus: '>=1.10.0'
 
-  '@r_masseater/vpa-lintframe@0.17.1':
-    resolution: {integrity: sha512-qYJin8oRCFpCTKjZ/s2LeeNmfSSOTXfEH7XcqhZ+wK+bDljx/yN8lAY7MZE+DYVYKDBtc69n2HoUzko9CJbS3w==}
+  '@r_masseater/vpa-lintframe@0.18.0':
+    resolution: {integrity: sha512-760muoN9RmUFHCvrei04AiG8wJAFNWZ1Q8cbyetQvor7XsEKKljz57aCRcRB2WfkO+/+McDfoZ5u0sbF2AuC5w==}
     engines: {node: '>=26.13.1'}
     hasBin: true
     peerDependencies:
@@ -5686,7 +5686,7 @@ snapshots:
       tsrs: 7.1.0
       vite-plus: 1.12.0(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1)
 
-  '@r_masseater/msch@0.223.0(@effect/platform-node-shared@4.2.3(effect@4.2.3))(@effect/sql-sqlite-node@4.2.3(effect@4.2.3))(@effect/tsgo@0.81.1)(@eslint-community/regexpp@4.12.4)(@r_masseater/oxlint-typed-rules@0.20.7(effect@4.2.3)(tsrs@7.1.0))(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1))(effect@4.2.3)(eslint@10.17.0(jiti@2.7.0))(oxlint@1.99.0(vite-plus@1.12.0(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1)))(textlint@16.2.4)(tsrs@7.1.0)(typescript@7.1.2)(vite-plus@1.12.0(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1))(vitest@5.1.2)':
+  '@r_masseater/msch@0.224.0(@effect/platform-node-shared@4.2.3(effect@4.2.3))(@effect/sql-sqlite-node@4.2.3(effect@4.2.3))(@effect/tsgo@0.81.1)(@eslint-community/regexpp@4.12.4)(@r_masseater/oxlint-typed-rules@0.20.7(effect@4.2.3)(tsrs@7.1.0))(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1))(effect@4.2.3)(eslint@10.17.0(jiti@2.7.0))(oxlint@1.99.0(vite-plus@1.12.0(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1)))(textlint@16.2.4)(tsrs@7.1.0)(typescript@7.1.2)(vite-plus@1.12.0(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1))(vitest@5.1.2)':
     dependencies:
       '@commitlint/config-conventional': 21.3.0
       '@effect/platform-node-shared': 4.2.3(effect@4.2.3)
@@ -5971,7 +5971,7 @@ snapshots:
       vite: '@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1)'
       vite-plus: 1.12.0(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1)
 
-  '@r_masseater/vpa-lintframe@0.17.1(d2d39c763568ae1b75435c18a0df92fd)':
+  '@r_masseater/vpa-lintframe@0.18.0(d2d39c763568ae1b75435c18a0df92fd)':
     dependencies:
       '@effect/platform-node-shared': 4.2.3(effect@4.2.3)
       '@effect/sql-sqlite-node': 4.2.3(effect@4.2.3)
@@ -5981,6 +5981,7 @@ snapshots:
       '@r_masseater/quinvaro': 0.5.6(@r_masseater/glossary@0.3.1)(effect@4.2.3)(minimatch@11.0.31)
       '@r_masseater/vpa': 0.11.3(c7bd444d5440eaec7e8ce407e711126e)
       effect: 4.2.3
+      semver: 7.8.6
       string-width: 9.0.0
       vite: '@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1)'
       vite-plus: 1.12.0(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/ui@5.1.2)(jiti@2.7.0)(publint@0.3.25)(typescript@7.1.2)(yaml@2.9.1)
