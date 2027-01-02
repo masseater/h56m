@@ -1,0 +1,26 @@
+--- a/dist/effect-tsgo.cjs
++++ b/dist/effect-tsgo.cjs
+@@ -64154,6 +64154,14 @@
+ 		"1.99.0": { "gitHead": "e1be2edae9940eec6a257c6ba3b77bc958c16376" }
+ 	},
+ 	"tsrs": {
++		"7.1.2": {
++			"gitHead": "a65767fabed748f84e7293abfa4c853a02f560be",
++			"artifact": "7.1.0",
++			"typescript": {
++				"version": "7.1.2",
++				"gitHead": "715a8bf8d11b6ffac48be74167ea8caefa09e7a7"
++			}
++		},
+ 		"7.1.0": {
+ 			"gitHead": "a65767fabed748f84e7293abfa4c853a02f560be",
+ 			"typescript": {
+@@ -64429,7 +64437,7 @@
+ ];
+ const packagedComponentPath = (packageDir, component, version, fileName) => gen(function* () {
+ 	const path = yield* Path$2;
+-	return component === "typescript" && version === tags.typescript.latest ? path.join(packageDir, "lib", fileName) : path.join(packageDir, "artifacts", component, version, fileName);
++	return component === "typescript" && version === tags.typescript.latest ? path.join(packageDir, "lib", fileName) : path.join(packageDir, "artifacts", component, components[component][version]?.artifact ?? version, fileName);
+ });
+ const packagedArtifactPath = (packageDir, target) => gen(function* () {
+ 	const path = yield* Path$2;
