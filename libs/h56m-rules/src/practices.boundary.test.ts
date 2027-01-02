@@ -109,7 +109,7 @@ const detector = resolve({ root: "", settings: recommended(), file: FILE }).pipe
   Effect.flatMap((active) => makeDetector({ rules: active })),
 );
 
-const reportedIn = Effect.fn(function* reportedIn(text: string) {
+const reportedIn = Effect.fnUntraced(function* reportedIn(text: string) {
   const { scanText } = yield* detector;
   const found = yield* scanText({ path: FILE, text });
   return pipe(
@@ -118,7 +118,10 @@ const reportedIn = Effect.fn(function* reportedIn(text: string) {
   );
 });
 
-const reportsOnce = Effect.fn(function* reportsOnce([, { rule, text }]: readonly [string, Place]) {
+const reportsOnce = Effect.fnUntraced(function* reportsOnce([, { rule, text }]: readonly [
+  string,
+  Place,
+]) {
   for (const key of [KEY, HEX_KEY]) {
     const reported = yield* reportedIn(text(key));
 
@@ -126,7 +129,7 @@ const reportsOnce = Effect.fn(function* reportsOnce([, { rule, text }]: readonly
   }
 });
 
-const staysSilent = Effect.fn(function* staysSilent(text: string) {
+const staysSilent = Effect.fnUntraced(function* staysSilent(text: string) {
   const reported = yield* reportedIn(text);
 
   expect(reported).toStrictEqual([]);

@@ -273,7 +273,7 @@ const gitIn = (
 ): Effect.Effect<string, never, FixtureServices> =>
   run("git", [...IDENTITY, ...args], { cwd: root }).pipe(Effect.orDie);
 
-const writeFiles = Effect.fn(function* writeFiles(root: string, files: Files) {
+const writeFiles = Effect.fnUntraced(function* writeFiles(root: string, files: Files) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   yield* Effect.forEach(
@@ -288,7 +288,7 @@ const writeFiles = Effect.fn(function* writeFiles(root: string, files: Files) {
   );
 }, Effect.orDie);
 
-const commitFiles = Effect.fn(function* commitFiles(root: string, files: Files) {
+const commitFiles = Effect.fnUntraced(function* commitFiles(root: string, files: Files) {
   yield* writeFiles(root, files);
   yield* gitIn(root, ["add", "-A"]);
   yield* gitIn(root, ["commit", "-q", "--allow-empty", "-m", "a commit"]);
@@ -320,7 +320,7 @@ const fixtureLayer = Layer.effect(
   }),
 ).pipe(Layer.provideMerge(nodeServicesLayer));
 
-const agrees = Effect.fn(function* agrees(given: Layers) {
+const agrees = Effect.fnUntraced(function* agrees(given: Layers) {
   const { root, range } = yield* Fixture;
   const context = { key: "h56m", root, configFiles: [], settings: settingsOf(given) };
   const files = yield* answerOf(linter.check({ ...context, arguments: [] }));
