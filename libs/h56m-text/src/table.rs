@@ -9,7 +9,8 @@ pub const fn mixed(hash: u64, byte: u8) -> u64 {
 }
 
 pub const fn folded(hash: u64) -> usize {
-    (hash ^ (hash >> 32)) as usize
+    let [a, b, c, d, ..] = (hash ^ (hash >> 32)).to_le_bytes();
+    u32::from_le_bytes([a, b, c, d]) as usize
 }
 
 pub fn hash(key: &[u8]) -> usize {

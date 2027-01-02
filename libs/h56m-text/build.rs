@@ -19,11 +19,13 @@ fn packed<'a>(entries: impl ExactSizeIterator<Item = (&'a [u8], u32)>) -> Vec<u8
         while heads[slot].0 != 0 {
             slot = (slot + 1) & (slots - 1);
         }
-        heads[slot] = ((blob.len() << 8 | key.len()) as u32, value);
+        let head = u32::try_from(blob.len() << 8 | key.len()).expect("an offset fits");
+        heads[slot] = (head, value);
         blob.extend_from_slice(key);
     }
     assert!(blob.len() < 1 << 24, "an offset fits in three bytes");
-    let mut out = (slots as u32).to_le_bytes().to_vec();
+    let slots = u32::try_from(slots).expect("the number of slots fits");
+    let mut out = slots.to_le_bytes().to_vec();
     for (head, value) in heads {
         out.extend(head.to_le_bytes());
         out.extend(value.to_le_bytes());

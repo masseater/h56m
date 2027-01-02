@@ -6,8 +6,8 @@ import { expect } from "vite-plus/test";
 
 import betterleaksData from "./upstream/betterleaks.json" with { type: "json" };
 
-/** @hime5 h56m-rules.test.betterleaks.empty */
-const EMPTY = "";
+/** @hime5 h56m-rules.test.betterleaks.unset */
+const UNSET = "";
 
 /** @hime5 h56m-rules.test.betterleaks.nothing */
 const NOTHING = 0;
@@ -68,19 +68,19 @@ interface Normalized {
 const normalized = (rule: Declared): Normalized => ({
   id: rule.id,
   description: rule.description,
-  regex: rule.regex ?? EMPTY,
-  path: rule.path ?? EMPTY,
+  regex: rule.regex ?? UNSET,
+  path: rule.path ?? UNSET,
   keywords: rule.keywords ?? [],
-  filter: Str.trim(rule.filter ?? EMPTY),
+  filter: Str.trim(rule.filter ?? UNSET),
   skipReport: rule.skipReport ?? false,
   specificity: rule.specificity ?? NOTHING,
   valueGroup: rule.valueGroup ?? NOTHING,
-  confidence: rule.confidence ?? EMPTY,
+  confidence: rule.confidence ?? UNSET,
   components: pipe(
     rule.components ?? [],
     Arr.map(({ id, within, optional }) => ({
       id,
-      within: within ?? EMPTY,
+      within: within ?? UNSET,
       optional: optional ?? false,
     })),
   ),

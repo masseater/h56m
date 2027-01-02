@@ -22,14 +22,17 @@ import type { Outcome } from "./tool.ts";
 
 type H56mSettings = (typeof linter)["settings"]["Type"];
 
-/** @hime5 h56m.test.commits.one */
-const ONE = 1;
+/** @hime5 h56m.test.commits.single-commit */
+const SINGLE_COMMIT = 1;
 
-/** @hime5 h56m.test.commits.two */
-const TWO = 2;
+/** @hime5 h56m.test.commits.object-directory-length */
+const OBJECT_DIRECTORY_LENGTH = 2;
 
-/** @hime5 h56m.test.commits.twelve */
-const TWELVE = 12;
+/** @hime5 h56m.test.commits.merged-commits */
+const MERGED_COMMITS = 2;
+
+/** @hime5 h56m.test.commits.short-id-length */
+const SHORT_ID_LENGTH = 12;
 
 /** @hime5 h56m.test.commits.native-plugin */
 const NATIVE = new URL("../test-plugin/Cargo.toml", import.meta.url).href;
@@ -71,8 +74,8 @@ const outsideFixtures = defineRule({
   prefilter: 'attributes["path"] startsWith "fixtures/"',
 });
 
-/** @hime5 h56m.test.commits.pair */
-const pair = defineRule({
+/** @hime5 h56m.test.commits.constant-with-token */
+const constantWithToken = defineRule({
   meta: { description: "A constant that holds a token" },
   regex: "export const token",
   components: [{ rule: github, within: "1L" }],
@@ -91,7 +94,7 @@ const local = definePlugin({
     github,
     "key-file": keyFile,
     "outside-fixtures": outsideFixtures,
-    pair,
+    pair: constantWithToken,
   },
 });
 
@@ -265,7 +268,7 @@ const agrees = Effect.fnUntraced(function* agrees({ settings, expected }: Case) 
     },
     { files: expected, repeated: expected, commits: expected, staged: expected },
   );
-  deepStrictEqual(commits.commits, ONE);
+  deepStrictEqual(commits.commits, SINGLE_COMMIT);
 });
 
 /** @hime5 h56m.test.commits.range */
@@ -367,7 +370,7 @@ const readsShallowClones = Effect.gen(function* readsShallowClones() {
     Effect.flip,
   );
 
-  deepStrictEqual([filesOf(last), last.commits], [["three.ts"], ONE]);
+  deepStrictEqual([filesOf(last), last.commits], [["three.ts"], SINGLE_COMMIT]);
   assertTrue(Str.includes("git fetch --unshallow")(refusal.message), refusal.message);
 });
 
@@ -451,7 +454,10 @@ const failsWithout = Effect.fnUntraced(function* failsWithout({ revision }: Lost
   const path = yield* Path.Path;
   const root = yield* threeCommits;
   const id = yield* gitIn(root, ["rev-parse", revision]);
-  const [directory, name] = [Str.takeLeft(TWO)(id), Str.slice(TWO)(id)];
+  const [directory, name] = [
+    Str.takeLeft(OBJECT_DIRECTORY_LENGTH)(id),
+    Str.slice(OBJECT_DIRECTORY_LENGTH)(id),
+  ];
   yield* fs.remove(path.join(root, ".git/objects", directory, name)).pipe(Effect.orDie);
   const failure = yield* commitsCheck(contextOf(root, SETTINGS, ["HEAD~2..HEAD"])).pipe(
     Effect.flip,
@@ -568,7 +574,8 @@ const MESSAGES: readonly Message[] = [
   },
 ];
 
-const placeOf = (commit: string): string => `コミット ${Str.takeLeft(TWELVE)(commit)} の文`;
+const placeOf = (commit: string): string =>
+  `コミット ${Str.takeLeft(SHORT_ID_LENGTH)(commit)} の文`;
 
 const commitSaying = Effect.fnUntraced(function* commitSaying(root: string, message: string) {
   yield* gitIn(root, ["commit", "-q", "--allow-empty", "-m", message]);
@@ -598,7 +605,7 @@ const readsMessage = Effect.fnUntraced(function* readsMessage({
       Arr.map((place) => `${placeOf(commit)}:${place}`),
     ),
   );
-  deepStrictEqual(outcome.commits, ONE);
+  deepStrictEqual(outcome.commits, SINGLE_COMMIT);
 });
 
 /** @hime5 h56m.test.commits.merged-topic */
@@ -619,7 +626,7 @@ const readsMessagesOfTheRange = Effect.gen(function* readsMessagesOfTheRange() {
   const outcome = yield* commitsCheck(contextOf(root, SETTINGS, [`${base}..HEAD`]));
 
   deepStrictEqual(filesOf(outcome), Arr.sort([placeOf(topic), placeOf(merge)], Str.Order));
-  deepStrictEqual(outcome.commits, TWO);
+  deepStrictEqual(outcome.commits, MERGED_COMMITS);
 });
 
 /** @hime5 h56m.test.commits.prints-the-commit */

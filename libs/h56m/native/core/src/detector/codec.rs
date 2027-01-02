@@ -45,7 +45,10 @@ const fn printable(b: u8) -> bool {
 }
 
 fn hex_value(c: u8) -> u8 {
-    char::from(c).to_digit(16).map_or(0, |digit| digit as u8)
+    let digit = char::from(c).to_digit(16);
+    digit
+        .and_then(|digit| u8::try_from(digit).ok())
+        .unwrap_or(0)
 }
 
 fn hex_digits(d: &[u8], at: usize, count: usize) -> bool {

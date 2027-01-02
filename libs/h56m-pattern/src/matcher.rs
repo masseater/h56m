@@ -373,9 +373,9 @@ mod tests {
             ("cbb", &[0, 1, 2], &[(0, 0), (1, 3)]),
             ("bc", &[0, 1, 2], &[(0, 1), (2, 2)]),
         ] {
-            let matches = matcher.matches_at(text.as_bytes(), starts);
-            let matches = matches.iter().map(|found| (found.start, found.end));
-            assert_eq!(matches.collect::<Vec<_>>(), found, "{text} {starts:?}");
+            let spans = matcher.matches_at(text.as_bytes(), starts);
+            let spans = spans.iter().map(|found| (found.start, found.end));
+            assert_eq!(spans.collect::<Vec<_>>(), found, "{text} {starts:?}");
         }
     }
 

@@ -1,4 +1,5 @@
 mod entropy;
+mod float;
 mod go;
 mod lines;
 mod range;
@@ -8,6 +9,7 @@ mod tokens;
 use std::borrow::Cow;
 
 pub use entropy::{entropy, letter_entropy};
+pub use float::float;
 pub use go::{
     decimal, decoded, from_base64, length, lower, replace, source_offset, split, trim, upper,
 };
@@ -34,7 +36,7 @@ fn analyzed(secret: &[u8]) -> Cow<'_, [u8]> {
 
 fn ratio_of(analyzed: &[u8]) -> Option<f64> {
     let tokens = tokens::count(&decoded(analyzed));
-    (tokens > 0).then_some(analyzed.len() as f64 / tokens as f64)
+    (tokens > 0).then_some(float(analyzed.len() as u64) / float(tokens as u64))
 }
 
 #[must_use]

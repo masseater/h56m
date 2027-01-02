@@ -201,7 +201,7 @@ mod tests {
                 files.remove(&path);
             } else {
                 let mode = if rng.usize(..5) == 0 { LINK } else { FILE };
-                let text = [b'0' + rng.usize(..4) as u8];
+                let text = [b'0' + rng.u8(..4)];
                 files.insert(path, (mode, objects.blob(&text)));
             }
         }

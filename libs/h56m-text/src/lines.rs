@@ -11,7 +11,7 @@ pub fn line_end(text: &[u8], at: usize) -> usize {
 }
 
 #[must_use]
-pub fn lines_before(text: &[u8], at: usize, lines: u64) -> usize {
+pub fn lines_before(text: &[u8], at: usize, lines: usize) -> usize {
     let mut start = line_start(text, at);
     for _ in 0..lines {
         if start == 0 {
@@ -23,7 +23,7 @@ pub fn lines_before(text: &[u8], at: usize, lines: u64) -> usize {
 }
 
 #[must_use]
-pub fn lines_after(text: &[u8], at: usize, lines: u64) -> usize {
+pub fn lines_after(text: &[u8], at: usize, lines: usize) -> usize {
     let mut end = line_end(text, at);
     for _ in 0..lines {
         if end == text.len() {

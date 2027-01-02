@@ -50,10 +50,10 @@ fn written(value: &Value) -> Option<Vec<String>> {
 
 fn list(items: Vec<Expr>) -> Expr {
     let values: Option<Vec<Value>> = items.iter().map(|item| constant(item).cloned()).collect();
-    match values {
-        Some(values) => Expr::Constant(Value::List(values.into())),
-        None => Expr::List(items),
-    }
+    values.map_or_else(
+        || Expr::List(items),
+        |values| Expr::Constant(Value::List(values.into())),
+    )
 }
 
 fn computed(value: Value) -> Result<Expr> {

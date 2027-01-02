@@ -4,9 +4,9 @@ use regex_syntax::hir::{Class, Hir, HirKind};
 use crate::keywords::weight;
 use crate::literals::Literals;
 
-const LIMIT: u64 = 1 << 20;
+const LIMIT: usize = 1 << 20;
 const MAX_PATHS: usize = 24;
-const MAX_PREFIX: u64 = 400;
+const MAX_PREFIX: usize = 400;
 const MAX_WORDS: usize = 96;
 const MAX_COST: u64 = 400_000;
 pub const LITERAL: usize = 4;
@@ -50,12 +50,8 @@ impl Set {
     }
 
     fn letters(&self) -> impl Iterator<Item = u8> {
-        let mut left = self.letters;
-        std::iter::from_fn(move || {
-            let letter = left.trailing_zeros() as u8;
-            left &= left.checked_sub(1)?;
-            Some(letter)
-        })
+        let letters = self.letters;
+        (0..128_u8).filter(move |letter| letters >> letter & 1 == 1)
     }
 }
 
@@ -97,8 +93,8 @@ fn convert(hir: &Hir) -> Node {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Extent {
-    pub bytes: Option<u64>,
-    pub lines: Option<u64>,
+    pub bytes: Option<usize>,
+    pub lines: Option<usize>,
 }
 
 const ZERO: Extent = Extent {
@@ -106,19 +102,19 @@ const ZERO: Extent = Extent {
     lines: Some(0),
 };
 
-fn add(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+fn add(a: Option<usize>, b: Option<usize>) -> Option<usize> {
     Some(a? + b?).filter(|sum| *sum <= LIMIT)
 }
 
-fn times(a: Option<u64>, count: Option<u32>) -> Option<u64> {
+fn times(a: Option<usize>, count: Option<u32>) -> Option<usize> {
     if a == Some(0) {
         return a;
     }
-    a?.checked_mul(u64::from(count?))
+    a?.checked_mul(count? as usize)
         .filter(|product| *product <= LIMIT)
 }
 
-fn widest(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+fn widest(a: Option<usize>, b: Option<usize>) -> Option<usize> {
     Some(a?.max(b?))
 }
 
@@ -145,8 +141,8 @@ impl Extent {
 fn extent(node: &Node) -> Extent {
     match node {
         Node::Set(set) => Extent {
-            bytes: Some(set.bytes as u64),
-            lines: Some(u64::from(set.breaks)),
+            bytes: Some(set.bytes),
+            lines: Some(usize::from(set.breaks)),
         },
         Node::Repeat(sub, _, max) => {
             let sub = extent(sub);
@@ -541,9 +537,9 @@ fn anchor(path: &[&Node]) -> Option<(Vec<Word>, Origin)> {
             break;
         };
         let origin = if exact {
-            Some(Origin::Exactly(back as usize))
+            Some(Origin::Exactly(back))
         } else {
-            first.map(|first| Origin::Within(back as usize, first))
+            first.map(|first| Origin::Within(back, first))
         };
         if let Some(origin) = origin {
             let mut words = vec![Word::EMPTY];
@@ -695,8 +691,8 @@ mod tests {
     fn a_class_holds_the_lower_case_letters_of_its_range() {
         let mut random = Rng::with_seed(2);
         for _ in 0..2_000 {
-            let start = random.usize(..0x80) as u8;
-            let end = start + random.usize(..0x80 - usize::from(start)) as u8;
+            let start = random.u8(..0x80);
+            let end = start + random.u8(..0x80 - start);
             let set = Set::new([(char::from(start), char::from(end))]);
             let mut letters = (start..=end)
                 .map(|letter| letter.to_ascii_lowercase())

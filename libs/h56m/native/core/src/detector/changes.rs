@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use anyhow::Result;
 use h56m_git::Changes;
 
-use super::{Detector, Source};
+use super::detect::{Detector, Source};
 use crate::finding::Finding;
 
 impl Detector {

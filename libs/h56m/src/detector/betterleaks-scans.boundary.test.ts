@@ -207,8 +207,8 @@ const recorded = Effect.gen(function* recorded() {
 /** @hime5 h56m.test.betterleaks-scans.text */
 const Text = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("")));
 
-/** @hime5 h56m.test.betterleaks-scans.flag */
-const Flag = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)));
+/** @hime5 h56m.test.betterleaks-scans.off-by-default */
+const OffByDefault = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)));
 
 /** @hime5 h56m.test.betterleaks-scans.count */
 const Count = Schema.Finite.pipe(Schema.withDecodingDefaultKey(Effect.succeed(NOWHERE)));
@@ -217,7 +217,7 @@ const Count = Schema.Finite.pipe(Schema.withDecodingDefaultKey(Effect.succeed(NO
 const Words = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
 
 /** @hime5 h56m.test.betterleaks-scans.component-schema */
-const ComponentSchema = Schema.Struct({ id: Schema.String, within: Text, optional: Flag });
+const ComponentSchema = Schema.Struct({ id: Schema.String, within: Text, optional: OffByDefault });
 
 /** @hime5 h56m.test.betterleaks-scans.components */
 const Components = Schema.Array(ComponentSchema).pipe(
@@ -232,7 +232,7 @@ const RuleSchema = Schema.Struct({
   path: Text,
   keywords: Words,
   filter: Text,
-  skipReport: Flag,
+  skipReport: OffByDefault,
   specificity: Count,
   valueGroup: Count,
   confidence: Text,

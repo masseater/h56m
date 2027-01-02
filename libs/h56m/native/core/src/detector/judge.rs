@@ -215,8 +215,8 @@ impl<'a> Judge<'a> {
         let (raw, current) = (self.raw, level.text.bytes());
         let near = level.decoded_near(whole);
         let inner = without_breaks(current, whole);
-        let matched = if near.is_some() { whole } else { inner };
-        let (original, encoded) = codec::to_original(level.decodings, matched);
+        let span = if near.is_some() { whole } else { inner };
+        let (original, encoded) = codec::to_original(level.decodings, span);
         let (start, end) = (original.start.min(raw.len()), original.end.min(raw.len()));
         let matcher = self.rules.search.matcher(id)?;
         let groups = matcher.groups(current, whole);
@@ -233,7 +233,7 @@ impl<'a> Judge<'a> {
         let line = || match near {
             Some(near) => codec::current_line(near, current),
             None if encoded => {
-                &current[line_start(current, matched.start)..line_end(current, matched.end)]
+                &current[line_start(current, span.start)..line_end(current, span.end)]
             }
             None => &raw[line_start(raw, start)..raw.len().min(line_end(raw, end) + 1)],
         };

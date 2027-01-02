@@ -122,9 +122,11 @@ mod tests {
     #[test]
     fn a_panic_becomes_an_error_that_carries_its_message() {
         let refusal = |message: Option<&'static str>| {
-            let panics = || match message {
-                Some(message) => std::panic::panic_any(message),
-                None => std::panic::panic_any(0),
+            let panics = || {
+                message.map_or_else(
+                    || std::panic::panic_any(0),
+                    |text| std::panic::panic_any(text),
+                )
             };
             caught::<()>(panics).unwrap_err().to_string()
         };

@@ -107,13 +107,13 @@ fn first_seen(order: &[ObjectId], changed: Vec<Vec<Version>>) -> Vec<Change> {
     let mut seen = HashSet::new();
     let versions = changed.iter().flatten();
     let is_first: Vec<bool> = versions.map(|version| seen.insert(version)).collect();
-    let changes = order.iter().zip(changed).flat_map(|(commit, versions)| {
+    let listed = order.iter().zip(changed).flat_map(|(commit, versions)| {
         versions.into_iter().map(|version| Change {
             version,
             commit: Some(*commit),
         })
     });
-    changes
+    listed
         .zip(is_first)
         .filter_map(|(change, is_first)| is_first.then_some(change))
         .collect()
