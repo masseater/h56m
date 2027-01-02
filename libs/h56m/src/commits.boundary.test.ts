@@ -191,7 +191,7 @@ const gitIn = (
 ): Effect.Effect<string, never, FixtureServices> =>
   run("git", [...IDENTITY, ...args], { cwd: root }).pipe(Effect.orDie);
 
-const writeFiles = Effect.fn(function* writeFiles(root: string, files: Files) {
+const writeFiles = Effect.fnUntraced(function* writeFiles(root: string, files: Files) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   yield* Effect.forEach(
@@ -213,14 +213,14 @@ const emptyDirectory: Effect.Effect<string, never, FixtureServices> = Effect.gen
   },
 ).pipe(Effect.orDie);
 
-const repository = Effect.fn(function* repository(files: Files) {
+const repository = Effect.fnUntraced(function* repository(files: Files) {
   const root = yield* emptyDirectory;
   yield* writeFiles(root, files);
   yield* gitIn(root, ["init", "-q", "-b", "main"]);
   return root;
 });
 
-const commitFiles = Effect.fn(function* commitFiles(root: string, files: Files) {
+const commitFiles = Effect.fnUntraced(function* commitFiles(root: string, files: Files) {
   yield* writeFiles(root, files);
   yield* gitIn(root, ["add", "-A"]);
   yield* gitIn(root, ["commit", "-q", "--allow-empty", "-m", "a commit"]);
@@ -246,7 +246,7 @@ const linesOf = (outcome: Outcome): readonly string[] =>
     Arr.sortBy(Str.Order),
   );
 
-const agrees = Effect.fn(function* agrees({ settings, expected }: Case) {
+const agrees = Effect.fnUntraced(function* agrees({ settings, expected }: Case) {
   const root = yield* repository({ ".gitignore": "node_modules\n" });
   const base = yield* commitFiles(root, {});
   const added = yield* commitFiles(root, FILES);
@@ -446,7 +446,7 @@ const LOST: readonly Lost[] = [
   { name: "a file", revision: "HEAD:three.ts" },
 ];
 
-const failsWithout = Effect.fn(function* failsWithout({ revision }: Lost) {
+const failsWithout = Effect.fnUntraced(function* failsWithout({ revision }: Lost) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* threeCommits;
@@ -570,12 +570,16 @@ const MESSAGES: readonly Message[] = [
 
 const placeOf = (commit: string): string => `コミット ${Str.takeLeft(TWELVE)(commit)} の文`;
 
-const commitSaying = Effect.fn(function* commitSaying(root: string, message: string) {
+const commitSaying = Effect.fnUntraced(function* commitSaying(root: string, message: string) {
   yield* gitIn(root, ["commit", "-q", "--allow-empty", "-m", message]);
   return yield* gitIn(root, ["rev-parse", "HEAD"]);
 });
 
-const readsMessage = Effect.fn(function* readsMessage({ message, settings, expected }: Message) {
+const readsMessage = Effect.fnUntraced(function* readsMessage({
+  message,
+  settings,
+  expected,
+}: Message) {
   const root = yield* repository({ "kept.ts": "export {};\n" });
   const commit = yield* commitSaying(root, message);
   const outcome = yield* commitsCheck(contextOf(root, settings, ["HEAD"]));
