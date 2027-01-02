@@ -1961,8 +1961,8 @@ checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 
 [[package]]
 name = "vpa-lintframe"
-version = "0.18.2"
-source = "git+https://github.com/masseater/vpa?tag=vpa-lintframe-v0.18.2#46776baf302c4d6583193e2af0d5f456a940ae55"
+version = "0.18.4"
+source = "git+https://github.com/masseater/vpa?tag=vpa-lintframe-v0.18.4#0b386085fd2f5538cdaf31f4055861268789904b"
 dependencies = [
  "memchr",
  "napi",
