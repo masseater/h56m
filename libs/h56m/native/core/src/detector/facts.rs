@@ -41,8 +41,8 @@ impl Facts for Found<'_> {
             Fact::Confidence => written(config.confidence),
             Fact::Context => Value::text(""),
             Fact::Fragment => self.fragment.get_or_init(|| Value::text(current)).clone(),
-            Fact::MatchStart => Value::Int(start as i64),
-            Fact::MatchEnd => Value::Int(end as i64),
+            Fact::MatchStart => Value::count(start),
+            Fact::MatchEnd => Value::count(end),
             Fact::Captures => {
                 let found: BTreeMap<String, Arc<[u8]>> = self
                     .matcher
@@ -60,10 +60,10 @@ impl Facts for Found<'_> {
                 Value::text(decimal(letter_entropy(&letters)))
             }
             Fact::MatchLineStart => {
-                Value::Int(memrchr2(b'\r', b'\n', &current[..start]).map_or(0, |n| n as i64 + 1))
+                Value::count(memrchr2(b'\r', b'\n', &current[..start]).map_or(0, |n| n + 1))
             }
-            Fact::MatchLineEnd => Value::Int(
-                memchr2(b'\r', b'\n', &current[end..]).map_or(current.len(), |n| end + n) as i64,
+            Fact::MatchLineEnd => Value::count(
+                memchr2(b'\r', b'\n', &current[end..]).map_or(current.len(), |n| end + n),
             ),
         }
     }

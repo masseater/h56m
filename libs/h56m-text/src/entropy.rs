@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::f64::consts::{FRAC_1_SQRT_2, LOG2_E};
 
+use crate::float::float;
+
 const MANTISSA: u64 = (1 << 52) - 1;
 const HALF: u64 = 1022 << 52;
 const LN_2_HIGH: f64 = f64::from_bits(0x3fe6_2e42_fee0_0000);
@@ -37,9 +39,9 @@ fn natural(fraction: f64) -> f64 {
 }
 
 fn log2(share: f64) -> f64 {
-    let bits = share.to_bits();
-    let exponent = (bits >> 52) as i32 - 1022;
-    let mantissa = bits & MANTISSA;
+    let [high, low, ..] = share.to_be_bytes();
+    let exponent = i32::from(u16::from_be_bytes([high, low]) >> 4) - 1022;
+    let mantissa = share.to_bits() & MANTISSA;
     if mantissa == 0 {
         return f64::from(exponent - 1);
     }
@@ -56,7 +58,7 @@ pub fn entropy(text: &[u8]) -> f64 {
     for byte in text {
         counts[usize::from(*byte)] += 1;
     }
-    let all = text.len() as f64;
+    let all = float(text.len() as u64);
     summed(
         counts
             .iter()
@@ -71,16 +73,15 @@ pub fn letter_entropy(text: &str) -> f64 {
     let mut wide = HashMap::new();
     let mut order = Vec::new();
     for letter in text.chars() {
-        let count = match narrow.get_mut(letter as usize) {
-            Some(count) => count,
-            None => wide.entry(letter).or_insert(0),
-        };
+        let count = narrow
+            .get_mut(letter as usize)
+            .unwrap_or_else(|| wide.entry(letter).or_insert(0));
         if *count == 0 {
             order.push(letter);
         }
         *count += 1;
     }
-    let one = 1.0 / text.len() as f64;
+    let one = 1.0 / float(text.len() as u64);
     let counts = order
         .iter()
         .filter_map(|letter| narrow.get(*letter as usize).or_else(|| wide.get(letter)));

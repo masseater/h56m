@@ -1,6 +1,6 @@
 import { commandOf } from "@r_masseater/vpa/run";
 
-import { h56m } from "./index.ts";
+import { h56m } from "./h56m.ts";
 
 /**
  * @hime5 h56m.command

@@ -128,9 +128,7 @@ mod tests {
             assert_eq!(&*decoded(&bytes), expected.as_bytes(), "{bytes:?}");
         }
         for _ in 0..200 {
-            let bytes: Vec<u8> = (0..random.usize(..500))
-                .map(|_| random.usize(..256) as u8)
-                .collect();
+            let bytes: Vec<u8> = (0..random.usize(..500)).map(|_| random.u8(..)).collect();
             let expected = String::from_utf8_lossy(&bytes);
             assert_eq!(&*decoded(&bytes), expected.as_bytes(), "{bytes:?}");
         }

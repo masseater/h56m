@@ -37,7 +37,7 @@ serde_json = "=1.0.158"
 tempfile = "=3.27.0"
 tiktoken-rs = "=0.12.2"
 tracing = "=0.1.45"
-vpa-lintframe = { git = "https://github.com/masseater/vpa", tag = "vpa-lintframe-v0.18.0" }
+vpa-lintframe = { git = "https://github.com/masseater/vpa", tag = "vpa-lintframe-v0.18.2" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -59,7 +59,6 @@ unused_qualifications = "deny"
 [workspace.lints.clippy]
 pedantic = { level = "deny", priority = -1 }
 nursery = { level = "deny", priority = -1 }
-allow_attributes = "deny"
 clone_on_ref_ptr = "deny"
 dbg_macro = "deny"
 get_unwrap = "deny"
@@ -69,19 +68,8 @@ rc_buffer = "deny"
 todo = "deny"
 unimplemented = "deny"
 unused_result_ok = "deny"
-cast_possible_truncation = "allow"
-cast_possible_wrap = "allow"
-cast_precision_loss = "allow"
-cast_sign_loss = "allow"
-future_not_send = "allow"
-imprecise_flops = "allow"
-many_single_char_names = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
-needless_range_loop = "allow"
-option_if_let_else = "allow"
-significant_drop_tightening = "allow"
-similar_names = "allow"
 suboptimal_flops = "allow"
 
 [profile.dev]

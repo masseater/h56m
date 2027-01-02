@@ -9,8 +9,8 @@ export interface Chosen {
   readonly rule: H56mRule;
 }
 
-/** @hime5 h56m.engine.first */
-const FIRST = 0;
+/** @hime5 h56m.engine.required-rule */
+const REQUIRED_RULE = 0;
 
 /** @hime5 h56m.engine.ids-of */
 type IdsOf = (rule: H56mRule, name: string) => readonly string[];
@@ -21,7 +21,7 @@ const componentsOf =
     const name = `${owner} component ${String(Num.increment(at))}`;
     return pipe(
       idsOf(rule, name),
-      Arr.map((id, index) => ({ ...rest, id, optional: optional || index > FIRST })),
+      Arr.map((id, index) => ({ ...rest, id, optional: optional || index > REQUIRED_RULE })),
     );
   };
 

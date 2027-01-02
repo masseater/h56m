@@ -62,11 +62,7 @@ fn whole(value: &Value) -> Result<i64> {
             .ok()
             .and_then(|text| text.parse().ok())
             .context("int takes a text that holds a whole number"),
-        Value::Float(number) => {
-            let limit = (1_u64 << 63) as f64;
-            let is_within = *number >= -limit && *number < limit;
-            Ok(if is_within { *number as i64 } else { i64::MIN })
-        }
+        Value::Float(number) => Ok(number.trunc().to_string().parse().unwrap_or(i64::MIN)),
         _ => value.whole(),
     }
 }
@@ -161,7 +157,7 @@ impl<'e> Machine<'e, '_> {
                     count += usize::from(machine.eval(test)?.flag()?);
                     Ok((count == *limit).then_some(()))
                 })?;
-                Value::Int(count as i64)
+                Value::count(count)
             }
             Expr::Call(function, args) => self.call(*function, args)?,
             Expr::MatchesAny(target, shared) => {
@@ -294,7 +290,7 @@ impl<'e> Machine<'e, '_> {
             Function::Upper => Value::text(text::upper(bytes(0)?)),
             Function::Trim => Value::text(text::trim(bytes(0)?)),
             Function::FromBase64 => Value::text(text::from_base64(bytes(0)?)?),
-            Function::Len => Value::Int(first.len()? as i64),
+            Function::Len => Value::count(first.len()?),
             Function::Int => Value::Int(whole(first)?),
             Function::String => single(first)?,
             Function::Max => extreme(first, value(1)?, Ordering::Greater)?,
@@ -314,14 +310,13 @@ impl<'e> Machine<'e, '_> {
                 Value::text(first.words()?.join(glue))
             }
             Function::Repeat => {
-                let times = value(1)?.whole()?;
-                ensure!(
-                    (0..=LARGEST as i64).contains(&times),
-                    "repeat takes 0 to {LARGEST} times"
-                );
+                let times = usize::try_from(value(1)?.whole()?)
+                    .ok()
+                    .filter(|times| *times <= LARGEST)
+                    .with_context(|| format!("repeat takes 0 to {LARGEST} times"))?;
                 let once = bytes(0)?;
-                self.grow(once.len().saturating_mul(times as usize))?;
-                Value::text(once.repeat(times as usize))
+                self.grow(once.len().saturating_mul(times))?;
+                Value::text(once.repeat(times))
             }
             Function::MatchesAny => matches_any(first, &patterns(&written(value(1)?)?)?)?,
             Function::ContainsAny => contains_any(first, &terms(&written(value(1)?)?)?)?,
@@ -396,7 +391,7 @@ mod tests {
     ) -> BTreeMap<&'static str, Value> {
         let full = format!("key={secret}");
         let line = format!("{full};");
-        let end = 6 + full.len() as i64;
+        let end = 6 + full.len();
         let named = captures.map(|named| {
             let named = named.into_iter();
             Arc::new(
@@ -417,9 +412,9 @@ mod tests {
             ("entropy", Value::text("1.5")),
             ("captures", Value::Captures(named)),
             ("match_start_idx", Value::Int(6)),
-            ("match_end_idx", Value::Int(end)),
+            ("match_end_idx", Value::count(end)),
             ("match_line_start_idx", Value::Int(6)),
-            ("match_line_end_idx", Value::Int(end + 1)),
+            ("match_line_end_idx", Value::count(end + 1)),
         ])
     }
 

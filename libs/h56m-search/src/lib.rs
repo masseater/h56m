@@ -190,11 +190,11 @@ fn window(
     Range {
         start: before.bytes.map_or_else(
             || lines_before(text, first, before.lines.unwrap_or(0)),
-            |bytes| first.saturating_sub(bytes as usize),
+            |bytes| first.saturating_sub(bytes),
         ),
         end: after.bytes.map_or_else(
             || lines_after(text, last, after.lines.unwrap_or(0)),
-            |bytes| text.len().min(last + bytes as usize),
+            |bytes| text.len().min(last + bytes),
         ),
     }
 }
@@ -220,10 +220,10 @@ impl Live {
             let last = self.windows.last_mut().filter(|_| self.line.contains(&at));
             if let Some(last) = last {
                 if let Some(bytes) = before.bytes {
-                    last.start = last.start.min(at.saturating_sub(bytes as usize));
+                    last.start = last.start.min(at.saturating_sub(bytes));
                 }
                 if let Some(bytes) = after.bytes {
-                    last.end = last.end.max(text.len().min(at + bytes as usize));
+                    last.end = last.end.max(text.len().min(at + bytes));
                 }
                 return;
             }

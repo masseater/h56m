@@ -181,7 +181,7 @@ fn matches(old: &[u32], new: &[u32]) -> Option<Vec<Range<usize>>> {
             if (x, y) == (old.len(), new.len()) {
                 return Some(trace.matched(center, (x, y)));
             }
-            reached[diagonal] = x as u32 + 1;
+            reached[diagonal] = u32::try_from(x + 1).ok()?;
             trace.reached.push(reached[diagonal]);
             if y == new.len() {
                 lowest = diagonal + 1;
@@ -204,10 +204,12 @@ struct Numbered<'a> {
 fn number<'a>(old: &[&'a [u8]], new: &[&[u8]]) -> Numbered<'a> {
     let mut distinct: Vec<&[u8]> = vec![&[]];
     let mut ids: HashMap<&[u8], u32> = HashMap::with_capacity(old.len());
+    let mut latest = 0;
     let old = old.iter().map(|line| {
         *ids.entry(line).or_insert_with(|| {
             distinct.push(line);
-            distinct.len() as u32 - 1
+            latest += 1;
+            latest
         })
     });
     let old = old.collect();
@@ -454,7 +456,7 @@ mod tests {
     }
 
     fn plainly_matched(old: &[u32], new: &[u32]) -> Vec<usize> {
-        let (n, m) = (old.len() as i64, new.len() as i64);
+        let [n, m] = [old, new].map(|lines| i64::try_from(lines.len()).unwrap());
         let mut furthest: HashMap<(i64, i64), i64> = HashMap::from([((-1, 1), 0)]);
         let sides = |furthest: &HashMap<(i64, i64), i64>, edits: i64, diagonal: i64| {
             let left = furthest.get(&(edits - 1, diagonal - 1));
@@ -462,8 +464,8 @@ mod tests {
             (left.map_or(-1, |x| x + 1), right.map_or(-1, |x| *x))
         };
         let is_same = |x: i64, y: i64| {
-            let new = new.get(y as usize);
-            new.is_some() && old.get(x as usize) == new
+            let line = |lines: &[u32], at: i64| lines.get(usize::try_from(at).ok()?).copied();
+            line(new, y).is_some() && line(old, x) == line(new, y)
         };
         let is_end = |x: i64, y: i64| x >= n && y >= m;
         let rounds = (0..=n + m).find(|edits| {
@@ -483,7 +485,11 @@ mod tests {
             let diagonal = x - y;
             let (left, right) = sides(&furthest, edits, diagonal);
             let entered = left.max(right);
-            matched.extend((entered - diagonal..y).rev().map(|y| y as usize));
+            matched.extend(
+                (entered - diagonal..y)
+                    .rev()
+                    .map(|y| usize::try_from(y).unwrap()),
+            );
             x = entered - i64::from(left > right);
             y = entered - diagonal - i64::from(left <= right);
         }
@@ -495,12 +501,9 @@ mod tests {
     fn following_only_live_diagonals_matches_the_lines_that_following_all_matches() {
         let mut rng = Rng::with_seed(0x0000_0005_0000_0013);
         for _ in 0..4_000 {
-            let kinds = 1 + rng.usize(..6);
-            let mut ids = || -> Vec<u32> {
-                (0..rng.usize(..24))
-                    .map(|_| rng.usize(..kinds) as u32)
-                    .collect()
-            };
+            let kinds = 1 + rng.u32(..6);
+            let mut ids =
+                || -> Vec<u32> { (0..rng.usize(..24)).map(|_| rng.u32(..kinds)).collect() };
             let (old, new) = (ids(), ids());
             let mut matched = matches(&old, &new).unwrap();
             matched.reverse();

@@ -21,7 +21,7 @@ impl Rule for NoMarker {
                     context.report(Finding {
                         file: file.path.clone(),
                         line: Some(line),
-                        column: Some(at as u32 + 1),
+                        column: u32::try_from(at + 1).ok(),
                         message: format!("{MARKER} is in the file"),
                         ..Finding::default()
                     });

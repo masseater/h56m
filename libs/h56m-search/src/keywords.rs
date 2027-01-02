@@ -78,14 +78,15 @@ impl Index {
         (quad.wrapping_mul(self.spread) >> 16) as usize
     }
 
-    fn insert(&mut self, quad: u32, word: usize, offset: usize) {
+    fn insert(&mut self, quad: u32, word: usize, offset: usize) -> Result<()> {
         let slot = self.slot(quad);
         self.entries.push(Entry {
             next: self.heads[slot],
-            word: word as u32,
-            offset: offset as u32,
+            word: u32::try_from(word)?,
+            offset: u32::try_from(offset)?,
         });
-        self.heads[slot] = self.entries.len() as u32;
+        self.heads[slot] = u32::try_from(self.entries.len())?;
+        Ok(())
     }
 
     fn entries(&self, quad: u32) -> impl Iterator<Item = (usize, usize)> {
@@ -126,7 +127,7 @@ impl Keywords {
             words: Vec::new(),
         };
         for (id, word) in words.iter().enumerate() {
-            keywords.add(id, word.as_bytes());
+            keywords.add(id, word.as_bytes())?;
         }
         keywords.words = words;
         Ok(keywords)
@@ -138,22 +139,27 @@ impl Keywords {
         self.bits[bit / 64] |= 1 << (bit % 64);
     }
 
-    fn add(&mut self, id: usize, word: &[u8]) {
+    fn add(&mut self, id: usize, word: &[u8]) -> Result<()> {
         if word.len() > QUAD {
             let rarest = rarest(word);
             for offset in [rarest, rarest + 1] {
                 let quad = quad(&word[offset..]);
                 self.mark(quad);
-                self.long.insert(quad, id, offset);
+                self.long.insert(quad, id, offset)?;
             }
         } else if word.len() > 2 {
             let quad = quad(word);
-            self.short.insert(quad, id, 0);
+            self.short.insert(quad, id, 0)?;
             for any in 0..=0xff_u32 {
                 self.mark(quad << 8 | any);
-                self.mark(quad | any.checked_shl(8 * word.len() as u32).unwrap_or(0));
+                self.mark(if word.len() < QUAD {
+                    quad | any << 24
+                } else {
+                    quad
+                });
             }
         }
+        Ok(())
     }
 
     fn check(&self, text: &[u8], even: usize, found: &mut impl FnMut(usize, usize)) {

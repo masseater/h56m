@@ -75,8 +75,8 @@ const github = defineRule({
 /** @hime5 h56m.test.settings.piece */
 const piece = defineRule({ meta: { description: "A piece" }, regex: "piece-[0-9]{4}" });
 
-/** @hime5 h56m.test.settings.one */
-const one = definePlugin({
+/** @hime5 h56m.test.settings.broad-plugin */
+const broadPlugin = definePlugin({
   rules: {
     any: { meta: { description: "Any token" }, regex: "[a-z]{3}_[0-9a-zA-Z]{36}" },
     github,
@@ -94,8 +94,8 @@ const one = definePlugin({
   },
 });
 
-/** @hime5 h56m.test.settings.two */
-const two = definePlugin({ rules: { github, piece } });
+/** @hime5 h56m.test.settings.repeating-plugin */
+const repeatingPlugin = definePlugin({ rules: { github, piece } });
 
 /** @hime5 h56m.test.settings.entry-schema */
 const EntrySchema = Schema.Literals(["error", "off", "unset"]);
@@ -157,7 +157,7 @@ const written = (given: Written): H56mSettings => ({
 });
 
 const settingsOf = ({ presets, own }: Layers): H56mSettings => ({
-  plugins: { one, two, rust: nativePlugin(NATIVE) },
+  plugins: { one: broadPlugin, two: repeatingPlugin, rust: nativePlugin(NATIVE) },
   extends: pipe([...presets, own], Arr.map(written)),
 });
 

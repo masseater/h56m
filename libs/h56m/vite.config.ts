@@ -3,7 +3,9 @@ import { library } from "@r_masseater/msch/library";
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
-  msch: { oracles: true },
+  presets: {
+    oracles: true,
+  },
   run: {
     tasks: {
       ...(await addonTasks({

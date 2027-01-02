@@ -43,6 +43,11 @@ impl Value {
         }
     }
 
+    #[must_use]
+    pub fn count(number: usize) -> Self {
+        Self::Int(i64::try_from(number).unwrap_or(i64::MAX))
+    }
+
     pub(crate) fn whole(&self) -> Result<i64> {
         match self {
             Self::Int(number) => Ok(*number),
@@ -52,7 +57,10 @@ impl Value {
 
     fn number(&self) -> Result<f64> {
         match self {
-            Self::Int(number) => Ok(*number as f64),
+            Self::Int(number) => {
+                let size = text::float(number.unsigned_abs());
+                Ok(if *number < 0 { -size } else { size })
+            }
             Self::Float(number) => Ok(*number),
             _ => bail!("expected a number"),
         }

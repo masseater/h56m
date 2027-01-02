@@ -20,7 +20,6 @@ import type { Finding, Outcome, ToolContext, ToolError, ToolServices } from "#/t
 /** @hime5 h56m.commits.no-position */
 const NO_POSITION = 0;
 
-/** @hime5 h56m.commits.by-place */
 const byPlace: Order.Order<Finding> = Order.combineAll([
   Order.mapInput(Str.Order, ({ file }: Finding) => file),
   Order.mapInput(Num.Order, ({ line }: Finding) => line ?? NO_POSITION),
